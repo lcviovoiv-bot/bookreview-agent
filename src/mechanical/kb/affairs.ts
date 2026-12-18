@@ -329,8 +329,6 @@ export function isQuoteFiltered(text: string, start: number, end: number, ranges
   for (const q of qr) {
     if (quoteGap(text, q, start, end) > QUOTE_ADJACENT_GAP) continue
     if (markerGap(text, q.start, q.end, QUOTE_MARKERS) !== null) return true
-    // 标记紧贴 oldPattern 本身（引号与标记分居 oldPattern 两侧时也算）
-    if (markerGap(text, start, end, QUOTE_MARKERS) !== null) return true
   }
   return false
 }

@@ -1050,6 +1050,18 @@ test('D-3 纪年：相邻纪年的括号年份不再误报 era_mismatch（只认
   assert.equal(at('ch01.b001', '乾隆四十年').ruleTag, 'era_convert')
   assert.equal(at('ch01.b001', '乾隆四十年').confirmSeverity, 'MAJOR')
   assert.equal(at('ch01.b001', '光绪二十四年').ruleTag, 'era_convert') // 紧邻括注 1898 vs 1898 → 一致
+  // 紧邻括注：乾隆四十年（1770年）差 5 年 → 仍 era_mismatch（confirmSeverity BLOCKER）
+  assert.equal(at('ch01.b002', '乾隆四十年').ruleTag, 'era_mismatch')
+  assert.equal(at('ch01.b002', '乾隆四十年').confirmSeverity, 'BLOCKER')
+  // 同句、无其他纪年 → 认年份 → 差 1 年 → era_mismatch
+  assert.equal(at('ch01.b003', '乾隆四十年').ruleTag, 'era_mismatch')
+  assert.equal(at('ch01.b003', '乾隆四十年').confirmSeverity, 'BLOCKER')
+  // 同句但夹着另一处纪年（光绪二十四年）→ 不认 → era_convert；光绪那条紧邻括注一致
+  assert.equal(at('ch01.b004', '乾隆四十年').ruleTag, 'era_convert')
+  assert.equal(at('ch01.b004', '光绪二十四年').ruleTag, 'era_convert')
+  // 「（1770年）乾隆四十年」前置括注也认
+  const pre = run([mkBlock(0, '（1770年）乾隆四十年事。')], [pack], { asOf: '2026-01-20' })
+  assert.equal(byRule(pre, 'KB-MK1-ERA')[0]!.ruleTag, 'era_mismatch')
 })
 
 test('D-4 P2 引述过滤收紧：「文件明确不再使用「高质量发展」，但以前常说又快又好发展。」→ 仍判 P2（不再被窗口内任意引号+标记过滤）', () => {
