@@ -14,7 +14,8 @@
  *  - 写完自检：重读 outPath，`<w:ins ` / `<w:del ` 增量 == 预期（每条 applied：new 非空 → 1 个 ins；
  *    old 非空 → 1 个 del；纯删无 ins、纯插入无 del），w:p 起始标签总数不变。
  *  - **同段同 run 的多条改动**：一趟里只能切分一条（span 会重叠），其余**不放弃**，而是在更新后的 XML 上
- *    下一趟重试（偏移按同段已应用编辑的长度差累计平移）；每条改动恒 1 del + 1 ins。
+ *    下一趟重试（偏移按同段已应用编辑的长度差累计平移）；每条改动恒 1 del + 1 ins。趟数上限 = 条目数 + 2。
+ *  - **代理对保护**：区间边界落在高低代理之间 → 记 problem 并跳过（宁可不改，不产出孤立代理）。
  *  - 返回 `appliedIndexes`（实际写入的 changes 下标）：调用方**必须按它逐条记账**，保证账本与成稿一致。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -299,8 +300,9 @@ export function exportTrackedDocx(input: {
   const appliedEdits: { pi: number; cs: number; ce: number; delta: number }[] = []
 
   // 同段同 run 的多条改动不能在同一趟里切分（span 会重叠）：先应用不冲突的，其余在**更新后的 XML** 上重试。
-  // 每趟至少应用 1 条；没有任何进展就停（剩余记 problem），因此趟数有界（MAX_PASSES 兜底）。
-  const MAX_PASSES = 16
+  // 每趟至少应用 1 条；没有任何进展就停（剩余记 problem）。趟数上限 = 条目数 + 2（每趟至少消化 1 条），
+  // 不用固定常量——否则同一段同一 run 内超过该常量的命中会被静默截断（rev-b5fd 缺陷 2）。
+  const MAX_PASSES = input.changes.length + 2
   for (let pass = 0; pass < MAX_PASSES && pending.length > 0; pass++) {
     const els = scanElements(curXml)
     const paras = collectParagraphs(curXml, els)
@@ -343,13 +345,25 @@ export function exportTrackedDocx(input: {
           if (lead > 0 && para.text.slice(a + lead, b + lead) === c.old) { a += lead; b += lead }
           else { bad(`old 与段落文本不匹配（期望 "${c.old}"，实际 "${para.text.slice(a, b)}"）`); continue }
         }
-        // 可恢复冲突（同段重叠 / 同一 run）：本趟让给已规划的改动，下一趟在切分后的 XML 上重试
+        // 可恢复冲突（同段重叠 / 同一 run）：本趟让给已规划的改动，下一趟在切分后的 XML 上重试。
+        // 纯插入（a === b）按「点」判触碰：落在某 run 的边界上也算触碰该 run —— 否则两条改动会各自
+        // 产出覆盖同一个 run 的 span，拼接时抛 EDIT_INTERNAL（整批导出失败；rev-b5fd 缺陷 3）。
         if (a < prevEnd) { if (lastPass) bad('与同段前一条改动重叠'); else defer(); continue }
-        if (para.segs.some(s => claimed.has(s.rIdx) && s.pStart < b && s.pEnd > a)) {
+        const touches = (s: Seg): boolean => (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a)
+        if (para.segs.some(s => claimed.has(s.rIdx) && touches(s))) {
           if (lastPass) bad('与同段前一条改动落在同一 run')
           else defer()
           continue
         }
+        // 代理对保护（rev-b5fd 缺陷 4）：区间边界落在高低代理之间 → 切出的 XML 会含孤立代理（写盘变 U+FFFD）。
+        // 宁可不改：记 problem 并跳过（账本不记，成稿保持原样）。
+        const splitsPair = (pos: number): boolean => {
+          if (pos <= 0 || pos >= para.text.length) return false
+          const prev = para.text.charCodeAt(pos - 1)
+          const next = para.text.charCodeAt(pos)
+          return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
+        }
+        if (splitsPair(a) || splitsPair(b)) { bad('改动区间劈开代理对（会造成乱码），跳过'); continue }
         const plan = planChange(curXml, els, para, a, b, c.new, nextId, date)
         if (plan.error) { if (lastPass) bad(plan.error); else defer(); continue }
         for (const r of plan.runs) claimed.add(r)

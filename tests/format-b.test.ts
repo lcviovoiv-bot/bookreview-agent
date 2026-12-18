@@ -345,6 +345,42 @@ test('同 requestId 多批：回滚只标记最近一批（rev-b5fc D2）', asyn
   assert.equal(typeof recs[1]!.revertedAt, 'string')
 })
 
+test('同 requestId 两批 at 完全相同：回滚只标最近一批（batchSeq 为批次键；rev-b5fd 缺陷 1）', async () => {
+  const outDir = join(tmp, 'same-at')
+  const fmtDir = join(outDir, 'format')
+  mkdirSync(fmtDir, { recursive: true })
+  const items = [
+    item({ fmtId: 'fmt-s1', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
+    item({ fmtId: 'fmt-s2', blockId: 'b1', charStart: 4, charEnd: 5, old: '"', new: '”' }),
+    item({ fmtId: 'fmt-s3', ruleId: 'F-BRACKET-HALF2FULL', blockId: 'b2', charStart: 3, charEnd: 4, old: '(', new: '（' }),
+  ]
+  writeFileSync(join(fmtDir, 'plan.json'), JSON.stringify({ requestId: REQ, sourcePath: src, items }, null, 2))
+  const dec = (ids: string[]) => ids.map((fmtId) => ({ fmtId, requestId: REQ, decision: 'apply' as const, actor: 'editor', at: '2026-12-18T00:00:00.000Z' }))
+  const sameNow = new Date('2026-12-18T05:00:00Z')
+
+  const b1 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src, decisions: dec(['fmt-s1']), now: sameNow })
+  const b2 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src, decisions: dec(['fmt-s2', 'fmt-s3']), now: sameNow })
+  assert.equal(b1.applied, 1)
+  assert.equal(b2.applied, 2)
+
+  const recs = recordsOf(outDir)
+  assert.equal(recs[0]!.at, recs[1]!.at, '两批时间戳相同（回归前提）')
+  assert.deepEqual(recs.map((r) => r.batchSeq), [1, 2], 'batchSeq 单调递增')
+  for (const c of changesOf(outDir)) assert.equal(typeof c.batchSeq, 'number')
+
+  const rb = rollbackFormat(outDir, REQ)
+  assert.equal(rb.reverted, 2, '只回滚最近一批')
+  const ledger = changesOf(outDir)
+  assert.deepEqual(ledger.filter((c) => c.revertedAt !== undefined).map((c) => c.fmtId).sort(), ['fmt-s2', 'fmt-s3'])
+  assert.deepEqual(ledger.filter((c) => c.revertedAt === undefined).map((c) => c.fmtId), ['fmt-s1'], '更早一批不得被误标')
+  assert.ok(existsSync(b1.outputFile!), '批1 输出仍在')
+  assert.ok(!existsSync(b2.outputFile!), '批2 输出已作废')
+
+  const rb2 = rollbackFormat(outDir, REQ)
+  assert.equal(rb2.reverted, 1)
+  assert.ok(changesOf(outDir).every((c) => c.revertedAt !== undefined))
+})
+
 test('输入链按模式过滤：errata 的 .xlsx 不得作 tracked 批次的输入（rev-b5fc D3）', async () => {
   const outDir = makeOut('chain-mode')
   const e1 = await applyFormat({ outDir, requestId: REQ, mode: 'errata', bm, sourcePath: src })

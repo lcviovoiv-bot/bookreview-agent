@@ -47,6 +47,22 @@ function makeDocx(path: string): void {
   writeFileSync(path, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
 }
 
+/** 用给定段落文本造一个最小 docx（每段一个 run）。 */
+function makeDocxWith(path: string, paragraphs: string[]): void {
+  const body = paragraphs.map((t) => `<w:p><w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p>`).join('')
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document ${W_NS}><w:body>${body}</w:body></w:document>`
+  const parts: [string, string][] = [
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/document.xml', doc],
+    ['word/_rels/document.xml.rels', RELS],
+  ]
+  writeFileSync(path, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
+}
+
 const src = join(tmp, 'source.docx')
 makeDocx(src)
 const srcSha = createHash('sha256').update(readFileSync(src)).digest('hex')
@@ -159,6 +175,63 @@ test('真正无法应用的条目：不进 appliedIndexes，账本不得记它',
   const doc = docXmlOf(out)
   assert.equal(count(doc, '<w:ins '), 1)
   assert.equal(count(doc, '<w:del '), 1)
+})
+
+test('同段同 run 超多条改动（40 条）：全部应用，不被趟数上限截断（rev-b5fd 缺陷 2）', () => {
+  const src40 = join(tmp, 'many.docx')
+  makeDocxWith(src40, ['x'.repeat(40)])
+  const out = outPath()
+  const changes = Array.from({ length: 40 }, (_, i) => ({ commentId: `c${i}`, blockId: 'b1', charStart: i, charEnd: i + 1, old: 'x', new: 'y', docxParagraph: 0 }))
+  const r = exportTrackedDocx({ sourcePath: src40, outPath: out, changes })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.applied, 40)
+  assert.equal(r.appliedIndexes?.length, 40)
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 40)
+  assert.equal(count(doc, '<w:del '), 40)
+  assert.equal(count(doc, '<w:p>') + count(doc, '<w:p '), 1)
+})
+
+test('同 run「纯插入 + 替换」：不抛 EDIT_INTERNAL，两条都应用（rev-b5fd 缺陷 3）', () => {
+  const srcIns = join(tmp, 'ins.docx')
+  makeDocxWith(srcIns, ['ABCDE'])
+  const out = outPath()
+  const r = exportTrackedDocx({
+    sourcePath: srcIns, outPath: out,
+    changes: [
+      { commentId: 'ins', blockId: 'b1', charStart: 2, charEnd: 2, old: '', new: '-', docxParagraph: 0 },
+      { commentId: 'rep', blockId: 'b1', charStart: 3, charEnd: 4, old: 'D', new: 'd', docxParagraph: 0 },
+    ],
+  })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.applied, 2)
+  assert.deepEqual(r.appliedIndexes, [0, 1])
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 2)
+  assert.equal(count(doc, '<w:del '), 1, '纯插入无 del')
+  const texts = [...doc.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map(m => m[1]).join('')
+  assert.equal(texts, 'AB-CdE')
+})
+
+test('改动区间劈开代理对：跳过并记 problem，产物无 U+FFFD（rev-b5fd 缺陷 4）', () => {
+  const srcPair = join(tmp, 'pair.docx')
+  makeDocxWith(srcPair, ['A\u{1F600}B'])   // 😀 是代理对
+  const out = outPath()
+  const r = exportTrackedDocx({
+    sourcePath: srcPair, outPath: out,
+    changes: [
+      { commentId: 'bad', blockId: 'b1', charStart: 1, charEnd: 2, old: '\uD83D', new: 'X', docxParagraph: 0 },   // 落在高低代理之间
+      { commentId: 'good', blockId: 'b1', charStart: 3, charEnd: 4, old: 'B', new: 'b', docxParagraph: 0 },
+    ],
+  })
+  assert.equal(r.ok, false, '有一条被跳过 → ok:false')
+  assert.equal(r.applied, 1)
+  assert.deepEqual(r.appliedIndexes, [1], '账本只记实际写入的那条')
+  assert.match(r.problems.join('; '), /代理对/)
+  const doc = docXmlOf(out)
+  const texts = [...doc.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map(m => m[1]).join('')
+  assert.equal(texts.includes('\uFFFD'), false, '不得出现替换字符')
+  assert.equal(texts, 'A\u{1F600}b')
 })
 
 test('new 为空串（纯删）：只有 del，没有 ins', () => {

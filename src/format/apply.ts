@@ -18,7 +18,8 @@
  *  - 输入链按模式过滤（rev-b5fc D3）：只接**同 mode 且输出是可再扫描文档**（tracked → `.docx`；errata 的 `.xlsx`
  *    永不做输入）的最近未 reverted 记录；否则回退原稿并记 warning。
  *  - `requestId` 为空 → 直接失败，不写任何文件（rev-b5fc D4）。
- *  - 每条 change 记 `batchAt`（= run.json 该批的 `at`），回滚按批标记（rev-b5fc D2）。
+ *  - 每条 change 记 `batchSeq`（= run.json 该批的 `batchSeq`，单调递增）与 `batchAt`（= 该批 `at`），
+ *    回滚按批标记（rev-b5fc D2）；**批次键用 `batchSeq`**，时间戳可能相同不能当键（rev-b5fd 缺陷 1）。
  *  - 本文件不含任何字符级体例判定（判定全部来自 scan/plan 阶段，同源 mechanical 规则）。
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -39,6 +40,8 @@ export interface FormatRunRecord {
   requestId: string; mode: 'tracked' | 'errata'
   input: string; inputSha256: string; output: string; outputSha256: string
   at: string; applied: number; skipped: number; revertedAt?: string
+  /** 批次序号（run.json 内单调递增，1 起）。回滚按它逐批匹配——时间戳可能相同，不能当批次键（rev-b5fd 缺陷 1）。 */
+  batchSeq?: number
 }
 
 export interface FormatApplyInput {
@@ -60,6 +63,8 @@ export interface FormatChangeRecord {
   blockId: string; charStart: number; charEnd: number; old: string; new: string; at: string
   /** 所属批次（= format/run.json 该批记录的 `at`）；回滚按批标记，只作废这一批的条目 */
   batchAt?: string
+  /** 所属批次序号（= run.json 该批的 `batchSeq`）；回滚**优先**按它匹配（`at` 可能相同） */
+  batchSeq?: number
   dedupOf?: string
   forcedOverDismissed?: { commentId: string; reason: string }
 }
@@ -377,7 +382,9 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   }
   problems.push(...exportProblems)
 
-  // ---- 记账（只记实际写入成稿的条目；batchAt 供回滚按批标记）
+  // ---- 记账（只记实际写入成稿的条目；batchSeq / batchAt 供回滚按批标记）
+  // batchSeq = run.json 内已有最大序号 + 1（单调递增，与时间戳是否相同无关）。
+  const batchSeq = records.reduce((m, r) => (typeof r.batchSeq === 'number' && r.batchSeq > m ? r.batchSeq : m), 0) + 1
   const appliedSet = new Set(appliedIdx ?? toApply.map((_, i) => i))
   const appliedList = toApply.filter((_, i) => appliedSet.has(i))
   const applied = appliedList.length
@@ -386,6 +393,7 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
       channel: 'format', requestId, ruleId: item.ruleId, fmtId: item.fmtId,
       blockId: item.blockId, charStart: item.charStart, charEnd: item.charEnd, old: item.old, new: item.new, at,
       batchAt: at,
+      batchSeq,
       ...(forced ? { forcedOverDismissed: forced } : {}),
     }
     appendJsonl(changesFile, rec)
@@ -394,6 +402,7 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   records.push({
     requestId, mode: effectiveMode, input: inputPath, inputSha256: sha256File(inputPath) ?? '',
     output: outputPath, outputSha256: sha256File(outputPath) ?? '', at, applied, skipped: skipped + notWritten,
+    batchSeq,
   })
   writeJson(runFile, { records })
 
