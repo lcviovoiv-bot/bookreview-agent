@@ -27,7 +27,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,6 +38,7 @@ import type { Claim } from '../src/structure/claims.ts'
 import { extractClaims } from '../src/structure/claims.ts'
 import { loadPack } from '../src/pack/load.ts'
 import { loadTrust } from '../src/pack/trust.ts'
+import { buildMockPacks } from '../tools/build-mock-packs.ts'
 import {
   checkKb,
   holderOf,
@@ -944,13 +946,18 @@ test('非法 / 缺省 asOf：不抛，带 effectiveFrom 的条目全被当作晚
 // ================================================================ 7. 真包冒烟（packs/ 存在才跑；否则 skip）
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const TRUST_FILE = join(REPO_ROOT, 'packs', 'trust.json')
-const PACK_FILES = ['M-K1', 'M-K2', 'M-K2N', 'M-K3', 'M-K4'].map((id) => join(REPO_ROOT, 'packs', `${id}-1.0.0.bpkg`))
-const PACKS_READY = existsSync(TRUST_FILE) && PACK_FILES.every((f) => existsSync(f))
 
-test('真包冒烟：loadPack(packs/*.bpkg) → checkKb 不变量成立、dataAsOf 来自 M-K2N manifest', { skip: !PACKS_READY }, () => {
-  const trust = loadTrust(TRUST_FILE)
-  const packs: LoadedPack[] = PACK_FILES.map((f) => loadPack(f, trust))
+test('真包冒烟：buildMockPacks(临时目录) → loadPack → checkKb 不变量成立、dataAsOf 来自 M-K2N manifest', async () => {
+  // packs/ 是 gitignored 的开发产物：这里在临时目录自建，不依赖仓库里是否已生成（干净树上也能跑）
+  const dir = mkdtempSync(join(tmpdir(), 'br-kb-realpacks-'))
+  let packs: LoadedPack[]
+  try {
+    await buildMockPacks(dir)
+    const trust = loadTrust(join(dir, 'trust.json'))
+    packs = ['M-K1', 'M-K2', 'M-K2N', 'M-K3', 'M-K4'].map((id) => loadPack(join(dir, `${id}-1.0.0.bpkg`), trust))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
   assert.ok(packs.every((p) => p.signedOff), 'mock packs 应为已审签')
   const blocks = [
     mkBlock(0, '张建国在某大学担任某大学校长，他强调“坚持把立德树人作为根本任务”。'),

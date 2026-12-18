@@ -710,24 +710,22 @@ test('buildMockPacks 幂等：二次运行字节完全一致（固定 builtAt / 
   assert.deepEqual(s1, s2)
 })
 
-test('repo packs/（如已生成）：trust.json 可载，M-K2N 已审签，installed 索引含 5 包', (t) => {
-  const packsDir = join(REPO_ROOT, 'packs')
-  if (!existsSync(join(packsDir, 'trust.json'))) {
-    t.skip('packs/ 尚未生成（运行 node tools/build-mock-packs.ts 后此用例生效）')
-    return
-  }
+test('buildMockPacks 产物：trust.json 可载，5 包验签 + 已审签，installed 索引含 5 包，同版本重装被拒（防回滚）', async () => {
+  // packs/ 是 gitignored 的开发产物：这里在临时目录自建，干净树上也能跑（不再 skip）
+  const packsDir = tmp('bpkg-built-')
+  await buildMockPacks(packsDir)
   const trust = loadTrust(join(packsDir, 'trust.json'))
   for (const id of ['M-K1', 'M-K2', 'M-K3', 'M-K4', 'M-K2N']) {
     const f = join(packsDir, `${id}-1.0.0.bpkg`)
-    if (!existsSync(f)) { t.skip(`packs/${id}-1.0.0.bpkg not built`); return }
+    assert.ok(existsSync(f), `${id} 未生成`)
     const v = verifyPack(f, trust)
     assert.equal(v.ok, true, `${id}: ${v.reason}`)
     assert.equal(v.signedOff, true, `${id} signedOff`)
   }
   const idx = readInstalledIndex(join(packsDir, 'installed'))
   assert.equal(Object.keys(idx.installed).length, 5)
-  // 复制到临时目录再 installPack 同版本 → 回滚被拒（用真实 repo packs）
-  const copy = tmp('bpkg-repo-copy-')
+  // 同版本再装一次 → 防回滚拒绝
+  const copy = tmp('bpkg-built-copy-')
   cpSync(packsDir, copy, { recursive: true })
   assert.throws(
     () => installPack(join(copy, 'M-K2N-1.0.0.bpkg'), join(copy, 'installed'), trust),

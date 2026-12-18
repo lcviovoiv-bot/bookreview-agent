@@ -35,6 +35,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { startMockDsapi } from '../tools/mock-dsapi.ts'
+import { buildMockPacks } from '../tools/build-mock-packs.ts'
 import { LlmClient } from '../src/llm/index.ts'
 import { parseDocument } from '../src/doc/index.ts'
 import { buildBookmap } from '../src/structure/bookmap.ts'
@@ -651,14 +652,17 @@ const SCENARIO = {
 test('runReview（arm B）：baseCalls = 2N + 7W + 12 = 120；产物齐；review.json 含 model 候选', async () => {
   const mock = await startMockDsapi({ port: 0, quiet: true, scenario: SCENARIO })
   const outDir = tempOut('full')
+  // packs/ 是 gitignored 的开发产物：测试自建到临时目录，不依赖仓库里是否已生成（否则 `node --test` 在干净树上会假失败）
+  const packsDir = join(outDir, 'packs')
   try {
+    await buildMockPacks(packsDir)
     const r = await runReview({
       docPath: DOC_PATH,
       outDir,
       baseUrl: mock.baseUrl,
       model: 'mock',
       asOf: '2026-12-18',
-      packsDir: join(fileURLToPath(new URL('..', import.meta.url)), 'packs'),
+      packsDir,
     })
     assert.equal(r.arm, 'B')
     assert.equal(r.chapters, N)
