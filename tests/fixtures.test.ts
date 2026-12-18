@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 
 import { zipReadMap } from '../src/util/zip.ts'
 import {
@@ -293,7 +294,14 @@ test('sample-planted.expected.json：24 项、字段齐全、ruleId 属于冻结
   assert.equal(items.length, 24, `expected 24 planted items, got ${items.length}`)
   assert.deepEqual(items, JSON.parse(JSON.stringify(PLANTED_EXPECTED)), 'on-disk expected.json must equal the generator constant')
   for (const it of items as Record<string, unknown>[]) {
-    assert.deepEqual(Object.keys(it).sort(), ['group', 'quote', 'right', 'ruleId', 'wrong'])
+    // 5 个既有字段含义不变；match / hitOlds 为可选新增（rev-b0-04 D2）
+    for (const k of ['group', 'quote', 'right', 'ruleId', 'wrong']) assert.ok(k in it, `missing field: ${k}`)
+    for (const k of Object.keys(it)) {
+      assert.ok(
+        ['group', 'quote', 'right', 'ruleId', 'wrong', 'match', 'hitOlds'].includes(k),
+        `unexpected field in expected.json: ${k}`,
+      )
+    }
     assert.equal(it.group, 'proofreading')
     assert.equal(typeof it.ruleId, 'string')
     assert.ok(REVIEW_RULE_IDS.has(it.ruleId as string), `unknown ruleId: ${String(it.ruleId)}`)
@@ -303,10 +311,23 @@ test('sample-planted.expected.json：24 项、字段齐全、ruleId 属于冻结
     assert.notEqual(it.wrong, it.right, 'wrong must differ from right')
     assert.ok((it.quote as string).includes(it.wrong as string), `quote must contain wrong: ${String(it.wrong)}`)
     assert.notEqual(it.quote, it.wrong, 'quote should carry context around the error')
+    // match 口径：exact = 单 hit 且 hit.old === wrong；span = 多 hit 复合或 hit.old 是 wrong 的子串（需给 hitOlds）
+    assert.ok(it.match === 'exact' || it.match === 'span', `match must be exact|span: ${String(it.match)}`)
+    if (it.match === 'span') {
+      assert.ok(Array.isArray(it.hitOlds) && (it.hitOlds as unknown[]).length >= 1, 'span item must carry hitOlds')
+      for (const h of it.hitOlds as string[]) assert.ok((it.wrong as string).includes(h), `hitOlds entry ${JSON.stringify(h)} must be a substring of wrong`)
+    } else {
+      assert.ok(!('hitOlds' in it), 'exact item should not carry hitOlds')
+    }
   }
   // 至少覆盖 8 种不同规则（少而精、覆盖多类）
   const ruleCount = new Set(items.map((x: any) => x.ruleId)).size
   assert.ok(ruleCount >= 8, `expected ≥8 distinct ruleIds, got ${ruleCount}`)
+  // match 分布：18 exact + 6 span（跨 hit 的复合 wrong）
+  const exact = items.filter((x: any) => x.match === 'exact').length
+  const span = items.filter((x: any) => x.match === 'span').length
+  assert.equal(exact, 18, `expected 18 exact items, got ${exact}`)
+  assert.equal(span, 6, `expected 6 span items, got ${span}`)
 })
 
 test('sample-planted.md：24 处植入全部真实存在且各只出现 1 次（计数 = 实际植入数）', () => {
@@ -412,4 +433,126 @@ test('若 src/doc 已合入：sample-book.md / .txt / .docx 均可被 parseDocum
   assert.ok(kinds.has('reference'), 'docx should yield reference blocks')
   assert.equal(docx.blocks.filter((b) => b.type === 'footnote').length, 6, 'docx should yield 6 footnote blocks')
   assert.equal(docx.blocks.filter((b) => b.type === 'reference').length, 6, 'docx should yield 6 reference blocks')
+})
+
+// ------------------------------------------------------------ 8. rev-b0-04 D2：span 口径与真实 RULES 扫描对照
+
+test('expected.json 按「重叠 hit 区间」口径与 src/mechanical/rules 的 RULES 扫描结果对齐（18 exact + 6 span）', async () => {
+  type Hit = { ruleId: string; charStart: number; charEnd: number; old: string; newText: string }
+  let rules: { ruleId: string; scan: (t: string) => Hit[] }[]
+  try {
+    const mod = (await import('../src/mechanical/rules/index.ts')) as unknown as {
+      RULES: { ruleId: string; scan: (t: string) => Hit[] }[]
+    }
+    rules = mod.RULES
+  } catch {
+    return // 规则层尚在变动：不因依赖方缺失而变红（B2 落地后此用例会真正跑）
+  }
+  const md = readFileSync(PLANTED_MD_PATH, 'utf8')
+  const items = JSON.parse(readFileSync(EXPECTED_PATH, 'utf8')) as typeof PLANTED_EXPECTED
+  const byRule = new Map(rules.map((r) => [r.ruleId, r]))
+  let exactSeen = 0
+  let spanSeen = 0
+  for (const e of items) {
+    const rule = byRule.get(e.ruleId)
+    assert.ok(rule, `ruleId not found in RULES: ${e.ruleId}`)
+    const qStart = md.indexOf(e.quote)
+    assert.ok(qStart >= 0, `quote not found: ${e.quote}`)
+    const start = qStart + e.quote.indexOf(e.wrong)
+    const end = start + e.wrong.length
+    // 只取与错误区间重叠的 hit（不是 hit.old === wrong）
+    const hits = rule!.scan(md)
+      .filter((h) => h.charStart < end && h.charEnd > start)
+      .sort((a, b) => a.charStart - b.charStart)
+    assert.ok(hits.length >= 1, `no overlapping hit for ${e.ruleId} ${JSON.stringify(e.wrong)}`)
+    // 把 hit.newText 按位置依序拼回区间 → 应 === right
+    let composed = ''
+    let cur = start
+    for (const h of hits) {
+      assert.ok(h.charStart >= cur, `overlapping hits must be ordered/non-overlapping for ${JSON.stringify(e.wrong)}`)
+      composed += md.slice(cur, h.charStart) + h.newText
+      cur = h.charEnd
+    }
+    composed += md.slice(cur, end)
+    assert.equal(composed, e.right, `span composition mismatch for ${e.ruleId} ${JSON.stringify(e.wrong)}`)
+    if (e.match === 'exact') {
+      exactSeen++
+      assert.equal(hits.length, 1, `exact item must have exactly 1 hit: ${JSON.stringify(e.wrong)}`)
+      assert.equal(hits[0]!.old, e.wrong)
+      assert.equal(hits[0]!.newText, e.right)
+      assert.ok(!e.hitOlds, 'exact item should not carry hitOlds')
+    } else {
+      spanSeen++
+      assert.deepEqual(hits.map((h) => h.old), e.hitOlds ?? [], `hitOlds mismatch for ${JSON.stringify(e.wrong)}`)
+      assert.ok(hits.length > 1 || hits[0]!.old !== e.wrong, 'span item must be multi-hit or hit.old a proper substring of wrong')
+    }
+  }
+  assert.equal(exactSeen, 18)
+  assert.equal(spanSeen, 6)
+  // 反证：只用 hit.old === wrong 只能匹配 18/24（说明为什么需要 span 口径）
+  let strictEq = 0
+  for (const e of items) {
+    const rule = byRule.get(e.ruleId)!
+    if (rule.scan(md).some((h) => h.old === e.wrong)) strictEq++
+  }
+  assert.equal(strictEq, 18, `hit.old === wrong should match only 18/24, got ${strictEq}`)
+})
+
+test('fixtures/README.md 存在并写明 expected 的区间口径与 docx 来源（rev-b0-04 D1/D2）', () => {
+  const readmePath = join(FIXTURES_DIR, 'README.md')
+  assert.ok(existsSync(readmePath), 'fixtures/README.md missing')
+  const readme = readFileSync(readmePath, 'utf8')
+  assert.ok(/区间标记/.test(readme), 'README should say quote/wrong are interval markers')
+  assert.ok(/match/.test(readme) && /hitOlds/.test(readme), 'README should document match / hitOlds')
+  assert.ok(/span/.test(readme) && /exact/.test(readme))
+  assert.ok(/make-fixtures\.ts/.test(readme), 'README should state sample-book.docx comes from make-fixtures.ts')
+  assert.ok(/gen_docx\.py/.test(readme), 'README should mention gen_docx.py is optional')
+  assert.ok(/--force/.test(readme), 'README should document the --force guard')
+  // README 是静态说明，不参与 make-fixtures 的 6 个数据文件生成
+  assert.ok(!(FIXTURE_FILE_NAMES as readonly string[]).includes('README.md'))
+})
+
+// ------------------------------------------------------------ 9. rev-b0-04 D1：gen_docx.py 默认不碰仓库
+
+const GEN_DOCX = join(ROOT, 'tools', 'gen_docx.py')
+const hasPyDocx = (): boolean => spawnSync('python3', ['-c', 'import docx'], { encoding: 'utf8' }).status === 0
+
+test('gen_docx.py 无参默认运行写临时目录、不碰 fixtures/sample-book.docx（rev-b0-04 D1）', () => {
+  if (!hasPyDocx()) return // 无 python-docx：脚本本就是可选路径，跳过
+  const before = readFileSync(DOCX_PATH)
+  const r = spawnSync('python3', [GEN_DOCX], { encoding: 'utf8', cwd: ROOT })
+  assert.equal(r.status, 0, `gen_docx.py default run failed: ${r.stderr}`)
+  const after = readFileSync(DOCX_PATH)
+  assert.ok(before.equals(after), 'default gen_docx.py run must NOT modify fixtures/sample-book.docx')
+  const wrote = r.stdout.split('\n').find((l) => l.startsWith('wrote ')) ?? ''
+  assert.ok(wrote.length > 0, `expected a "wrote ..." line, got: ${r.stdout}`)
+  const outPath = wrote.slice('wrote '.length).split(/\s+/)[0]!
+  assert.ok(!outPath.includes(FIXTURES_DIR), `default output must stay out of fixtures/: ${outPath}`)
+  assert.ok(!outPath.startsWith(ROOT + '/'), `default output must stay out of the repo: ${outPath}`)
+  assert.match(outPath, /sample-book\.pydocx\.docx$/)
+  assert.ok(existsSync(outPath), `default output should exist in temp: ${outPath}`)
+  assert.match(r.stdout, /sha256: [0-9a-f]{64}/, 'should print sha256 of the written file')
+  // 其它 5 个 fixture 也不受影响（与现场重建一致）
+  for (const f of buildFixtureFiles()) {
+    if (f.name === 'sample-book.docx') continue
+    assert.ok(readFileSync(join(FIXTURES_DIR, f.name)).equals(f.data), `${f.name} changed by gen_docx.py`)
+  }
+})
+
+test('gen_docx.py 写仓库需显式 --force；缺 --force 拒绝且文件不变；--check 打印当前 sha256', () => {
+  if (!hasPyDocx()) return
+  const before = readFileSync(DOCX_PATH)
+  const w = spawnSync('python3', [GEN_DOCX, '--out', 'fixtures/sample-book.docx'], { encoding: 'utf8', cwd: ROOT })
+  assert.notEqual(w.status, 0, 'writing repo fixture without --force must be refused')
+  assert.ok(/提交版 docx 由 node tools\/make-fixtures\.ts 生成/.test(w.stderr), `stderr should carry the hint, got: ${w.stderr}`)
+  assert.ok(readFileSync(DOCX_PATH).equals(before), 'refused write must leave fixture untouched')
+
+  const c = spawnSync('python3', [GEN_DOCX, '--check'], { encoding: 'utf8', cwd: ROOT })
+  assert.equal(c.status, 0, `--check failed: ${c.stderr}`)
+  const shaLine = c.stdout.split('\n').find((l) => l.startsWith('sha256: ')) ?? ''
+  assert.ok(shaLine.length > 0, `--check should print sha256, got: ${c.stdout}`)
+  const printed = shaLine.slice('sha256: '.length).trim()
+  const actual = createHash('sha256').update(readFileSync(DOCX_PATH)).digest('hex')
+  assert.equal(printed, actual, '--check sha256 must equal the on-disk fixture sha256')
+  assert.match(c.stdout, /deterministic: MATCH/, '--check should report MATCH against the deterministic product')
 })

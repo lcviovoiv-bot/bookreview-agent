@@ -8,7 +8,17 @@
  *   - sample-book.docx            同一内容的最小可用 OOXML（Heading1/Heading2、正文、表格、6 个真实脚注）
  *   - sample-planted.md           含 24 处植入编校错误的短文稿（供 B2 确定性层冒烟）
  *   - sample-planted.txt          sample-planted.md 的纯文本
- *   - sample-planted.expected.json  24 项期望：{ group:'proofreading', ruleId, quote, wrong, right }
+ *   - sample-planted.expected.json  24 项期望：{ group:'proofreading', ruleId, quote, wrong, right, match, hitOlds? }
+ *     （`quote` / `wrong` 是**区间标记**，不是单个 hit.old —— 比对口径见下方「expected.json 比对口径」一段及 fixtures/README.md）
+ *
+ * expected.json 比对口径（v1.7 B0-04 / rev-b0-04 D2）：
+ *   - 定位：`quote` 在 sample-planted.md 中唯一出现，`wrong` 是 `quote` 里的一段；错误区间 = quote 内 wrong 的 [start, end)。
+ *   - 比对：用 ruleId 对应规则（src/mechanical/rules）扫描，取与错误区间**重叠**的 hit；把这些 hit 的 newText
+ *     按位置依序替换回区间，结果应 === `right`。**不能只用 `hit.old === wrong` 判定**（那样只匹配 18/24）。
+ *   - `match: 'exact'`（18 项）：区间内恰 1 个 hit，hit.old === wrong。
+ *   - `match: 'span'`（6 项）：区间为多 hit 复合 —— `"知识组织"` / `"文献数字化"`（一对直引号 → 2 个 hit）、
+ *     `(见图1)` / `(共12章)`（一对英文括号 → 2 个 hit）、`文献   数字化` / `整理   工作`（3 连续空格 → 1 个 hit.old='   '）；
+ *     此时 hit.old !== wrong，`hitOlds` 按位置序列出各 hit.old。
  *
  * docx 说明：本机 python3 不保证装 python-docx，所以提交版 .docx 由 zipWrite 直接拼装（[Content_Types].xml、
  * _rels/.rels、docProps/core.xml、word/document.xml、word/_rels/document.xml.rels、word/styles.xml、
@@ -533,9 +543,16 @@ export function stripMdToTxt(md: string): string {
 export interface ExpectedItem {
   group: 'proofreading'
   ruleId: string
+  /** 区间标记：在 sample-planted.md 中唯一出现（定位上下文）。 */
   quote: string
+  /** 区间标记：quote 内的一段，标记期望被规则覆盖的「错误区间」（不保证 === 单个 hit.old，见 match）。 */
   wrong: string
+  /** 期望的替换后文本：错误区间内所有重叠 hit 的 newText 依序拼回后的整段。 */
   right: string
+  /** 比对口径：'exact' = 区间内单个 hit 且 hit.old === wrong；'span' = 区间内多 hit 复合 / hit.old 是 wrong 的子串。 */
+  match?: 'exact' | 'span'
+  /** match === 'span' 时：区间内应命中的各 hit.old（按位置序）。 */
+  hitOlds?: string[]
 }
 
 /** 含 24 处明确植入的编校错误（每处 wrong 在全文只出现 1 次，quote 也只出现 1 次）。 */
@@ -565,30 +582,30 @@ export const PLANTED_MD: string = [
 ].join('\n')
 
 export const PLANTED_EXPECTED: ExpectedItem[] = [
-  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '把地方文献的整理做为一项长期任务来抓', wrong: '做为', right: '作为' },
-  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '既使条件有限，也努力保证著录质量', wrong: '既使', right: '即使' },
-  { group: 'proofreading', ruleId: 'R-DATE-FORMAT', quote: '截至 2026.12.18，全省共整理地方文献', wrong: '2026.12.18', right: '2026年12月18日' },
-  { group: 'proofreading', ruleId: 'R-NUM-THOUSAND', quote: '全省共整理地方文献 128000 册', wrong: '128000', right: '128,000' },
-  { group: 'proofreading', ruleId: 'R-NUM-THOUSAND', quote: '数字化影像 35600 幅', wrong: '35600', right: '35,600' },
-  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '取得了显著地成果', wrong: '显著地成果', right: '显著的成果' },
-  { group: 'proofreading', ruleId: 'R-QUOTE-CURLY', quote: '坚持"知识组织"与', wrong: '"知识组织"', right: '“知识组织”' },
-  { group: 'proofreading', ruleId: 'R-QUOTE-CURLY', quote: '与"文献数字化"并重', wrong: '"文献数字化"', right: '“文献数字化”' },
-  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '以认真得态度对待每一道工序', wrong: '认真得态度', right: '认真的态度' },
-  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '许多读者迫不急待地想要查阅', wrong: '迫不急待', right: '迫不及待' },
-  { group: 'proofreading', ruleId: 'R-BRACKET-HALF2FULL', quote: '优化了检索界面(见图1)', wrong: '(见图1)', right: '（见图1）' },
-  { group: 'proofreading', ruleId: 'R-ELLIPSIS', quote: '年鉴、家谱...等类型', wrong: '...', right: '……' },
-  { group: 'proofreading', ruleId: 'R-ELLIPSIS', quote: '既包括刻本、抄本…也包括碑刻拓片', wrong: '…', right: '……' },
-  { group: 'proofreading', ruleId: 'R-BRACKET-HALF2FULL', quote: '《地方文献著录规则》(共12章)的要求', wrong: '(共12章)', right: '（共12章）' },
-  { group: 'proofreading', ruleId: 'R-HALF-FULL-ALNUM', quote: 'ＰＤＦ 格式的影像文件要统一命名', wrong: 'ＰＤＦ', right: 'PDF' },
-  { group: 'proofreading', ruleId: 'R-HALF-FULL-ALNUM', quote: 'ＤＯＩ 标识符要逐条核对', wrong: 'ＤＯＩ', right: 'DOI' },
-  { group: 'proofreading', ruleId: 'R-PUNCT-WIDTH', quote: '第一,部分单位对著录规范的理解还不一致', wrong: ',', right: '，' },
-  { group: 'proofreading', ruleId: 'R-PUNCT-WIDTH', quote: '“统一规划;分级实施”', wrong: ';', right: '；' },
-  { group: 'proofreading', ruleId: 'R-DATE-FORMAT', quote: '版本日期既有 2026/12/18 这样的写法', wrong: '2026/12/18', right: '2026年12月18日' },
-  { group: 'proofreading', ruleId: 'R-SEQ-STYLE', quote: '1、基础著录存在漏项', wrong: '1、', right: '1.' },
-  { group: 'proofreading', ruleId: 'R-SEQ-STYLE', quote: '2、元数据审核不够严格', wrong: '2、', right: '2.' },
-  { group: 'proofreading', ruleId: 'R-SPACE-REDUNDANT', quote: '还存在 文献   数字化 与', wrong: '文献   数字化', right: '文献 数字化' },
-  { group: 'proofreading', ruleId: 'R-SPACE-REDUNDANT', quote: '与 整理   工作 环节衔接不畅', wrong: '整理   工作', right: '整理 工作' },
-  { group: 'proofreading', ruleId: 'R-DASH', quote: '研究--实践的转化也还不够充分', wrong: '--', right: '——' },
+  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '把地方文献的整理做为一项长期任务来抓', wrong: '做为', right: '作为', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '既使条件有限，也努力保证著录质量', wrong: '既使', right: '即使', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-DATE-FORMAT', quote: '截至 2026.12.18，全省共整理地方文献', wrong: '2026.12.18', right: '2026年12月18日', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-NUM-THOUSAND', quote: '全省共整理地方文献 128000 册', wrong: '128000', right: '128,000', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-NUM-THOUSAND', quote: '数字化影像 35600 幅', wrong: '35600', right: '35,600', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '取得了显著地成果', wrong: '显著地成果', right: '显著的成果', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-QUOTE-CURLY', quote: '坚持"知识组织"与', wrong: '"知识组织"', right: '“知识组织”', match: 'span', hitOlds: ['"', '"'] },
+  { group: 'proofreading', ruleId: 'R-QUOTE-CURLY', quote: '与"文献数字化"并重', wrong: '"文献数字化"', right: '“文献数字化”', match: 'span', hitOlds: ['"', '"'] },
+  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '以认真得态度对待每一道工序', wrong: '认真得态度', right: '认真的态度', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-TYPO-PAIR', quote: '许多读者迫不急待地想要查阅', wrong: '迫不急待', right: '迫不及待', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-BRACKET-HALF2FULL', quote: '优化了检索界面(见图1)', wrong: '(见图1)', right: '（见图1）', match: 'span', hitOlds: ['(', ')'] },
+  { group: 'proofreading', ruleId: 'R-ELLIPSIS', quote: '年鉴、家谱...等类型', wrong: '...', right: '……', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-ELLIPSIS', quote: '既包括刻本、抄本…也包括碑刻拓片', wrong: '…', right: '……', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-BRACKET-HALF2FULL', quote: '《地方文献著录规则》(共12章)的要求', wrong: '(共12章)', right: '（共12章）', match: 'span', hitOlds: ['(', ')'] },
+  { group: 'proofreading', ruleId: 'R-HALF-FULL-ALNUM', quote: 'ＰＤＦ 格式的影像文件要统一命名', wrong: 'ＰＤＦ', right: 'PDF', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-HALF-FULL-ALNUM', quote: 'ＤＯＩ 标识符要逐条核对', wrong: 'ＤＯＩ', right: 'DOI', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-PUNCT-WIDTH', quote: '第一,部分单位对著录规范的理解还不一致', wrong: ',', right: '，', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-PUNCT-WIDTH', quote: '“统一规划;分级实施”', wrong: ';', right: '；', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-DATE-FORMAT', quote: '版本日期既有 2026/12/18 这样的写法', wrong: '2026/12/18', right: '2026年12月18日', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-SEQ-STYLE', quote: '1、基础著录存在漏项', wrong: '1、', right: '1.', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-SEQ-STYLE', quote: '2、元数据审核不够严格', wrong: '2、', right: '2.', match: 'exact' },
+  { group: 'proofreading', ruleId: 'R-SPACE-REDUNDANT', quote: '还存在 文献   数字化 与', wrong: '文献   数字化', right: '文献 数字化', match: 'span', hitOlds: ['   '] },
+  { group: 'proofreading', ruleId: 'R-SPACE-REDUNDANT', quote: '与 整理   工作 环节衔接不畅', wrong: '整理   工作', right: '整理 工作', match: 'span', hitOlds: ['   '] },
+  { group: 'proofreading', ruleId: 'R-DASH', quote: '研究--实践的转化也还不够充分', wrong: '--', right: '——', match: 'exact' },
 ]
 
 export function renderPlantedExpectedJson(): string {
