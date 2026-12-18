@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "bookreview —— 面向出版社编辑的离线图书审读智能体（审读层 × 确定性编校层 × 工作台 × 改稿 × 格式调整）",
-  "bin": { "bookreview": "./src/cli.ts" },
+  "bin": {
+    "bookreview": "./src/cli.ts"
+  },
   "scripts": {
     "doctor": "node src/cli.ts doctor",
     "review": "node src/cli.ts review",
@@ -20,7 +22,12 @@
     "typecheck": "node tools/typecheck.ts",
     "gate": "node eval/gate.ts"
   },
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
+  }
 }
