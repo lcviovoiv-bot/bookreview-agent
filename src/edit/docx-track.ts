@@ -302,10 +302,18 @@ export function exportTrackedDocx(input: {
   // 段落索引只解析一次（w:p 的数量与顺序在各趟之间不变）
   interface Work { c: TrackedChange; i: number; pi: number; delta: number }
   let pending: Work[] = []
+  const unprocessed: { index: number; blockId: string; reason: string }[] = []
   input.changes.forEach((c, i) => {
     const pi = c.docxParagraph ?? blockPara.get(c.blockId)
     if (pi === undefined || !Number.isInteger(pi) || pi < 0 || pi >= paras0.length) {
       problems.push(`${label(c, i)}：无法定位段落（docxParagraph 缺失或越界）`)
+      return
+    }
+    // 段落文本为空：该 w:p 是**文本框宿主段**（w:txbxContent 的内容另成块，宿主段自身无 w:t）
+    // 或空段。方案 §8「写回约束」要求文本框**默认跳过并列入「未处理区」清单**——
+    // 此前只记 problems、没进 unprocessed，调用方无法把它与「真正的失败」区分开。
+    if (paras0[pi]!.text.length === 0) {
+      unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框宿主段 / 空段（无可写文本）' })
       return
     }
     pending.push({ c, i, pi, delta: 0 })
@@ -318,7 +326,7 @@ export function exportTrackedDocx(input: {
   let expIns = 0
   let expDel = 0
   const appliedIdx: number[] = []
-  const unprocessed: { index: number; blockId: string; reason: string }[] = []
+
   /** 已应用编辑（原始偏移 + 长度差），用于给被推迟的改动重算偏移 */
   const appliedEdits: { pi: number; cs: number; ce: number; delta: number }[] = []
 

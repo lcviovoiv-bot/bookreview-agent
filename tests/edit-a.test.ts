@@ -425,3 +425,38 @@ test('fidelityFromDocx：真实导出文件 delta 与 changes 一致', () => {
   assert.equal(g.delta, 0)
   assert.equal(g.changedDelta, -1)
 })
+
+test('未处理区：文本框宿主段也进 unprocessed（方案 §8「文本框默认跳过并列入未处理区」）', () => {
+  // 文本框内容另成块（docx.ts 的 excluded:'textbox'），宿主 w:p 自身无 w:t → 段落文本为空。
+  // 此前只记 problems、不进 unprocessed，调用方无法把它与「真正的失败」区分开。
+  const dir = mkdtempSync(join(tmpdir(), 'br-tb-'))
+  try {
+    const body =
+      '<w:p><w:r><w:t xml:space="preserve">普通段落里的错字。</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t xml:space="preserve">文本框里的错字。</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p>'
+    const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document ${W_NS}><w:body>${body}</w:body></w:document>`
+    const src = join(dir, 'in.docx')
+    writeFileSync(src, zipWrite([
+      { name: 'word/document.xml', data: Buffer.from(doc, 'utf8'), method: 'deflate' as const },
+      { name: '[Content_Types].xml', data: Buffer.from('<?xml version="1.0"?><Types/>', 'utf8'), method: 'deflate' as const },
+    ]))
+    const out = join(dir, 'out.docx')
+    const r = exportTrackedDocx({
+      sourcePath: src, outPath: out,
+      changes: [
+        { commentId: 'c0', blockId: 'b0', docxParagraph: 0, charStart: 6, charEnd: 8, old: '错字', new: '错词' },
+        { commentId: 'c1', blockId: 'b1', docxParagraph: 1, charStart: 5, charEnd: 7, old: '错字', new: '错词' },
+      ],
+    })
+    assert.equal(r.applied, 1, '只改普通段落')
+    assert.equal(r.problems.length, 0, `文本框宿主段不算「失败」：${r.problems.join('; ')}`)
+    const un = r.unprocessed ?? []
+    assert.equal(un.length, 1, '文本框宿主段须进 unprocessed')
+    assert.equal(un[0]!.index, 1)
+    assert.match(un[0]!.reason, /文本框/)
+    assert.deepEqual(r.appliedIndexes, [0], '账本只记真正写入的')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
