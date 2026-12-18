@@ -15,7 +15,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -117,6 +117,69 @@ test('run-review：凭证失效 → 立刻中止、未完成清单齐全、产�
     const md = readFileSync(join(dir, 'out', 'report.md'), 'utf8')
     assert.ok(md.includes('未完成窗口'), '报告披露未完成窗口')
     assert.ok(md.includes('未完成通道'), '报告披露未完成通道')
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('run-review：S4 窗口**中途**凭证失效 → 不落检查点、该窗口记未完成、--resume 会重跑（rev-dr D-1）', async () => {
+  const mock = await startMockDsapi({ port: 0, quiet: true } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-auth-mid-'))
+  const out = join(dir, 'out')
+  try {
+    // S2 = 25 次调用；第 40 次落在第 3 个窗口内部（每窗 7 次）→ 该窗口跑到一半凭证失效
+    let n = 0
+    let failAt = 40
+    const mk = (): LlmClient => new LlmClient({
+      baseUrl: mock.baseUrl,
+      model: 'mock',
+      retryDelayMs: 1,
+      fetchImpl: (async (u: string, init: unknown) => {
+        n += 1
+        if (n > failAt) return reply(401, '{"error":{"message":"unauthorized"}}')
+        return (globalThis.fetch as unknown as (a: string, b: unknown) => Promise<Response>)(u, init)
+      }) as never,
+    })
+
+    const r1 = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: out, baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm: mk(),
+    })
+    assert.equal(r1.authAborted, true)
+    const realHttp = n
+    // D-2：账上调用数 == 真实 HTTP 数（不把「未发出」的请求计入）
+    assert.equal(r1.calls.baseCalls + r1.calls.retryCalls, realHttp, '调用账应与真实 HTTP 数一致')
+    // 被中断的窗口**不落检查点 / 不写 window-results**
+    const files = readdirSync(join(out, 'window-results')).filter((f) => f.endsWith('.json'))
+    assert.equal(files.length, r1.reviewedWindows, '结果文件数 == 已评审窗口数（被中断的窗口不留产物）')
+    assert.ok((r1.unfinishedWindows?.length ?? 0) > 0, '被中断的窗口须记入未完成')
+    assert.equal((r1.reviewedWindows ?? 0) + (r1.unfinishedWindows?.length ?? 0), r1.windows, '已评审 + 未完成 == 总窗口')
+    // 产物里不得有 partial 窗口（partial 说明跑了一半却落了盘）
+    for (const f of files) {
+      const w = JSON.parse(readFileSync(join(out, 'window-results', f), 'utf8')) as { partial?: boolean }
+      assert.notEqual(w.partial, true, `${f} 不应是 partial（被中断的窗口不该落盘）`)
+    }
+    // 报告须写明「凭证失效」而不是只说「调用账触顶」
+    const md = readFileSync(join(out, 'report.md'), 'utf8')
+    assert.ok(md.includes('凭证失效中止'), '§12.3 须写明凭证失效原因')
+    assert.ok(md.includes('--resume'), '须给出续跑办法')
+
+    // 修复凭证后 --resume：被中断的窗口必须**重跑**（不是命中旧检查点）
+    failAt = Number.MAX_SAFE_INTEGER
+    const r2 = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: out, baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', resume: true, llm: mk(),
+    })
+    assert.equal(r2.authAborted, false, '凭证恢复后不再中止')
+    assert.equal(r2.reviewedWindows, r2.windows, '续跑后全部窗口已评审')
+    assert.equal(r2.unfinishedWindows?.length ?? 0, 0)
+    const files2 = readdirSync(join(out, 'window-results')).filter((f) => f.endsWith('.json'))
+    assert.equal(files2.length, r2.windows, '每窗都有结果')
+    for (const f of files2) {
+      const w = JSON.parse(readFileSync(join(out, 'window-results', f), 'utf8')) as { partial?: boolean; candidates?: unknown[] }
+      assert.notEqual(w.partial, true, `${f} 续跑后不应仍是 partial`)
+    }
   } finally {
     await mock.close()
     rmSync(dir, { recursive: true, force: true })

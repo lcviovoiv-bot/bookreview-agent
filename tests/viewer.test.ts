@@ -342,6 +342,52 @@ test('POST /api/action 传 action=edit → 走 /api/edit 的同一套校验（�
   }
 })
 
+test('服务路径防御式取值：畸形 location 不崩服务、不连累正常编辑（rev-dr D-4）', async () => {
+  const variants: [string, (c: Record<string, unknown>) => Record<string, unknown>][] = [
+    ['location 缺键', (c) => { const o = { ...c }; delete o.location; return o }],
+    ['location = null', (c) => ({ ...c, location: null })],
+    ['book 缺键', (c) => ({ ...c, location: { work: { blockId: 'ch01.b001', charStart: 5, charEnd: 7 } } })],
+    ['book = null', (c) => ({ ...c, location: { book: null } })],
+    ['charEnd < charStart', (c) => ({ ...c, location: { book: { ...(c.location as { book: object }).book, charStart: 9, charEnd: 2 } } })],
+    ['blockId 空串', (c) => ({ ...c, location: { book: { ...(c.location as { book: object }).book, blockId: '' } } })],
+  ]
+  for (const [name, mutate] of variants) {
+    const dir = makeOutDir()
+    // 在已有 review.json 里塞一条畸形条目
+    const review = JSON.parse(readFileSync(join(dir, 'review.json'), 'utf8')) as { comments: Record<string, unknown>[] }
+    review.comments.push(mutate(review.comments[0]!))
+    writeFileSync(join(dir, 'review.json'), JSON.stringify(review))
+    const srv = await createViewerServer({ outDir: dir })
+    try {
+      const page = await fetch(srv.url)
+      assert.equal(page.status, 200, `${name}: 服务应能起页`)
+      // 对正常条目做手改：不得被坏条目连累（坏条目不参与 offsetsAfter 重算）
+      const good = review.comments[0]!
+      const loc = good.location as { book: { blockId: string; charStart: number; charEnd: number; quoteSelector: { exact: string } } }
+      const block = JSON.parse(readFileSync(join(dir, 'bookmap.json'), 'utf8')) as { blocks: { blockId: string; text: string }[] }
+      const text = block.blocks.find((b) => b.blockId === loc.book.blockId)!.text
+      const before = text.slice(loc.book.charStart, loc.book.charEnd)
+      const r = await post(srv, '/api/edit', {
+        commentId: good.commentId,
+        anchor: { blockId: loc.book.blockId, charStart: loc.book.charStart, charEnd: loc.book.charEnd, quoteSelector: loc.book.quoteSelector },
+        before: { blockId: loc.book.blockId, charStart: loc.book.charStart, charEnd: loc.book.charEnd, text: before },
+        after: { blockId: loc.book.blockId, charStart: loc.book.charStart, charEnd: loc.book.charEnd, text: before },
+      })
+      assert.equal(r.status, 200, `${name}: 正常条目的手改不得被坏条目拒绝（${JSON.stringify(r.json)}）`)
+      // 坏条目写进有效视图的 work 必须是**空占位**而非坏数据
+      const eff = JSON.parse(readFileSync(join(dir, 'review.effective.json'), 'utf8')) as { comments: { location?: { work?: { blockId: string; charStart: number; charEnd: number } } }[] }
+      const bad = eff.comments[eff.comments.length - 1]!
+      const w = bad.location?.work
+      assert.ok(w, `${name}: 坏条目也应有 work（空占位）`)
+      assert.equal(typeof w!.blockId, 'string')
+      assert.ok(Number.isFinite(w!.charStart) && Number.isFinite(w!.charEnd), `${name}: 偏移必须是有限数`)
+      assert.ok(w!.charEnd >= w!.charStart, `${name}: 区间不得倒置`)
+    } finally {
+      await srv.close()
+    }
+  }
+})
+
 test('review.json sha256 全程不变；重启后状态一致', async () => {
   const dir = makeOutDir()
   const before = sha(join(dir, 'review.json'))

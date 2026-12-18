@@ -148,6 +148,34 @@ test('buildRefLlmFindings：锚点逐字校验；模型没补字段则不出 fin
   assert.equal(buildRefLlmFindings(wrongBm, [entry], comparisons).length, 0)
 })
 
+test('锚点容忍空白归一化（rev-dr D-8）；llm 侧数字值按字符串比对（rev-dr D-9）', () => {
+  // 题录行含两个连续空格：parseRefEntry 会把 raw 归一化成单空格，
+  // 若锚点要求 `old === raw` 逐字相等，这条题录的模型字段就没有确认卡。
+  const LINE = '[1] 地方文献资源建设研究[M].  北京: 国家图书馆出版社, 2021.'
+  const bm = { blocks: [{ blockId: 'ch01.b009', text: LINE }] }
+  const entry: RefEntry = { ...parseRefEntry(LINE, { blockId: 'ch01.b009', charStart: 0, charEnd: LINE.length }), id: 1 }
+  assert.ok(entry.raw.includes(' '), 'raw 已被归一化为单空格')
+  assert.notEqual(entry.raw, LINE, 'raw 与块原文不逐字相同（前提）')
+
+  // D-9：模型把 year 给成数字 2021 → 应按字符串比对，不能判成「模型未抽出该字段」
+  const fields = { provenance: 'llm' as const, author: '王立新', title: '地方文献资源建设研究', year: 2021 as unknown as string }
+  const cmp = compareRefFields(entry, fields)
+  const yearCmp = cmp.find((c) => c.fieldKey === 'year')!
+  assert.equal(yearCmp.match, true, '数字 2021 应与程序解析的 "2021" 判为一致')
+  assert.equal(yearCmp.source, 'regex', '两边都有值 → 采用程序值')
+
+  // D-8：原区间归一化后等于 raw → 出 finding，锚点 old 是**块原文**（含双空格）
+  const merged: RefEntry = { ...entry, authors: ['王立新'], provenance: 'llm', fieldsProvenance: { authors: 'llm' } }
+  const findings = buildRefLlmFindings(bm, [merged], [{ refId: 1, raw: entry.raw, fields: cmp }])
+  assert.equal(findings.length, 1, '空白归一化的题录也必须出确认卡')
+  assert.equal(findings[0]!.old, LINE, '锚点 old 用块原文（逐字可回溯）')
+  assert.match(findings[0]!.message, /authors/)
+
+  // 归一化后仍对不上 → 不出 finding（不猜位置）
+  const wrong = { blocks: [{ blockId: 'ch01.b009', text: '完全不同的文本内容' }] }
+  assert.equal(buildRefLlmFindings(wrong, [merged], [{ refId: 1, raw: entry.raw, fields: cmp }]).length, 0)
+})
+
 test('run-review 端到端：脏题录 → ref_llm → B 类 confirm/pending/suspected/MAJOR；调用数另计；arm A 不跑', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'br-refllm-'))
   const doc = join(dir, 'book.md')

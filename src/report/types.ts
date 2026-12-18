@@ -80,6 +80,8 @@ export interface ReportContext {
   /** 实际已评审窗口数 / 切片总窗口数（触顶时 < 总数；缺省视为全部已评审） */
   reviewedWindows?: number
   totalWindows?: number
+  /** true = 因 LLM 端点凭证失效（401 / 403）提前中止；§12.3 须写明原因与续跑办法 */
+  authAborted?: boolean
   /** 章卡（章节结构摘要 / 章标题） */
   chapterCards?: Record<string, ChapterCard> | null
   /** 书卡（总体评估可选的摘要 / 主旨） */

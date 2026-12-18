@@ -71,6 +71,14 @@ const SEVERITY_BY_LABEL: ReadonlyMap<string, Severity> = new Map<string, Severit
 function severityCell(text: string): string {
   const raw = text.trim()
   if (raw.length === 0) return ''
+  // 「级别 / 判定」形态：拆成两半，只给前半（级别）套徽标
+  const slash = raw.indexOf(' / ')
+  if (slash > 0) {
+    const sevPart = raw.slice(0, slash).trim()
+    const rest = raw.slice(slash + 3)
+    const sev = SEVERITY_BY_LABEL.get(sevPart)
+    return (sev ? severityBadgeHtml(sev, escapeHtml(sevPart)) : inline(sevPart)) + ' / ' + inline(rest)
+  }
   const sev = SEVERITY_BY_LABEL.get(raw)
   if (!sev) return inline(raw)
   return severityBadgeHtml(sev, escapeHtml(raw))
@@ -140,7 +148,9 @@ export function markdownToHtml(markdown: string): MdToHtmlResult {
         rows.push(splitRow(lines[i]))
         i += 1
       }
-      const sevCols = headers.map((h, k) => (h.trim() === '级别' ? k : -1)).filter(k => k >= 0)
+      // 「级别」列升级为三重编码徽标。表头可能是「级别」或「级别 / 判定」（路线图）：
+      // 后者的单元格形如「建议改 / 提示」——只把「级别」那一半做成徽标，「判定」保留纯文本。
+      const sevCols = headers.map((h, k) => (/级别/.test(h.trim()) ? k : -1)).filter(k => k >= 0)
       out.push('<div class="table-wrap"><table>')
       out.push('<thead><tr>' + headers.map(h => `<th>${inline(h)}</th>`).join('') + '</tr></thead>')
       out.push('<tbody>')

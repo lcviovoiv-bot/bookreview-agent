@@ -8,8 +8,17 @@
  * ## 为什么需要
  * 方案 v1.7 §3 的单窗输入预算按**字符**裁剪（19,600 字），但本地 dsapi 的硬约束是
  * **contextWindow（token）**。字符预算与 token 预算之间没有换算，30 万字书稿在 32k 上下文的小模型上
- * 会「每窗都超」——`doctor` 探测到的 contextWindow 目前没有任何地方与书稿规模对照。
- * 本模块把「书稿 / 单窗字符」换算成 token 上界，供 `doctor` 预检与报告披露。
+ * 会「每窗都超」——`doctor` 探测到的 contextWindow 原本没有任何地方与书稿规模对照。
+ * 本模块把「书稿 / 单窗字符」换算成 token 上界。
+ *
+ * ## 实际消费点（避免「文档说了代码没做」，rev-dr D-10）
+ * - `src/agents/run-review.ts`：`estimateTokens(书稿全文)` + `charsFitContext(单窗预算, contextWindow, 预留输出)`
+ *   → 落 `runtime.json.tokenEstimate`，超出时推一条 warning（**只披露不阻断**，不改 §3 字符预算）。
+ * - `src/cli.ts`：`review` 时读该 outDir 的 `runtime.json`（同 model）把 `contextWindow` / `maxOutputTokens`
+ *   传给 `runReview`，使预检用 doctor 的**实测值**而非默认值。
+ * - `textFitsContext` 目前**只有测试在用**（保留为公开 API：给「已知实际 prompt 文本」的调用方做精确预检）。
+ *
+ * `src/llm/doctor.ts` 里的 `tokenEstimate` 是**吞吐探针**的局部变量（探针要求输出的 token 数），与本模块无关。
  *
  * ## 系数（全部取**上界**，方向安全）
  * | 系数 | 值 | 方向 | 依据 |

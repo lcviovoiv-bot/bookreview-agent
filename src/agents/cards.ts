@@ -25,6 +25,7 @@
  */
 import type { BookMap, Chapter } from '../contracts.ts'
 import type { LlmClient, ChatMessage } from '../llm/index.ts'
+import { BrError } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
 import { resolveQuote } from '../structure/anchors.ts'
 import {
@@ -348,9 +349,13 @@ export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOption
     return await fn()
   }
 
+  // 凭证已失效（粘性标记）：立刻停止，不再逐章循环（client 也会短路，但这里省掉无谓循环）
+  const authDead = (): boolean => (llm as { authFailed?: boolean }).authFailed === true
+
   // ---- 1) 章卡 × N
   const chapterCards: Record<string, ChapterCard> = {}
   for (const ch of chapters) {
+    if (authDead()) throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止 S2')
     const key = `S2/chapter-card/${ch.chapterId}`
     const card = await callOnce<ChapterCard>(key, async () => {
       const prompt = renderPrompt('chapter-card', {
@@ -378,6 +383,7 @@ export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOption
   // ---- 2) 书卡 × 1（输入 = 目录 + 各章章卡）
   const toc = chapters.map((c) => `${c.chapterId} ${c.title}（${c.charCount} 字）`).join('\n')
   const cardsJson = JSON.stringify(chapters.map((c) => chapterCards[c.chapterId]))
+  if (authDead()) throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止 S2')
   const bookCardRaw = await callOnce<BookCard>('S2/book-card', async () => {
     const prompt = renderPrompt('book-card', {
       bookTitle: bm.title,
@@ -402,6 +408,7 @@ export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOption
   const ledger: LedgerStore = createLedger()
   let ledgerAdded = 0
   for (const ch of chapters) {
+    if (authDead()) throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止 S2')
     const key = `S2/ledger/${ch.chapterId}`
     const batch = await callOnce<LedgerBatch>(key, async () => {
       const prompt = renderPrompt('ledger', {

@@ -456,6 +456,20 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     retryCalls += c.retries
     if (used() >= hardCap) hitCap = true
   }
+  /**
+   * 按**真实发出的 HTTP 数**记账（rev-dr D-2）。
+   * 各 agent 层的 `calls` 是「计划的 attempt 数」——凭证失效被短路时请求并未发出，
+   * 照它记账会虚高（实测真实 40 次 HTTP，账上 46+7）。
+   */
+  const spendReal = (before: number): void => {
+    const real = Math.max(0, llm.stats.calls - before)
+    const retriesNow = Math.max(0, llm.stats.retries - retryCallsSeen)
+    retryCallsSeen = llm.stats.retries
+    baseCalls += Math.max(0, real - retriesNow)
+    retryCalls += retriesNow
+    if (used() >= hardCap) hitCap = true
+  }
+  let retryCallsSeen = 0
   const capWarning = (stage: string): boolean => {
     if (used() < hardCap) return false
     hitCap = true
@@ -488,13 +502,24 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     const parsed = parseReferences(bm)
     const dirty = parsed.filter((a) => isDirtyRef(a.entry))
     if (dirty.length > 0) {
+      const parseCallsBefore = llm.stats.calls
       const audit = await runRefLlmParse(
         llm,
         parsed.map((a) => a.entry),
-        (raw) => parseRefWithLlmDetailed(llm, raw, { quiet: true }),
+        async (raw) => {
+          // 凭证失效：立刻停止逐条循环（否则每条都白跑一次短路请求，虚增 parseRefCalls）
+          if ((llm as { authFailed?: boolean }).authFailed === true) {
+            return { value: null, calls: 0, warning: 'LLM 端点凭证已失效，PARSE_REF 中止' }
+          }
+          const r = await parseRefWithLlmDetailed(llm, raw, { quiet: true })
+          return { value: r.value, calls: r.calls, warning: r.warning }
+        },
         { limit: PARSE_REF_LIMIT },
       )
+      // parseRefCalls 按**真实 HTTP** 计（各条 attempts 累加会虚高）
+      audit.parseRefCalls = Math.max(0, llm.stats.calls - parseCallsBefore)
       parseRefCalls = audit.parseRefCalls
+      if (authFailedNow()) authAbort('S3 PARSE_REF')
       refLlmComparisons = audit.comparisons
       warnings.push(...audit.warnings)
       if (audit.attempted > 0) {
@@ -578,7 +603,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
       // 凭证失效：中止整轮（cards 保持 null → S4/S6 的上下文降级为空），不抛
       if (!isAuthError(e)) throw e
       authAbort('S2')
-      spend({ calls: llm.stats.calls, retries: llm.stats.retries })
+      spendReal(0)
       cr = { bookCard: { title: bm.title }, chapterCards: {}, ledger: createLedger(), calls: 0, skipped: 0, ran: 0, warnings: [] }
     }
     cards = cr
@@ -620,9 +645,12 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   const suspectAgg: ClaimSuspect[] = []
   let ctxBudget: ContextBudget | null = null
   let s4Stopped = false
+  /** 本次真正评审完成的窗口 key（命中检查点或跑完），用于区分「上次的产物」与「本次的成果」 */
+  const windowKeysReviewed = new Set<string>()
 
   if (arm === 'B' || arm === 'A+') {
     for (const win of windows) {
+      const callsBeforeWindow = llm.stats.calls
       if (authFailedNow()) {
         authAbort('S4')
         s4Stopped = true
@@ -639,14 +667,26 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
         if (hit.hit) {
           res = hit.value as WindowReviewResult
           skipped += 1
+          windowKeysReviewed.add(key)
         } else {
-          res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings), {
-            precision,
-            includeProof: true,
-          })
+          try {
+            res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings), {
+              precision,
+              includeProof: true,
+            })
+          } catch (e) {
+            // 凭证失效（rev-dr D-1）：**不落检查点、不写 window-results**——
+            // 否则 --resume 永不再跑这个窗口，报告却声称「已评审 12/12」。
+            if (!isAuthError(e)) throw e
+            authAbort('S4')
+            spendReal(callsBeforeWindow)
+            s4Stopped = true
+            break
+          }
           cp.save(key, res)
           ran += 1
           spend({ calls: res.calls, retries: res.retries })
+          windowKeysReviewed.add(key)
         }
         candidates.push(...res.candidates)
         unanchored.push(...res.unanchored)
@@ -669,11 +709,21 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
         if (hit.hit) {
           res = hit.value as Awaited<ReturnType<typeof runProof>>
           skipped += 1
+          windowKeysReviewed.add(key)
         } else {
-          res = await runProof(llm, bm, win, {}, { precision })
+          try {
+            res = await runProof(llm, bm, win, {}, { precision })
+          } catch (e) {
+            if (!isAuthError(e)) throw e
+            authAbort('S4')
+            spendReal(callsBeforeWindow)
+            s4Stopped = true
+            break
+          }
           cp.save(key, res)
           ran += 1
           spend({ calls: res.calls, retries: res.retries })
+          windowKeysReviewed.add(key)
         }
         candidates.push(...res.candidates)
         unanchored.push(...res.unanchored)
@@ -696,11 +746,19 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   const unfinishedWindows: string[] = []
   // S4：因触顶未评审的窗口（s4Stopped）与 S6：因触顶未跑的通道，一并披露（§12.3）
   if (s4Stopped || authAborted || (arm === 'B' && used() >= hardCap)) {
+    // 未完成 = 「没有可用结果」的窗口：本次既没跑完、也没有命中检查点。
+    // 不能只看 window-results/ 目录里有没有文件——那可能是**上一次运行**（凭证失效前）留下的，
+    // 会把「本次中途失效的窗口」误判成已完成（rev-dr D-1）。
     const done = new Set<string>()
     try {
       for (const f of readdirSync(p.windowResultsDir)) if (f.endsWith('.json')) done.add(f.slice(0, -5))
     } catch { /* 目录不存在：全部未跑 */ }
-    for (const win of windows) if (!done.has(win.windowId)) unfinishedWindows.push(win.windowId)
+    for (const win of windows) {
+      const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
+      // 命中检查点（本次 skipped）或本次真正跑完（有结果文件）→ 已评审
+      const reviewedNow = windowKeysReviewed.has(key)
+      if (!reviewedNow && !done.has(win.windowId)) unfinishedWindows.push(win.windowId)
+    }
   }
   if (arm === 'B') {
     const channelCtx: ChannelContext = {
@@ -728,7 +786,17 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
         res = hit.value as ChannelRunResult
         skipped += 1
       } else {
-        res = await runChannelDetailed(ch, llm, bm, channelCtx, { maxBookChars: o.maxBookChars })
+        const callsBeforeChannel = llm.stats.calls
+        try {
+          res = await runChannelDetailed(ch, llm, bm, channelCtx, { maxBookChars: o.maxBookChars })
+        } catch (e) {
+          // 凭证失效：不落检查点（--resume 会重跑该通道），其余通道记未完成
+          if (!isAuthError(e)) throw e
+          authAbort('S6')
+          spendReal(callsBeforeChannel)
+          for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
+          break
+        }
         cp.save(key, res)
         ran += 1
         spend({ calls: res.calls, retries: res.retries })
@@ -825,6 +893,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     unfinishedWindows,
     reviewedWindows: windows.length - unfinishedWindows.length,
     totalWindows: windows.length,
+    authAborted,
     chapterCards: cards ? cards.chapterCards : null,
     bookCard: cards ? cards.bookCard : null,
     asOf: doc.asOf,
@@ -858,6 +927,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   rt.precision = precision
   rt.source = detectSource(o.baseUrl)
   rt.contextBudget = ctxBudget ?? defaultContextBudget()
+  // 顶层写回**本次实际用于预检的**值（rev-dr D-3）：否则第二次 run 会用默认值覆盖 CLI 传入 / doctor 探测的值，
+  // 使 token 告警在同 outDir 的第二次运行里静默消失。
+  rt.contextWindow = ctxWindow
+  rt.maxOutputTokens = reserveOut
   // PARSE_REF 调用数**另计**（方案 §3「PARSE_REF ≤10/本（另计）」），不进 baseCalls / 328 / 492
   rt.parseRefCalls = parseRefCalls
   // 追加可选字段（CONTRACTS 允许「只增可选」）：书稿规模与单窗 token 预检（本地估算上界，非实测）

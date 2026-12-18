@@ -130,6 +130,41 @@ test('报告 §12.1：列出连续区段，且措辞不得把「覆盖不充分�
   assert.ok(sec.includes(seg.firstBlockId) && sec.includes(seg.lastBlockId))
 })
 
+test('区段含「未覆盖」块时注脚不得说「已纳入切片」（rev-dr D-7）', () => {
+  // 3 块覆盖 + 5 块**从未进任何窗口**（uncovered）
+  const bm = mkBm([...raw(3, 'a'), ...raw(5, 'b')])
+  const ids = bm.blocks.map((b) => b.blockId)
+  const cov = buildCoverage(bm, winsFor(bm, ids.slice(0, 3)))
+  assert.equal(cov.uncovered.length, 5, '前提：5 块未覆盖')
+  assert.ok((cov.insufficientSegments ?? []).length >= 1, '前提：形成连续区段')
+
+  const doc = {
+    schemaVersion: 'bookreview/1.7', bookId: bm.bookId, bookTitle: bm.title, asOf: '2026-12-18',
+    dataAsOf: null, staleAtReview: false, asOfStale: false,
+    verdict: { level: '小修', confidence: '中', basis: [] }, comments: [],
+    stats: { total: 0, byTriage: { error: 0, suspected: 0, hint: 0, risk: 0 }, bySeverity: { BLOCKER: 0, CRITICAL: 0, MAJOR: 0, MINOR: 0, SUGGESTION: 0 }, byPolicy: { auto: 0, confirm: 0, advice: 0, risk: 0 } },
+  } as unknown as ReviewDocument
+  const md = renderReport(doc, { coverage: cov })
+  const sec = md.slice(md.indexOf('### 12.1'), md.indexOf('### 12.2'))
+  // 不得出现「已纳入切片」（那会把没审说成审过）
+  assert.equal(sec.includes('这些区块已纳入切片'), false, '含未覆盖块时不得说「已纳入切片」')
+  assert.ok(sec.includes('从未进入任何审读窗口'), '须明写未覆盖块数')
+  assert.ok(sec.includes('不等于「未审阅」'), '措辞纪律仍在')
+  assert.ok(sec.includes('也不等于「无问题」'), '措辞纪律仍在')
+
+  // 全部已覆盖（只是路数不够）→ 仍可用「已纳入切片」措辞
+  const bm2 = mkBm(raw(8))
+  const ids2 = bm2.blocks.map((b) => b.blockId)
+  // 只让前 2 块进窗，但把 coveredByTarget 调低使后 6 块算 insufficient 而非 uncovered 不可能——
+  // 这里直接构造：全部进窗但目标调高 → insufficient 且 uncovered=0
+  const cov2 = buildCoverage(bm2, winsFor(bm2, ids2), { coveredByTarget: 999 })
+  assert.equal(cov2.uncovered.length, 0, '前提：无未覆盖块')
+  const md2 = renderReport(doc, { coverage: cov2 })
+  const sec2 = md2.slice(md2.indexOf('### 12.1'), md2.indexOf('### 12.2'))
+  assert.ok(sec2.includes('这些区块已纳入切片'), '无未覆盖块时用原措辞')
+  assert.equal(sec2.includes('从未进入任何审读窗口'), false)
+})
+
 test('无区段时不渲染该小节（不留空标题）', () => {
   const bm = mkBm(raw(3))
   const ids = bm.blocks.map((b) => b.blockId)

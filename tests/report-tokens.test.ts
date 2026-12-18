@@ -103,6 +103,81 @@ test('severityBadgeHtml：同时含形状 span 与标签文本；未知级别退
   assert.ok(withCount.includes('>12<'), '计数值')
 })
 
+test('no-hardcoded-colors 覆盖现代色彩函数与具名色（rev-dr D-5）', async () => {
+  // 真跑 eval/ci-assert.ts 的 runCiAssert：把 src/ eval/ tests/ 复制到临时目录当仓库根，
+  // 逐个注入 5 种颜色形态，断言守卫**真的**拦下（不是把正则抄一遍自证）。
+  const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { pathToFileURL } = await import('node:url')
+
+  const dir = mkdtempSync(join(tmpdir(), 'br-colorguard-'))
+  try {
+    for (const sub of ['src', 'eval', 'tests']) cpSync(join(ROOT, sub), join(dir, sub), { recursive: true })
+    const target = join(dir, 'src', 'viewer', 'render.ts')
+    const original = readFileSync(target, 'utf8')
+    const mod = (await import(pathToFileURL(join(dir, 'eval', 'ci-assert.ts')).href)) as {
+      runCiAssert: () => { id: string; ok: boolean; hits?: string[] }[]
+    }
+    const colorCheck = (): { ok: boolean; hits: string[] } => {
+      const c = mod.runCiAssert().find((x) => x.id === 'no-hardcoded-colors')!
+      return { ok: c.ok, hits: c.hits ?? [] }
+    }
+
+    // 0) 未改动的副本必须通过（守卫对真实仓库成立）
+    const clean = colorCheck()
+    assert.equal(clean.ok, true, `未改动的副本不应有硬编码色：${clean.hits.join('; ')}`)
+
+    // 1) 5 种形态逐一注入 → 全部必须被拦
+    const forms = [
+      'background:red',
+      'color:oklch(60% 0.2 30)',
+      'border-color:color-mix(in srgb, white 50%, black)',
+      'background:#ff0000',
+      'color:rgba(1,2,3,.5)',
+    ]
+    for (const form of forms) {
+      writeFileSync(target, `${original}\nconst INJECTED = '.x{${form}}'\n`, 'utf8')
+      const r = colorCheck()
+      assert.equal(r.ok, false, `${form} 应被拦下`)
+      assert.ok(r.hits.some((h) => h.includes('INJECTED') || h.includes('硬编码')), `${form} 应给出命中位置：${r.hits.join('; ')}`)
+    }
+
+    // 2) 关键字豁免：transparent / currentcolor 不是硬编码色值
+    for (const kw of ['background:transparent', 'color:currentcolor']) {
+      writeFileSync(target, `${original}\nconst INJECTED = '.x{${kw}}'\n`, 'utf8')
+      assert.equal(colorCheck().ok, true, `${kw} 不应被判为硬编码色`)
+    }
+
+    // 3) 还原后必须恢复通过
+    writeFileSync(target, original, 'utf8')
+    assert.equal(colorCheck().ok, true, '还原后应通过')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('路线图「级别 / 判定」列也做三重编码（rev-dr D-6）', () => {
+  const md = [
+    '# r',
+    '',
+    '| # | 条目编号 | 位置 | 级别 / 判定 | 类别 |',
+    '| --- | --- | --- | --- | --- |',
+    `| 1 | c-1 | 第一章 | ${EDITOR_SEVERITY_LABEL.MINOR} / 提示 | 字词 |`,
+    `| 2 | c-2 | 第二章 | ${EDITOR_SEVERITY_LABEL.BLOCKER} / 错误 | 结构 |`,
+    '',
+  ].join('\n')
+  const html = renderReportHtml(md)
+  const tbody = html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'))
+  assert.ok(tbody.includes('sev-badge--MINOR'), 'MINOR 徽标')
+  assert.ok(tbody.includes('sev-shape--dot'), 'MINOR 形状')
+  assert.ok(tbody.includes('sev-badge--BLOCKER'), 'BLOCKER 徽标')
+  assert.ok(tbody.includes('sev-shape--square-ring'), 'BLOCKER 形状')
+  // 「判定」那一半保留纯文本
+  assert.ok(tbody.includes(' / 提示'), '判定部分保留文本')
+  assert.ok(tbody.includes(' / 错误'), '判定部分保留文本')
+})
+
 test('报告 HTML：「级别」列渲染成三重编码徽标；认不出的级别原样输出', () => {
   const md = [
     '# 报告',

@@ -718,8 +718,27 @@ function section12(c: Ctx): string {
       ])))
       if (segs.length > 20) out.push(`> 另有 ${segs.length - 20} 段未列出。`)
       out.push('')
-      out.push('> 措辞说明：上表区段是**覆盖次数不足**（每块被覆盖次数低于目标），**不等于「未审阅」，也不等于「无问题」**——' +
-        '这些区块已纳入切片，只是独立审读路数不够。若该区段对您重要，建议单独送审。')
+      // 措辞纪律（MIT 仓库 lcviovoiv-bot/deepreview 的 coverageStatement）：
+      // 区段里可能混着「未覆盖」（从未进任何窗口）与「覆盖次数不足」——两者都不是「审过没问题」。
+      const uncov = new Set(cov.uncovered ?? [])
+      const segUncovered = segs.reduce((n, g) => {
+        // 区段内未覆盖块数（按块序在区段范围内数）
+        const ids = (cov.blocks ?? []).map((b) => b.blockId)
+        const a = ids.indexOf(g.firstBlockId)
+        const z = ids.indexOf(g.lastBlockId)
+        if (a < 0 || z < 0) return n
+        let k = 0
+        for (let i = a; i <= z; i++) if (uncov.has(ids[i]!)) k += 1
+        return n + k
+      }, 0)
+      if (segUncovered > 0) {
+        out.push(`> 措辞说明：上表区段共 ${segs.reduce((n, g) => n + g.blockCount, 0)} 块，其中 **${segUncovered} 块从未进入任何审读窗口**（未覆盖），` +
+          '其余为**覆盖次数不足**（每块被覆盖次数低于目标）。两者**都不等于「未审阅」，也不等于「无问题」**——' +
+          '前者是本次没有切片覆盖，后者是独立审读路数不够。若该区段对您重要，建议单独送审。')
+      } else {
+        out.push('> 措辞说明：上表区段是**覆盖次数不足**（每块被覆盖次数低于目标），**不等于「未审阅」，也不等于「无问题」**——' +
+          '这些区块已纳入切片，只是独立审读路数不够。若该区段对您重要，建议单独送审。')
+      }
     }
   }
   out.push('')
@@ -750,7 +769,13 @@ function section12(c: Ctx): string {
   ]))
   if (unfinishedWins.length > 0 || unfinished.length > 0) {
     out.push('')
-    out.push('> 调用账触顶或通道失败：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。')
+    if (ctx.authAborted === true) {
+      out.push('> **凭证失效中止**：LLM 端点返回 401 / 403（凭证无效或已过期），本次在上述「未完成」项之前停止新增调用。' +
+        '这些窗口 / 通道**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。' +
+        '已完成的阶段产物已落盘——**修复凭证后用 `--resume` 续跑**即可补齐（被中断的窗口不会落检查点）。')
+    } else {
+      out.push('> 调用账触顶或通道失败：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。')
+    }
   }
   if (rejected !== dismissed) out.push(`> 其中按编辑状态统计被判「不修改」的条目：${dismissed} 条。`)
   out.push('')

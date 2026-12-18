@@ -46,6 +46,8 @@ import type { BookMap, Confidence, Evidence, ModelCandidate, Severity, Suggested
 import { SEVERITIES, TRIAGES } from '../contracts.ts'
 import { PROFILE } from '../config/constants.ts'
 import type { LlmClient } from '../llm/index.ts'
+import { isAuthError } from '../llm/index.ts'
+import { BrError } from '../util/errors.ts'
 import { blockById, resolveQuote } from '../structure/anchors.ts'
 import { logger } from '../util/logger.ts'
 import { errMsg } from '../util/errors.ts'
@@ -270,12 +272,20 @@ async function callOnce(
   let retries = 0
   let lastErr = ''
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    // 凭证已失效（粘性标记）：不再计数、不再重试，直接上抛
+    // （让调用方中止整轮，而不是把窗口记成「已评审」）
+    if ((llm as { authFailed?: boolean }).authFailed === true) {
+      throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止本次调用')
+    }
     calls += 1
     try {
       const messages = [{ role: 'user' as const, content: prompt }]
       const r = await llm.chatJson<unknown>(messages, { temperature })
       return { ok: true, value: r.value, calls, retries }
     } catch (e) {
+      // 401 / 403：**原样上抛**（不吞成 {ok:false}）——否则该窗口会被落进检查点，
+      // --resume 永不再跑，报告却声称已评审（rev-dr D-1）。
+      if (isAuthError(e)) throw e
       lastErr = errMsg(e)
       if (attempt < maxRetries) retries += 1
     }

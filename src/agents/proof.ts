@@ -30,6 +30,7 @@
 import type { BookMap, ModelCandidate } from '../contracts.ts'
 import { PROFILE } from '../config/constants.ts'
 import type { LlmClient } from '../llm/index.ts'
+import { isAuthError } from '../llm/index.ts'
 import type { ClaimSuspect } from '../structure/claims.ts'
 import { errMsg } from '../util/errors.ts'
 import type { WindowContextInput } from './context.ts'
@@ -111,6 +112,8 @@ export async function runProof(
       ok = true
       break
     } catch (e) {
+      // 凭证失效：原样上抛（不吞成失败），否则该窗口会被记成「已评审」（rev-dr D-1）
+      if (isAuthError(e)) throw e
       lastErr = errMsg(e)
       if (attempt < maxRetries) retries += 1
     }

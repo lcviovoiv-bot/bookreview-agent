@@ -68,8 +68,11 @@ function regexSide(entry: RefEntry, key: string): string {
 }
 
 function llmSide(fields: RefFields, key: keyof RefFields): string {
-  const v = fields[key]
-  return typeof v === 'string' ? v : ''
+  const v = (fields as unknown as Record<string, unknown>)[key]
+  // 与 parse-ref.ts 的 `s()` 同口径：数字转字符串（模型偶尔把 year 给成 2021）
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+  return ''
 }
 
 /**
@@ -214,11 +217,23 @@ export function buildRefLlmFindings(
     if (!e || !e.blockId) continue
     const text = blockText.get(e.blockId)
     if (typeof text !== 'string') continue
-    const start = typeof e.charStart === 'number' ? e.charStart : text.indexOf(e.raw)
-    const end = typeof e.charEnd === 'number' ? e.charEnd : start + e.raw.length
+    // 锚点（rev-dr D-8）：`parseRefEntry` 会把题录原文做空白归一化（多空格 / 换行 → 单空格），
+    // 所以 `e.raw` 未必逐字等于块文本。优先用**原区间**（charStart/charEnd）并校验 `old` 非空；
+    // 区间不可用时退回块内 `indexOf(raw)`；两者都对不上才跳过（不猜位置）。
+    let start = -1
+    let end = -1
+    if (typeof e.charStart === 'number' && typeof e.charEnd === 'number' && e.charStart >= 0 && e.charEnd > e.charStart && e.charEnd <= text.length) {
+      const slice = text.slice(e.charStart, e.charEnd)
+      // 原区间必须「归一化后等于 raw」（容忍空白差异），否则不用
+      if (slice.replace(/\s+/g, ' ') === e.raw.replace(/\s+/g, ' ')) { start = e.charStart; end = e.charEnd }
+    }
+    if (start < 0) {
+      const at = text.indexOf(e.raw)
+      if (at >= 0) { start = at; end = at + e.raw.length }
+    }
     if (start < 0 || end > text.length || end <= start) continue
     const old = text.slice(start, end)
-    if (old !== e.raw) continue // 锚点必须逐字对得上，否则不出 finding（不猜位置）
+    if (old.replace(/\s+/g, ' ') !== e.raw.replace(/\s+/g, ' ')) continue // 归一化后仍对不上 → 不出 finding
     const mismatches = c.fields.filter((f) => !f.match)
     const llmFields = c.fields.filter((f) => f.source === 'llm').map((f) => f.fieldKey)
     if (llmFields.length === 0) continue // 模型没补上任何字段 → 无需编辑确认，不出 finding

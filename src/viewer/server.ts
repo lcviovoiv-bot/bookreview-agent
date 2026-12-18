@@ -91,11 +91,27 @@ async function parseBody(req: IncomingMessage): Promise<Record<string, unknown>>
   return v as Record<string, unknown>
 }
 
-function workLocOf(c: ReviewComment): { blockId: string; charStart: number; charEnd: number } {
-  const w = c.location?.work
-  if (w) return { blockId: w.blockId, charStart: w.charStart, charEnd: w.charEnd }
-  const b = c.location.book
-  return { blockId: b.blockId, charStart: b.charStart, charEnd: b.charEnd }
+/**
+ * 取条目的工作偏移（`location.work ?? location.book`），**防御式**（rev-dr D-4）：
+ * 缺键 / null / 非法偏移一律返回 `null`——调用方跳过该条目（不把坏数据写进有效视图、不崩服务）。
+ * 与 `src/viewer/state.ts` 的 `workLoc` 同一口径。
+ */
+function workLocOf(c: ReviewComment): { blockId: string; charStart: number; charEnd: number } | null {
+  const loc = (c as { location?: unknown } | null | undefined)?.location as
+    | { work?: unknown; book?: unknown }
+    | null
+    | undefined
+  if (!loc || typeof loc !== 'object') return null
+  const pick = (v: unknown): { blockId: string; charStart: number; charEnd: number } | null => {
+    if (!v || typeof v !== 'object') return null
+    const o = v as Record<string, unknown>
+    if (typeof o.blockId !== 'string' || o.blockId.length === 0) return null
+    if (typeof o.charStart !== 'number' || !Number.isFinite(o.charStart)) return null
+    if (typeof o.charEnd !== 'number' || !Number.isFinite(o.charEnd)) return null
+    if (o.charStart < 0 || o.charEnd < o.charStart) return null
+    return { blockId: o.blockId, charStart: o.charStart, charEnd: o.charEnd }
+  }
+  return pick(loc.work) ?? pick(loc.book)
 }
 
 function bad(code: string, message: string): BrError {
@@ -216,16 +232,17 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     if (input.offsetsAfter === undefined) {
       const cid = typeof body.commentId === 'string' ? body.commentId : undefined
       const others: OffsetComment[] = state.effective.comments
-        .filter(c => c.commentId !== cid && workLocOf(c).blockId === anchor.blockId)
-        .map(c => {
+        .filter(c => c.commentId !== cid && workLocOf(c)?.blockId === anchor.blockId)
+        .flatMap(c => {
           const loc = workLocOf(c)
-          return {
+          if (loc === null) return []   // 偏移不合法 → 不参与重算（不连累用户的正常编辑）
+          return [{
             commentId: c.commentId,
             blockId: loc.blockId,
             charStart: loc.charStart,
             charEnd: loc.charEnd,
             quoteSelector: c.location?.book?.quoteSelector ?? { exact: '', prefix: '', suffix: '' },
-          }
+          }]
         })
       input.offsetsAfter = recomputeOffsets(blockText, afterBlockText, others).offsetsAfter
     }

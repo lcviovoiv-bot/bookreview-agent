@@ -281,12 +281,35 @@ function cloneComment(c: ReviewComment): ReviewComment {
   return structuredClone(c)
 }
 
+/**
+ * 取条目的工作偏移（`location.work ?? location.book`），**防御式**（rev-dr D-4）：
+ * 真实数据里 location / location.book / 各偏移字段都可能缺键或为 null，直接解构会在重放期抛
+ * TypeError（viewer 起不来）。取不到合法偏移时回退到**空占位**（blockId ''、偏移 0）——
+ * 与 fuse 的「无锚点 risk 合法空 location」同口径，调用方按「未定位」处理，不崩。
+ */
+function pickWorkLoc(c: ReviewComment): WorkLocation {
+  const EMPTY: WorkLocation = { blockId: '', charStart: 0, charEnd: 0 }
+  const loc = (c as { location?: unknown } | null | undefined)?.location as
+    | { work?: unknown; book?: unknown }
+    | null
+    | undefined
+  if (!loc || typeof loc !== 'object') return EMPTY
+  const pick = (v: unknown): WorkLocation | null => {
+    if (!v || typeof v !== 'object') return null
+    const o = v as Record<string, unknown>
+    if (typeof o.blockId !== 'string' || o.blockId.length === 0) return null
+    if (typeof o.charStart !== 'number' || !Number.isFinite(o.charStart)) return null
+    if (typeof o.charEnd !== 'number' || !Number.isFinite(o.charEnd)) return null
+    if (o.charStart < 0 || o.charEnd < o.charStart) return null
+    return { blockId: o.blockId, charStart: o.charStart, charEnd: o.charEnd }
+  }
+  return pick(loc.work) ?? pick(loc.book) ?? EMPTY
+}
+
 function initState(c: ReviewComment): CommentState {
   const base = cloneComment(c)
   const confirmState: ConfirmState | undefined = base.confirmState ?? (base.actionPolicy === 'confirm' ? 'pending' : undefined)
-  const work: WorkLocation = base.location?.work
-    ? { blockId: base.location.work.blockId, charStart: base.location.work.charStart, charEnd: base.location.work.charEnd }
-    : { blockId: base.location.book.blockId, charStart: base.location.book.charStart, charEnd: base.location.book.charEnd }
+  const work: WorkLocation = pickWorkLoc(base)
   return {
     base,
     initial: {
@@ -318,7 +341,11 @@ function materialize(st: CommentState): ReviewComment {
     c.severityOverride = st.override
     c.severityOverrideReason = st.overrideReason
   }
-  c.location = { ...c.location, work: { blockId: st.work.blockId, charStart: st.work.charStart, charEnd: st.work.charEnd } }
+  const prevLoc = (c as { location?: unknown }).location
+  c.location = {
+    ...(prevLoc && typeof prevLoc === 'object' ? (prevLoc as object) : {}),
+    work: { blockId: st.work.blockId, charStart: st.work.charStart, charEnd: st.work.charEnd },
+  } as ReviewComment['location']
   return c
 }
 
@@ -394,6 +421,11 @@ function applyOffsets(ctx: FoldContext, offsets: Record<string, WorkLocation | n
       continue
     }
     if (!loc) continue
+    // 非法偏移（缺键 / 非数 / 区间倒置）不写入：保持原 work，避免把坏数据灌进有效视图
+    if (typeof loc.blockId !== 'string' || loc.blockId.length === 0) continue
+    if (typeof loc.charStart !== 'number' || !Number.isFinite(loc.charStart)) continue
+    if (typeof loc.charEnd !== 'number' || !Number.isFinite(loc.charEnd)) continue
+    if (loc.charStart < 0 || loc.charEnd < loc.charStart) continue
     st.work = { blockId: loc.blockId, charStart: loc.charStart, charEnd: loc.charEnd }
     any = true
   }
@@ -647,9 +679,7 @@ export function replay(snapshot: ReviewDocument, actions: readonly AnyActionReco
 function deriveStateFromEffective(c: ReviewComment): CommentState {
   // 兜底路径（没有重放历史、拿到的是 JSON 反序列化后的 effective）：以当前派生值为基线
   const base = cloneComment(c)
-  const work: WorkLocation = base.location?.work
-    ? { blockId: base.location.work.blockId, charStart: base.location.work.charStart, charEnd: base.location.work.charEnd }
-    : { blockId: base.location.book.blockId, charStart: base.location.book.charStart, charEnd: base.location.book.charEnd }
+  const work: WorkLocation = pickWorkLoc(base)
   return {
     base,
     initial: {
