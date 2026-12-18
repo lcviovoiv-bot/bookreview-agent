@@ -114,6 +114,9 @@ import { BrError, errMsg } from '../util/errors.ts'
 import { writeJson, writeText } from '../util/json.ts'
 import { logger } from '../util/logger.ts'
 import { runCards } from './cards.ts'
+import { parseRefWithLlmDetailed } from './parse-ref.ts'
+import { PARSE_REF_LIMIT, buildRefLlmFindings, isDirtyRef, runRefLlmParse } from './ref-compare.ts'
+import { parseReferences } from '../mechanical/checkers/refs.ts'
 import type { BookCard, CardsResult, ChapterCard } from './cards.ts'
 import { mergeContextBudget } from './context.ts'
 import type { WindowContextInput } from './context.ts'
@@ -204,6 +207,8 @@ export interface ReviewRunResult {
   reviewedWindows?: number
   /** true = 因 LLM 端点凭证失效（401 / 403）而提前中止；修复凭证后可用 --resume 续跑 */
   authAborted?: boolean
+  /** PARSE_REF（脏题录模型抽取）调用数——**另计**，不进 baseCalls / 328 / 492 */
+  parseRefCalls?: number
 }
 
 export interface RunReviewOptions {
@@ -470,7 +475,37 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   }
 
   // ---- S3 机械层（0 次调用） ----
-  const mech = runMechanical(bm)
+  let mech = runMechanical(bm)
+
+  // ---- S3 脏题录 PARSE_REF（方案 §6 S3「脏题录走 PARSE_REF → 程序 GB/T 7714 复核」）----
+  // 只在 arm B（LLM 可用）且存在脏题录（regex 缺 title / authors / year）时跑；每本 ≤ PARSE_REF_LIMIT 条，
+  // **另计**（parseRefCalls，不进 328 / 492 调用账）。arm A / A+ / scanOnly 不跑 → 「arm A = 0 次调用」不变。
+  // 模型抽出的字段只**补空**（不覆盖程序已解析的非空字段），冲突只记入 fieldComparisons；
+  // 任何字段来自 llm → 条目 provenance='llm' → fuse 的 isLlmRefFinding 归 B 类 confirm / pending / suspected / MAJOR。
+  let parseRefCalls = 0
+  let refLlmComparisons: { refId: number; raw: string; fields: { fieldKey: string; match: boolean; detail: string; source: string }[] }[] = []
+  if (arm === 'B' && !authFailedNow()) {
+    const parsed = parseReferences(bm)
+    const dirty = parsed.filter((a) => isDirtyRef(a.entry))
+    if (dirty.length > 0) {
+      const audit = await runRefLlmParse(
+        llm,
+        parsed.map((a) => a.entry),
+        (raw) => parseRefWithLlmDetailed(llm, raw, { quiet: true }),
+        { limit: PARSE_REF_LIMIT },
+      )
+      parseRefCalls = audit.parseRefCalls
+      refLlmComparisons = audit.comparisons
+      warnings.push(...audit.warnings)
+      if (audit.attempted > 0) {
+        // 用合并后的题录重跑机械层（其它检查器与 refs 无关，结果确定不变），并补上 ref_llm findings
+        const merged = runMechanical(bm, { refs: audit.entries })
+        const llmFindings = buildRefLlmFindings(bm, audit.entries, audit.comparisons)
+        mech = { ...merged, findings: [...merged.findings, ...llmFindings] }
+        warnings.push(`PARSE_REF：${audit.attempted} 条脏题录送模型抽取（调用 ${audit.parseRefCalls} 次，另计），${llmFindings.length} 条含模型字段须编辑确认`)
+      }
+    }
+  }
   writeJson(p.mechanicalFindings, mech.findings)
   writeJson(p.citationAudit, mech.citationAudit)
   writeJson(p.coverageMechanical, mech.coverage)
@@ -823,6 +858,8 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   rt.precision = precision
   rt.source = detectSource(o.baseUrl)
   rt.contextBudget = ctxBudget ?? defaultContextBudget()
+  // PARSE_REF 调用数**另计**（方案 §3「PARSE_REF ≤10/本（另计）」），不进 baseCalls / 328 / 492
+  rt.parseRefCalls = parseRefCalls
   // 追加可选字段（CONTRACTS 允许「只增可选」）：书稿规模与单窗 token 预检（本地估算上界，非实测）
   rt.tokenEstimate = {
     manuscriptChars,
@@ -874,6 +911,8 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     ran,
     fuse: fuseStatus,
     authAborted,
+    parseRefCalls,
+    refLlmComparisons,
     unfinishedChannels,
     unfinishedWindows,
     reviewedWindows: windows.length - unfinishedWindows.length,
@@ -907,6 +946,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     unfinishedChannels,
     unfinishedWindows,
     authAborted,
+    parseRefCalls,
     reviewedWindows: windows.length - unfinishedWindows.length,
   }
 }

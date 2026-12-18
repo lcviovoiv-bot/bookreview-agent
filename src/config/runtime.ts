@@ -65,6 +65,11 @@ export interface RuntimeInfo {
   /** 追加可选：doctor 探测降级 / 回退记录 */
   warnings?: string[]
   /**
+   * 追加可选：PARSE_REF（脏题录模型抽取）调用数。方案 §3「PARSE_REF ≤10/本（另计）」——
+   * **不进** baseCalls / 328 / 492；review / fix 固定写 0。
+   */
+  parseRefCalls?: number
+  /**
    * 追加可选：书稿规模与单窗 token 预检（本地估算**上界**，非实测；来源 src/config/tokens.ts）。
    * 只披露，不阻断、不改 §3 的字符预算。
    */
@@ -159,6 +164,7 @@ export function normalizeRuntime(v: unknown): RuntimeInfo {
   }
   if (o.precision === 'accurate' || o.precision === 'recall') info.precision = o.precision
   if (Array.isArray(o.warnings)) info.warnings = o.warnings.filter((w): w is string => typeof w === 'string')
+  if (typeof o.parseRefCalls === 'number' && Number.isFinite(o.parseRefCalls)) info.parseRefCalls = Math.max(0, Math.floor(o.parseRefCalls))
   if (o.tokenEstimate && typeof o.tokenEstimate === 'object' && !Array.isArray(o.tokenEstimate)) {
     const t = o.tokenEstimate as Record<string, unknown>
     info.tokenEstimate = {
@@ -176,7 +182,7 @@ export function normalizeRuntime(v: unknown): RuntimeInfo {
   }
   // 其它未知附加字段原样保留（向前兼容）
   for (const k of Object.keys(o)) {
-    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate') continue
+    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate' || k === 'parseRefCalls') continue
     if (!(k in info)) (info as unknown as Record<string, unknown>)[k] = o[k]
   }
   return info
