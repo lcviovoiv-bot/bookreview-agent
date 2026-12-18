@@ -154,7 +154,7 @@ out/<bookId>/
 ## 7. 开发与门禁
 
 ```bash
-node --test tests/*.test.ts            # 全量单元测试
+node --test tests/*.test.ts            # 全量单元测试（不依赖 gitignored 的 packs/：相关用例在临时目录自建 mock 包）
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 类型检查（或 node tools/typecheck.ts）
 node eval/ci-assert.ts                 # 静态断言：无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结
 node eval/replay-check.ts out/<bookId> # 有效视图独立第二实现重放复核
