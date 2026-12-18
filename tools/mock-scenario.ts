@@ -99,9 +99,21 @@ export interface SampleScenarioOptions {
 
 const CONTROL_FIELDS: ReadonlySet<string> = new Set(['task', 'debate', 'debateReason'])
 
-const TASK_MARKER_RE = /\bTASK[ \t]*[:：][ \t]*([A-Za-z][A-Za-z0-9_.-]*)/i
+/** 行锚定（首行语义）：TASK 标记必须占据一行的行首（允许前置空白），multiline。 */
+const TASK_LINE_RE = /^[ \t]*TASK[ \t]*[:：][ \t]*(\S+)/im
+/** 宽松回退：文本任意位置出现 `TASK: <NAME>`（只在找不到行锚定标记时用）。 */
+const TASK_ANY_RE = /\bTASK[ \t]*[:：][ \t]*(\S+)/i
 
 const CHANNEL_TOKEN_RE = /^C[1-9]$/
+
+/** 名称清洗：去包裹引号、去尾部标点（`.` `:` 等），归一化为大写。`VERIFIER:` → `VERIFIER`。 */
+function cleanTaskName(raw: string): string {
+  let n = String(raw ?? '').trim()
+  n = n.replace(/^["'`“”‘’]+/, '').replace(/["'`“”‘’]+$/, '')
+  n = n.replace(/[.,;:!?，。；：！？]+$/g, '')
+  n = n.replace(/^["'`“”‘’]+/, '').replace(/["'`“”‘’]+$/, '')
+  return n.toUpperCase()
+}
 
 // ---------------------------------------------------------------- 基础工具
 
@@ -129,26 +141,64 @@ export function taskKindOf(taskName: unknown): MockTaskKind {
   if (n === 'PARSE_REF' || n.startsWith('PARSE_REF_')) return 'PARSE_REF'
   if (n === 'LEARN' || n.startsWith('LEARN_')) return 'LEARN'
   if (n === 'FORMAT_SPEC' || n.startsWith('FORMAT_SPEC_')) return 'FORMAT_SPEC'
-  // 宽松兜底：名字里带任务族关键字的（如 VERIFIER_BOOK_PASS1、PROOF-BOOK）也认
-  if (n.includes('VERIFIER')) return 'VERIFIER'
-  if (n.includes('DEBATE')) return 'DEBATE'
-  if (n.includes('COMPLETENESS')) return 'COMPLETENESS'
-  if (n.includes('PROOF')) return 'PROOF'
-  if (n.includes('MERGE')) return 'MERGE'
-  if (n.includes('CHAPTER_CARD') || n.includes('CHAPTERCARD')) return 'CHAPTER_CARD'
-  if (n.includes('BOOK_CARD') || n.includes('BOOKCARD')) return 'BOOK_CARD'
-  if (n.includes('LEDGER')) return 'LEDGER'
-  if (n.includes('PARSE_REF') || n.includes('PARSEREF')) return 'PARSE_REF'
-  if (n.includes('FORMAT_SPEC') || n.includes('FORMATSPEC')) return 'FORMAT_SPEC'
-  if (n.includes('LEARN')) return 'LEARN'
+  // 宽松兜底：按「词元」匹配而不是裸子串（VERIFIER_BOOK_PASS1 / PROOF-BOOK / my-verifier 认；
+  // VERIFIERX / NOTAVERIFIER 不认）。
+  const tokens = n.split(/[^A-Z0-9]+/).filter(Boolean)
+  const has = (t: string): boolean => tokens.includes(t)
+  if (has('VERIFIER')) return 'VERIFIER'
+  if (has('DEBATE')) return 'DEBATE'
+  if (has('COMPLETENESS')) return 'COMPLETENESS'
+  if (has('PROOF')) return 'PROOF'
+  if (has('MERGE')) return 'MERGE'
+  if (has('LEDGER')) return 'LEDGER'
+  if (has('LEARN')) return 'LEARN'
+  if (n === 'CHAPTERCARD' || (has('CHAPTER') && has('CARD'))) return 'CHAPTER_CARD'
+  if (n === 'BOOKCARD' || (has('BOOK') && has('CARD'))) return 'BOOK_CARD'
+  if (n === 'PARSEREF' || (has('PARSE') && has('REF'))) return 'PARSE_REF'
+  if (n === 'FORMATSPEC' || (has('FORMAT') && has('SPEC'))) return 'FORMAT_SPEC'
   return 'UNKNOWN'
 }
 
-/** 在 prompt 文本里找**第一个** `TASK: <NAME>` 标记（不区分大小写地归一化为大写返回）。 */
-export function findTaskMarker(text: string): string | null {
+function findTaskMarkerLine(text: string): string | null {
   if (typeof text !== 'string' || text.length === 0) return null
-  const m = TASK_MARKER_RE.exec(text)
-  return m ? m[1].toUpperCase() : null
+  const m = TASK_LINE_RE.exec(text)
+  if (!m) return null
+  const name = cleanTaskName(m[1])
+  return name || null
+}
+
+function findTaskMarkerLoose(text: string): string | null {
+  if (typeof text !== 'string' || text.length === 0) return null
+  const m = TASK_ANY_RE.exec(text)
+  if (!m) return null
+  const name = cleanTaskName(m[1])
+  return name || null
+}
+
+/**
+ * 单段文本里找 `TASK: <NAME>` 标记：**先找行锚定的 TASK 行**（D-003「每条提示词首行固定 TASK: <NAME>」），
+ * 找不到才做宽松回退（任意位置）。返回归一化大写名；名称尾部 `.`/`:` 等标点会被去掉。
+ */
+export function findTaskMarker(text: string): string | null {
+  return findTaskMarkerLine(text) ?? findTaskMarkerLoose(text)
+}
+
+/**
+ * 多条 message 文本（按消息顺序）里找任务标记：
+ *   1) 行锚定的 TASK 行（messages[0] 优先，按消息顺序；正文里出现的 `task:` 因为不在行首不会劫持）
+ *   2) 都找不到才做宽松回退（任意位置 `TASK: <NAME>`）
+ */
+export function findTaskMarkerInMessages(texts: readonly string[]): string | null {
+  if (!Array.isArray(texts) || texts.length === 0) return null
+  for (const t of texts) {
+    const a = findTaskMarkerLine(t)
+    if (a) return a
+  }
+  for (const t of texts) {
+    const l = findTaskMarkerLoose(t)
+    if (l) return l
+  }
+  return null
 }
 
 function channelToken(name: string): string {

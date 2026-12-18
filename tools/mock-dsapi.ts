@@ -8,7 +8,9 @@
  *   POST /v1/chat/completions    → OpenAI 风格 chat.completion（choices[0].message.content 是字符串）
  *   （也接受不带 /v1 前缀的路径）
  *
- * TASK 分派（prompt 文本 = 全部 messages 的文本拼接；取其中**第一个** `TASK: <NAME>`）：
+ * TASK 分派（prompt 文本 = 全部 messages 的文本拼接；按 D-003「首行固定 TASK: <NAME>」：先在
+ *   messages[0].content 等每段文本里找**行锚定**的 `^TASK: <NAME>` 行（multiline、允许前置空白）；
+ *   找不到才回退到任意位置的 `TASK: <NAME>`（不区分大小写）；正文里行内出现的 `task:` 不会劫持）：
  *   VERIFIER / VERIFIER_BOOK …   → { candidates: [...] }        候选池按 quote 命中 + task 归属过滤
  *   COMPLETENESS / COMPLETENESS_BOOK → { candidates: [...] }
  *   CHANNEL / CHANNEL_C3 / C3 …  → { candidates: [...] }
@@ -33,6 +35,10 @@
  *     task / debate / debateReason 是控制字段，不回显到响应里。
  *   - 见 tools/mock-scenario.ts 的类型与样例生成器。
  *
+ * 请求约束：只支持非流式（`stream:true` → 400 `stream_unsupported`）；`HEAD /v1/models` 当 GET 处理（只回头）；
+ *   请求体超过 maxBodyBytes（默认 64MB）→ 413 `payload_too_large`；客户端中途断连 → 记一条 status=0 的非 ok log。
+ *   **不变量**：`calls === log.length`、`ok + errors === calls`（任何退出路径都恰好 finalize 一条 log）。
+ *
  * 故障注入（优先级从高到低）：
  *   noJsonMode    请求带 `response_format` → 400 `{ error:{ code:'response_format_unsupported' } }`（不带则正常）
  *   failFirstN    最前面的 N 个 chat 请求 → 503 `{ error:{ code:'mock_failure' } }`
@@ -49,7 +55,8 @@
  *   log[]      每次 chat 请求一条：{ index, at, task, taskKind, model, temperature, jsonMode, status, ok,
  *                                   finishReason, candidates, fault, continued, durationMs, promptChars,
  *                                   messageCount, contentChars }
- *   stats      汇总：{ calls, requests, ok, errors, faults:{...}, byTask:{...} }
+ *   stats      汇总：{ calls, requests, ok, errors, faults:{noJsonMode, failFirstN, truncateOnce, badRequest,
+ *              payloadTooLarge, aborted, streamUnsupported}, byTask:{...} }
  *
  * 用法（库）：
  *   import { startMockDsapi } from './tools/mock-dsapi.ts'
@@ -78,7 +85,7 @@ import {
   selectClaimSuspects,
   selectDebateVerdicts,
   taskKindOf,
-  findTaskMarker,
+  findTaskMarkerInMessages,
 } from './mock-scenario.ts'
 import type { MockCandidate, MockScenario, MockTaskKind } from './mock-scenario.ts'
 
@@ -103,6 +110,8 @@ export interface MockDsapiOptions {
   slowMs?: number
   /** /v1/models 暴露的模型 id，默认 'mock' */
   model?: string
+  /** 请求体上限（字节），默认 64MB；超限 → 413 payload_too_large */
+  maxBodyBytes?: number
   /** 不在 stderr 打请求日志 */
   quiet?: boolean
 }
@@ -133,8 +142,21 @@ export interface MockDsapiStats {
   requests: number
   ok: number
   errors: number
-  faults: { noJsonMode: number; failFirstN: number; truncateOnce: number; badRequest: number }
+  faults: MockDsapiFaults
   byTask: Record<string, number>
+}
+
+export interface MockDsapiFaults {
+  noJsonMode: number
+  failFirstN: number
+  truncateOnce: number
+  badRequest: number
+  /** 请求体超过 MAX_BODY_BYTES → 413 */
+  payloadTooLarge: number
+  /** 客户端中途断连（请求体没读完）→ 记一条非 ok 的 log（status 0） */
+  aborted: number
+  /** stream:true → 400 stream_unsupported */
+  streamUnsupported: number
 }
 
 export interface MockDsapiScenarioInfo {
@@ -192,14 +214,14 @@ function messageText(content: unknown): string {
   return ''
 }
 
-function promptFromBody(body: Record<string, unknown> | null): { text: string; messageCount: number } {
-  if (!body || !Array.isArray(body.messages)) return { text: '', messageCount: 0 }
+function promptFromBody(body: Record<string, unknown> | null): { text: string; texts: string[]; messageCount: number } {
+  if (!body || !Array.isArray(body.messages)) return { text: '', texts: [], messageCount: 0 }
   const parts: string[] = []
   for (const m of body.messages) {
     if (isRecord(m)) parts.push(messageText(m.content))
     else if (typeof m === 'string') parts.push(m)
   }
-  return { text: parts.join('\n'), messageCount: body.messages.length }
+  return { text: parts.join('\n'), texts: parts, messageCount: body.messages.length }
 }
 
 function estimateTokens(chars: number): number {
@@ -207,18 +229,32 @@ function estimateTokens(chars: number): number {
 }
 
 function firstChapterId(promptText: string): string {
-  const m = /\b(ch\d{2})\b/i.exec(promptText)
-  return m ? m[1].toLowerCase() : ''
+  // 优先显式的 `chapterId: chNN` / `chapterId=chNN`；否则退回任意 `chNN` 词元（2 位以上）
+  const strict = /chapter_id\s*[:=]\s*["'`]?(ch\d{2,})/i.exec(promptText) ?? /chapterId\s*[:=]\s*["'`]?(ch\d{2,})/i.exec(promptText)
+  if (strict) return strict[1].toLowerCase()
+  const loose = /\bch\d{2,}\b/i.exec(promptText)
+  return loose ? loose[0].toLowerCase() : ''
 }
 
-/** 把 JSON 文本砍半（保证不是合法 JSON）；用于 truncateOnce。 */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff
+}
+
+/** 把 cut 往回挪 1，确保不把代理对劈开（截在代理对中间会产出孤立代理）。 */
+function safeCut(content: string, cut: number): number {
+  let c = Math.max(1, Math.min(cut, content.length - 1))
+  if (c > 0 && c < content.length && isHighSurrogate(content.charCodeAt(c - 1))) c -= 1
+  return Math.max(1, c)
+}
+
+/** 把 JSON 文本砍半（保证不是合法 JSON、且不劈开代理对）；用于 truncateOnce。 */
 function truncateContent(content: string): string {
   if (content.length <= 2) return content.slice(0, 1)
-  const cut = Math.max(1, Math.floor(content.length / 2))
+  const cut = safeCut(content, Math.floor(content.length / 2))
   let text = content.slice(0, cut)
   try {
     JSON.parse(text)
-    text = content.slice(0, Math.max(1, cut - 1)) // 恰好仍是合法 JSON → 再砍一个字符
+    text = content.slice(0, safeCut(content, cut - 1)) // 恰好仍是合法 JSON → 再砍一个字符
   } catch {
     // 预期路径：非法 JSON
   }
@@ -323,7 +359,8 @@ function buildAnswer(
 // ---------------------------------------------------------------- 服务
 
 export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockDsapiHandle> {
-  const host = opts.host ?? '127.0.0.1'
+  const hostRaw = typeof opts.host === 'string' ? opts.host.trim() : ''
+  const host = hostRaw === '' ? '127.0.0.1' : hostRaw
   const wantPort = typeof opts.port === 'number' && Number.isFinite(opts.port) ? opts.port : 0
   const modelId = opts.model ?? DEFAULT_MODEL
   const failFirstN = Math.max(0, Math.floor(opts.failFirstN ?? 0))
@@ -331,6 +368,7 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
   const noJsonMode = opts.noJsonMode === true
   const truncateOnce = opts.truncateOnce === true
   const quiet = opts.quiet === true
+  const maxBodyBytes = typeof opts.maxBodyBytes === 'number' && Number.isFinite(opts.maxBodyBytes) && opts.maxBodyBytes > 0 ? Math.floor(opts.maxBodyBytes) : MAX_BODY_BYTES
 
   // ---- 场景
   let scenario: MockScenario
@@ -357,7 +395,7 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
     errors: 0,
     failedInjected: 0,
     truncated: false,
-    faults: { noJsonMode: 0, failFirstN: 0, truncateOnce: 0, badRequest: 0 },
+    faults: { noJsonMode: 0, failFirstN: 0, truncateOnce: 0, badRequest: 0, payloadTooLarge: 0, aborted: 0, streamUnsupported: 0 } as MockDsapiFaults,
     byTask: {} as Record<string, number>,
   }
   const log: MockCallLog[] = []
@@ -369,29 +407,69 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
   // ---- HTTP 帮助函数
   function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
     const text = JSON.stringify(body)
-    res.writeHead(status, {
+    const headers: Record<string, string | number> = {
       'content-type': 'application/json; charset=utf-8',
       'content-length': Buffer.byteLength(text),
       ...(extraHeaders ?? {}),
-    })
-    res.end(text)
+    }
+    try {
+      if (res.writableEnded || res.destroyed) return
+      res.writeHead(status, headers)
+      res.end(text)
+    } catch {
+      // 响应已不可写（客户端已断连）→ 忽略；记账仍由 finish 完成
+    }
   }
 
-  function readBody(req: IncomingMessage): Promise<string> {
-    return new Promise((res, rej) => {
+  /** 无 body 的 JSON 响应（HEAD 用）：只发头。 */
+  function sendJsonHead(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
+    const text = JSON.stringify(body)
+    try {
+      if (res.writableEnded || res.destroyed) return
+      res.writeHead(status, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': Buffer.byteLength(text),
+        ...(extraHeaders ?? {}),
+      })
+      res.end()
+    } catch {
+      // 忽略
+    }
+  }
+
+  type BodyRead = { ok: true; text: string } | { ok: false; kind: 'tooLarge' | 'aborted'; message: string }
+
+  /** 读请求体：超限 → { kind:'tooLarge' }（不销毁，交由上层回 413 后再 destroy）；断连 → { kind:'aborted' }。 */
+  function readBody(req: IncomingMessage): Promise<BodyRead> {
+    return new Promise((resolveRead) => {
       const chunks: Buffer[] = []
       let size = 0
+      let settled = false
+      const done = (r: BodyRead): void => {
+        if (settled) return
+        settled = true
+        resolveRead(r)
+      }
       req.on('data', (c: Buffer) => {
+        if (settled) return
         size += c.length
-        if (size > MAX_BODY_BYTES) {
-          rej(new Error('request body too large'))
-          req.destroy()
+        if (size > maxBodyBytes) {
+          done({ ok: false, kind: 'tooLarge', message: `request body exceeds ${maxBodyBytes} bytes` })
+          try {
+            req.pause()
+          } catch {
+            // 忽略
+          }
           return
         }
         chunks.push(c)
       })
-      req.on('end', () => res(Buffer.concat(chunks).toString('utf8')))
-      req.on('error', (e) => rej(e))
+      req.on('end', () => done({ ok: true, text: Buffer.concat(chunks).toString('utf8') }))
+      req.on('error', (e) => done({ ok: false, kind: 'aborted', message: errText(e) }))
+      req.on('aborted', () => done({ ok: false, kind: 'aborted', message: 'client aborted the request' }))
+      req.on('close', () => {
+        if (!(req as { complete?: boolean }).complete) done({ ok: false, kind: 'aborted', message: 'client closed before request ended' })
+      })
     })
   }
 
@@ -414,32 +492,15 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
     state.chatRequests++
     const index = state.chatRequests
 
-    const raw = await readBody(req)
-    let body: Record<string, unknown> | null = null
-    let bodyError = ''
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (isRecord(parsed)) body = parsed
-      else bodyError = 'request body must be a JSON object'
-    } catch (e) {
-      bodyError = `invalid JSON body: ${errText(e)}`
-    }
-
-    const { text: promptText, messageCount } = promptFromBody(body)
-    const taskName = body === null ? null : findTaskMarker(promptText)
-    const kind = taskKindOf(taskName ?? '')
-    const model = body && typeof body.model === 'string' ? body.model : null
-    const temperature = body && typeof body.temperature === 'number' ? body.temperature : null
-    const wantsJson = body !== null && body.response_format !== undefined && body.response_format !== null
-
+    // 先占位一条 log（保证任何退出路径都恰好写一条：calls == log.length、ok + errors == calls）
     const entry: MockCallLog = {
       index,
       at: new Date().toISOString(),
-      task: taskName,
-      taskKind: kind,
-      model,
-      temperature,
-      jsonMode: wantsJson,
+      task: null,
+      taskKind: 'NONE',
+      model: null,
+      temperature: null,
+      jsonMode: false,
       status: 0,
       ok: false,
       finishReason: null,
@@ -447,12 +508,19 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
       fault: null,
       continued: false,
       durationMs: 0,
-      promptChars: promptText.length,
-      messageCount,
+      promptChars: 0,
+      messageCount: 0,
       contentChars: 0,
     }
+    let finalized = false
 
-    function finish(status: number, payload: unknown, extra?: { finishReason?: string | null; candidates?: number; fault?: string | null; contentChars?: number }): void {
+    function finalize(
+      status: number,
+      payload: unknown,
+      extra?: { finishReason?: string | null; candidates?: number; fault?: string | null; contentChars?: number; headers?: Record<string, string>; noBody?: boolean },
+    ): void {
+      if (finalized) return
+      finalized = true
       entry.status = status
       entry.ok = status === 200
       entry.finishReason = extra?.finishReason ?? null
@@ -463,102 +531,182 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
       log.push(entry)
       if (entry.ok) state.ok++
       else state.errors++
-      const taskKey = taskName ?? '(none)'
+      const taskKey = entry.task ?? '(none)'
       state.byTask[taskKey] = (state.byTask[taskKey] ?? 0) + 1
       stderrLine(
-        `[mock-dsapi] #${index} ${status} task=${taskName ?? '-'} temp=${temperature ?? '-'} model=${model ?? '-'}` +
+        `[mock-dsapi] #${index} ${status} task=${entry.task ?? '-'} temp=${entry.temperature ?? '-'} model=${entry.model ?? '-'}` +
           (entry.fault ? ` fault=${entry.fault}` : '') + ` candidates=${entry.candidates}`,
       )
-      if (!res.writableEnded) sendJson(res, status, payload)
+      if (payload === undefined) return // 断连：无响应可写
+      if (extra?.noBody) sendJsonHead(res, status, payload, extra?.headers)
+      else sendJson(res, status, payload, extra?.headers)
     }
 
-    if (slowMs > 0) await sleep(slowMs)
-
-    if (body === null) {
-      state.faults.badRequest++
-      finish(400, errorPayload(bodyError || 'invalid request body', 'invalid_request_error', 'invalid_body'))
-      return
-    }
-    if (!Array.isArray(body.messages)) {
-      state.faults.badRequest++
-      finish(400, errorPayload('missing required field: messages', 'invalid_request_error', 'missing_messages'))
-      return
+    try {
+      await processChatRequest()
+    } catch (e) {
+      // 任何未预期异常都必须落到一条非 ok 的 log（保持 calls == log.length、ok + errors == calls）
+      finalize(500, errorPayload(`mock-dsapi internal error: ${errText(e)}`, 'server_error', 'mock_internal'), { fault: 'internal' })
     }
 
-    // 故障注入 1：不支持 JSON 模式
-    if (noJsonMode && wantsJson) {
-      state.faults.noJsonMode++
-      finish(400, errorPayload('response_format is not supported by this model (mock noJsonMode)', 'invalid_request_error', 'response_format_unsupported'), { fault: 'noJsonMode' })
-      return
-    }
+    async function processChatRequest(): Promise<void> {
+      const read = await readBody(req)
 
-    // 故障注入 2：前 N 个请求失败
-    if (state.failedInjected < failFirstN) {
-      state.failedInjected++
-      state.faults.failFirstN++
-      finish(503, errorPayload('mock injected failure (failFirstN)', 'server_error', 'mock_failure'), { fault: 'failFirstN' })
-      return
-    }
+      if (!read.ok) {
+        if (read.kind === 'tooLarge') {
+          state.faults.payloadTooLarge++
+          finalize(413, errorPayload(read.message, 'invalid_request_error', 'payload_too_large'), {
+            fault: 'payloadTooLarge',
+            headers: { connection: 'close' },
+          })
+          // 回完 413 再断开（避免客户端继续灌数据）
+          try {
+            res.once('finish', () => {
+              try {
+                req.destroy()
+              } catch {
+                // 忽略
+              }
+            })
+            if (res.writableEnded) req.destroy()
+          } catch {
+            // 忽略
+          }
+        } else {
+          // 客户端中途断连：无响应可写，仍记一条非 ok 的 log（status 0）保持不变量
+          state.faults.aborted++
+          finalize(0, undefined, { fault: 'aborted' })
+        }
+        return
+      }
 
-    // 正常应答
-    const built = buildAnswer(taskName, promptText, scenario, wantsJson)
-    const isKnownTask = KNOWN_KINDS.includes(kind)
-    const full: string = typeof built.answer === 'string' ? built.answer : JSON.stringify(built.answer)
-    let content = full
-    let finishReason = 'stop'
-    let fault: string | null = null
-    let candidates = countCandidates(built.answer)
+      let body: Record<string, unknown> | null = null
+      let bodyError = ''
+      try {
+        const parsed: unknown = JSON.parse(read.text)
+        if (isRecord(parsed)) body = parsed
+        else bodyError = 'request body must be a JSON object'
+      } catch (e) {
+        bodyError = `invalid JSON body: ${errText(e)}`
+      }
 
-    // 续写：调用方把上一轮的半截输出作为 assistant 消息带回来 → 只回剩余部分（finish_reason=stop）
-    const prefix = continuationPrefix(body, full)
-    if (prefix) {
-      content = full.slice(prefix.length)
-      entry.continued = true
-    } else if (isKnownTask && truncateOnce && !state.truncated) {
-      // 故障注入 3：首个带 TASK 的正常应答砍半（半截 JSON + finish_reason=length）
-      state.truncated = true
-      state.faults.truncateOnce++
-      content = truncateContent(full)
-      finishReason = 'length'
-      fault = 'truncateOnce'
-      candidates = 0
-    }
+      const { text: promptText, texts: promptTexts, messageCount } = promptFromBody(body)
+      const taskName = body === null ? null : findTaskMarkerInMessages(promptTexts)
+      const kind = taskKindOf(taskName ?? '')
+      const model = body && typeof body.model === 'string' ? body.model : null
+      const temperature = body && typeof body.temperature === 'number' ? body.temperature : null
+      const wantsJson = body !== null && body.response_format !== undefined && body.response_format !== null
+      const wantsStream = body !== null && body.stream === true
 
-    const promptChars = promptText.length
-    const payload = {
-      id: `chatcmpl-mock-${index}`,
-      object: 'chat.completion',
-      created: MOCK_CREATED,
-      model: model ?? modelId,
-      system_fingerprint: 'mock-dsapi',
-      choices: [
-        {
-          index: 0,
-          message: { role: 'assistant', content },
-          finish_reason: finishReason,
-          logprobs: null,
+      entry.task = taskName
+      entry.taskKind = kind
+      entry.model = model
+      entry.temperature = temperature
+      entry.jsonMode = wantsJson
+      entry.promptChars = promptText.length
+      entry.messageCount = messageCount
+
+      if (slowMs > 0) await sleep(slowMs)
+
+      if (body === null) {
+        state.faults.badRequest++
+        finalize(400, errorPayload(bodyError || 'invalid request body', 'invalid_request_error', 'invalid_body'))
+        return
+      }
+      if (!Array.isArray(body.messages)) {
+        state.faults.badRequest++
+        finalize(400, errorPayload('missing required field: messages', 'invalid_request_error', 'missing_messages'))
+        return
+      }
+
+      // 流式不支持：明确拒绝（mock 永远回完整 JSON，不实现 SSE）
+      if (wantsStream) {
+        state.faults.streamUnsupported++
+        finalize(400, errorPayload('stream=true is not supported by mock-dsapi (non-streaming JSON only)', 'invalid_request_error', 'stream_unsupported'), { fault: 'streamUnsupported' })
+        return
+      }
+
+      // 故障注入 1：不支持 JSON 模式
+      if (noJsonMode && wantsJson) {
+        state.faults.noJsonMode++
+        finalize(400, errorPayload('response_format is not supported by this model (mock noJsonMode)', 'invalid_request_error', 'response_format_unsupported'), { fault: 'noJsonMode' })
+        return
+      }
+
+      // 故障注入 2：前 N 个请求失败
+      if (state.failedInjected < failFirstN) {
+        state.failedInjected++
+        state.faults.failFirstN++
+        finalize(503, errorPayload('mock injected failure (failFirstN)', 'server_error', 'mock_failure'), { fault: 'failFirstN' })
+        return
+      }
+
+      // 正常应答
+      const built = buildAnswer(taskName, promptText, scenario, wantsJson)
+      const isKnownTask = KNOWN_KINDS.includes(kind)
+      const full: string = typeof built.answer === 'string' ? built.answer : JSON.stringify(built.answer)
+      let content = full
+      let finishReason = 'stop'
+      let fault: string | null = null
+      let candidates = countCandidates(built.answer)
+
+      // 续写：调用方把上一轮的半截输出作为 assistant 消息带回来 → 只回剩余部分（finish_reason=stop）
+      const prefix = continuationPrefix(body, full)
+      if (prefix) {
+        content = full.slice(prefix.length)
+        entry.continued = true
+      } else if (isKnownTask && truncateOnce && !state.truncated) {
+        // 故障注入 3：首个带 TASK 的正常应答砍半（半截 JSON + finish_reason=length）
+        state.truncated = true
+        state.faults.truncateOnce++
+        content = truncateContent(full)
+        finishReason = 'length'
+        fault = 'truncateOnce'
+        candidates = 0
+      }
+
+      const promptChars = promptText.length
+      const payload = {
+        id: `chatcmpl-mock-${index}`,
+        object: 'chat.completion',
+        created: MOCK_CREATED,
+        model: model ?? modelId,
+        system_fingerprint: 'mock-dsapi',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content },
+            finish_reason: finishReason,
+            logprobs: null,
+          },
+        ],
+        usage: {
+          prompt_tokens: estimateTokens(promptChars),
+          completion_tokens: estimateTokens(content.length),
+          total_tokens: estimateTokens(promptChars) + estimateTokens(content.length),
         },
-      ],
-      usage: {
-        prompt_tokens: estimateTokens(promptChars),
-        completion_tokens: estimateTokens(content.length),
-        total_tokens: estimateTokens(promptChars) + estimateTokens(content.length),
-      },
+      }
+      finalize(200, payload, { finishReason, candidates, fault, contentChars: content.length })
     }
-    finish(200, payload, { finishReason, candidates, fault, contentChars: content.length })
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     state.requests++
     const method = (req.method ?? 'GET').toUpperCase()
     const route = routeOf(req.url)
+    const head = method === 'HEAD'
+    const reply = (status: number, body: unknown, extraHeaders?: Record<string, string>): void => {
+      if (head) sendJsonHead(res, status, body, extraHeaders)
+      else sendJson(res, status, body, extraHeaders)
+    }
 
     if (route === '/models') {
-      if (method !== 'GET') {
-        sendJson(res, 405, errorPayload('method not allowed', 'invalid_request_error', 'method_not_allowed'), { allow: 'GET' })
+      // HEAD 当 GET 处理（探活用，只回头）
+      if (method !== 'GET' && !head) {
+        reply(405, errorPayload('method not allowed', 'invalid_request_error', 'method_not_allowed'), { allow: 'GET' })
         return
       }
-      sendJson(res, 200, {
+      reply(200, {
         object: 'list',
         data: [{ id: modelId, object: 'model', created: MOCK_CREATED, owned_by: 'mock' }],
       })
@@ -567,7 +715,7 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
 
     if (route === '/chat/completions') {
       if (method !== 'POST') {
-        sendJson(res, 405, errorPayload('method not allowed', 'invalid_request_error', 'method_not_allowed'), { allow: 'POST' })
+        reply(405, errorPayload('method not allowed', 'invalid_request_error', 'method_not_allowed'), { allow: 'POST' })
         return
       }
       await handleChat(req, res)
@@ -575,11 +723,11 @@ export async function startMockDsapi(opts: MockDsapiOptions = {}): Promise<MockD
     }
 
     if (route === '/' || route === '/health') {
-      sendJson(res, 200, { status: 'ok', service: 'mock-dsapi', model: modelId })
+      reply(200, { status: 'ok', service: 'mock-dsapi', model: modelId })
       return
     }
 
-    sendJson(res, 404, errorPayload(`not found: ${route}`, 'invalid_request_error', 'not_found'))
+    reply(404, errorPayload(`not found: ${route}`, 'invalid_request_error', 'not_found'))
   }
 
   // ---- 起服务
@@ -682,31 +830,77 @@ const USAGE = [
 
 export function parseMockCliArgs(argv: string[]): { opts: MockDsapiOptions; help: boolean; error?: string } {
   const opts: MockDsapiOptions = {}
-  for (let i = 0; i < argv.length; i++) {
+  let error: string | undefined
+  for (let i = 0; i < argv.length && !error; i++) {
     const a = argv[i]
-    const takeValue = (): string => argv[++i] ?? ''
+    // 取选项值：越界 / 下一个以 `--` 开头 → 报错（不再静默吃成空串）
+    const takeValue = (flag: string): string | null => {
+      const v = argv[i + 1]
+      if (v === undefined || v.startsWith('--')) {
+        error = `${flag} 缺少参数值`
+        return null
+      }
+      i++
+      return v
+    }
+    const assign = (name: 'port' | 'host' | 'model' | 'scenarioPath' | 'failFirstN' | 'slowMs', raw: string): void => {
+      if (error) return
+      if (name === 'port' || name === 'failFirstN' || name === 'slowMs') {
+        const n = Number(raw)
+        if (raw.trim() === '' || !Number.isInteger(n) || n < 0) {
+          error = `--${name === 'failFirstN' ? 'fail-first-n' : name === 'slowMs' ? 'slow-ms' : 'port'} 需要非负整数，收到 ${JSON.stringify(raw)}`
+          return
+        }
+        if (name === 'port') {
+          if (n > 65535) {
+            error = `--port 超出范围: ${n}`
+            return
+          }
+          opts.port = n
+          return
+        }
+        opts[name] = n
+        return
+      }
+      if (name === 'scenarioPath') {
+        if (raw === '') {
+          error = '--scenario 需要非空路径（要不读场景请用 --no-scenario）'
+          return
+        }
+        opts.scenarioPath = raw
+        return
+      }
+      if (name === 'host') {
+        opts.host = raw.trim() === '' ? '127.0.0.1' : raw
+        return
+      }
+      if (raw.trim() === '') {
+        error = '--model 需要非空值'
+        return
+      }
+      opts.model = raw
+    }
+
     if (a === '--help' || a === '-h') return { opts, help: true }
-    else if (a === '--port') opts.port = Number.parseInt(takeValue(), 10)
-    else if (a.startsWith('--port=')) opts.port = Number.parseInt(a.slice('--port='.length), 10)
-    else if (a === '--host') opts.host = takeValue()
-    else if (a.startsWith('--host=')) opts.host = a.slice('--host='.length)
-    else if (a === '--model') opts.model = takeValue()
-    else if (a.startsWith('--model=')) opts.model = a.slice('--model='.length)
-    else if (a === '--scenario') opts.scenarioPath = takeValue()
-    else if (a.startsWith('--scenario=')) opts.scenarioPath = a.slice('--scenario='.length)
+    else if (a === '--port') { const v = takeValue('--port'); if (v !== null) assign('port', v) }
+    else if (a.startsWith('--port=')) assign('port', a.slice('--port='.length))
+    else if (a === '--host') { const v = takeValue('--host'); if (v !== null) assign('host', v) }
+    else if (a.startsWith('--host=')) assign('host', a.slice('--host='.length))
+    else if (a === '--model') { const v = takeValue('--model'); if (v !== null) assign('model', v) }
+    else if (a.startsWith('--model=')) assign('model', a.slice('--model='.length))
+    else if (a === '--scenario') { const v = takeValue('--scenario'); if (v !== null) assign('scenarioPath', v) }
+    else if (a.startsWith('--scenario=')) assign('scenarioPath', a.slice('--scenario='.length))
     else if (a === '--no-scenario') opts.scenarioPath = null
-    else if (a === '--fail-first-n') opts.failFirstN = Number.parseInt(takeValue(), 10) || 0
-    else if (a.startsWith('--fail-first-n=')) opts.failFirstN = Number.parseInt(a.slice('--fail-first-n='.length), 10) || 0
+    else if (a === '--fail-first-n') { const v = takeValue('--fail-first-n'); if (v !== null) assign('failFirstN', v) }
+    else if (a.startsWith('--fail-first-n=')) assign('failFirstN', a.slice('--fail-first-n='.length))
     else if (a === '--truncate-once') opts.truncateOnce = true
     else if (a === '--no-json-mode') opts.noJsonMode = true
-    else if (a === '--slow-ms') opts.slowMs = Number.parseInt(takeValue(), 10) || 0
-    else if (a.startsWith('--slow-ms=')) opts.slowMs = Number.parseInt(a.slice('--slow-ms='.length), 10) || 0
+    else if (a === '--slow-ms') { const v = takeValue('--slow-ms'); if (v !== null) assign('slowMs', v) }
+    else if (a.startsWith('--slow-ms=')) assign('slowMs', a.slice('--slow-ms='.length))
     else if (a === '--quiet') opts.quiet = true
-    else return { opts, help: false, error: `未知参数 ${a}` }
+    else error = `未知参数 ${a}`
   }
-  if (opts.port !== undefined && (!Number.isFinite(opts.port) || opts.port < 0 || opts.port > 65535)) {
-    return { opts, help: false, error: `--port 非法: ${String(opts.port)}` }
-  }
+  if (error) return { opts, help: false, error }
   return { opts, help: false }
 }
 

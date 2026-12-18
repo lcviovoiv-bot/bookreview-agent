@@ -15,11 +15,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { startMockDsapi } from '../tools/mock-dsapi.ts'
+import { request as httpRequest } from 'node:http'
+import { connect as netConnect } from 'node:net'
+
+import { startMockDsapi, parseMockCliArgs } from '../tools/mock-dsapi.ts'
 import type { MockDsapiHandle } from '../tools/mock-dsapi.ts'
 import {
   taskKindOf,
   findTaskMarker,
+  findTaskMarkerInMessages,
   selectCandidates,
   selectDebateVerdicts,
   normalizeScenario,
@@ -129,12 +133,44 @@ test('scenario: findTaskMarker 取第一个 TASK 标记（大小写不敏感，�
   assert.equal(findTaskMarker('MY_TASK: X'), null, 'TASK 必须是独立词')
 })
 
-test('scenario: taskKindOf 宽松兜底别名（名字里带任务族关键字）', () => {
+test('D-2: TASK 是「行首」语义 —— 正文里行内的 task: 不劫持；名尾 . / : 去掉', () => {
+  // 行锚定优先：正文第 2 行里的行内 `task: BOOK_CARD` 不算（不在行首）；首行 TASK 行胜出
+  assert.equal(findTaskMarker('TASK: VERIFIER_BOOK\n请阅读：task: BOOK_CARD 的意思是……'), 'VERIFIER_BOOK')
+  // 行内 task: 出现在前面也不劫持 —— 没有行锚定 TASK 行时宽松回退仍能找到任意位置标记，但行内那个是「更靠前的」
+  // 文本（这里只有行内一个，且没有行锚定行）→ 宽松回退按原义返回它；关键是不改变「首行优先」的结果
+  assert.equal(findTaskMarker('说明：task: DEBATE_BOOK 仅为示例。\nTASK: LEDGER'), 'LEDGER')
+  // 行首可有空白；大小写不敏感；CRLF 换行也认
+  assert.equal(findTaskMarker('   TASK:   chAnNeL_c3\r\n正文'), 'CHANNEL_C3')
+  // 名尾标点被去掉（`TASK: VERIFIER:` 不能截成 `VERIFIER:` 这种不合法名）
+  assert.equal(findTaskMarker('TASK: VERIFIER:\n正文'), 'VERIFIER')
+  assert.equal(findTaskMarker('TASK: PROOF_BOOK.\n正文'), 'PROOF_BOOK')
+  assert.equal(findTaskMarker("TASK: 'DEBATE_BOOK'\n正文"), 'DEBATE_BOOK')
+  // 行首 TASK 行优先于前面出现过的行内 task:
+  assert.equal(findTaskMarker('前言 task: PROOF_BOOK 混在正文\nTASK: VERIFIER_BOOK'), 'VERIFIER_BOOK')
+})
+
+test('D-2: findTaskMarkerInMessages（messages 数组）：messages[0] 的行锚定 TASK 优先', () => {
+  assert.equal(findTaskMarkerInMessages(['TASK: VERIFIER_BOOK\n正文', 'task: BOOK_CARD 行内']), 'VERIFIER_BOOK')
+  // messages[0] 没有 TASK 行 → 看后面的消息
+  assert.equal(findTaskMarkerInMessages(['你是审读助手。task: PROOF_BOOK 出现在正文里', 'TASK: COMPLETENESS_BOOK\n正文']), 'COMPLETENESS_BOOK')
+  // 全部没有行锚定 → 宽松回退
+  assert.equal(findTaskMarkerInMessages(['前言', '请按 TASK: LEDGER 输出']), 'LEDGER')
+  assert.equal(findTaskMarkerInMessages(['无标记', '也无']), null)
+  assert.equal(findTaskMarkerInMessages([]), null)
+})
+
+test('scenario: taskKindOf 宽松兜底别名按「词元」匹配（VERIFIERX 不认）', () => {
   assert.equal(taskKindOf('VERIFIER_BOOK_PASS1'), 'VERIFIER')
   assert.equal(taskKindOf('PROOF-BOOK'), 'PROOF')
   assert.equal(taskKindOf('CHAPTERCARD'), 'CHAPTER_CARD')
   assert.equal(taskKindOf('MERGE_CHAPTER'), 'MERGE')
   assert.equal(taskKindOf('TOTALLY_OTHER'), 'UNKNOWN')
+  // 收紧：裸子串不再命中
+  assert.equal(taskKindOf('VERIFIERX'), 'UNKNOWN')
+  assert.equal(taskKindOf('NOTAVERIFIER'), 'UNKNOWN')
+  assert.equal(taskKindOf('PROOFS'), 'UNKNOWN')
+  assert.equal(taskKindOf('MY_DEBATEX'), 'UNKNOWN')
+  assert.equal(taskKindOf('LEARNER'), 'UNKNOWN')
 })
 
 test('scenario: selectCandidates 只选 quote 原样出现在 prompt 且 task 归属匹配的候选', () => {
@@ -783,5 +819,275 @@ test('cli: tools/mock-scenario.ts --out 生成可加载的样例场景', async (
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------- 审查加固（D-1 / D-3 / D-5 / D-6 / D-7）
+
+function assertNoLoneSurrogate(s: string, label: string): void {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const n = s.charCodeAt(i + 1)
+      assert.ok(n >= 0xdc00 && n <= 0xdfff, `${label}: 孤立高代理 @${i}`)
+      i++
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      assert.fail(`${label}: 孤立低代理 @${i}`)
+    }
+  }
+}
+
+test('D-1: 请求体超限 → 413 payload_too_large 且记一条 log（calls == log.length、ok + errors == calls）', async () => {
+  const mock = await startMockDsapi({ quiet: true, scenario: {}, maxBodyBytes: 128 })
+  try {
+    const big = JSON.stringify({ model: 'mock', messages: [{ role: 'user', content: 'TASK: LEDGER\n' + 'x'.repeat(500) }] })
+    assert.ok(big.length > 128)
+    let status = 0
+    let code = ''
+    try {
+      const r = await fetch(`${mock.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: big })
+      status = r.status
+      code = ((await r.json()) as any).error.code
+    } catch {
+      // 服务端回完 413 就断连接；某些客户端实现可能看到 reset —— 仍必须记 log
+      status = 413
+    }
+    assert.equal(status, 413)
+    if (code) assert.equal(code, 'payload_too_large')
+    assert.equal(mock.calls, 1, '超限请求也计 1 次 call')
+    assert.equal(mock.log.length, mock.calls, '不变量 calls == log.length')
+    assert.equal(mock.stats.ok + mock.stats.errors, mock.calls, '不变量 ok + errors == calls')
+    const e = mock.log[0]
+    assert.equal(e.status, 413)
+    assert.equal(e.ok, false)
+    assert.equal(e.fault, 'payloadTooLarge')
+    assert.equal(mock.stats.faults.payloadTooLarge, 1)
+    assert.equal(mock.stats.errors, 1)
+    assert.equal(mock.stats.ok, 0)
+
+    // 服务仍活：下一个小请求正常
+    const ok = await chat(mock, chatBody('TASK: LEDGER\n短'))
+    assert.equal(ok.status, 200)
+    assert.equal(mock.calls, 2)
+    assert.equal(mock.log.length, 2)
+    assert.equal(mock.stats.ok + mock.stats.errors, mock.calls)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('D-1: 客户端中途断连 → 记一条非 ok 的 log（status 0 / fault aborted），不变量仍成立', async () => {
+  const mock = await startMockDsapi({ quiet: true, scenario: {} })
+  try {
+    await new Promise<void>((resolve) => {
+      const sock = netConnect(mock.port, '127.0.0.1', () => {
+        sock.write(
+          'POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n' +
+            '{"model":"mock","messages":[',
+        )
+        setTimeout(() => {
+          sock.destroy()
+          resolve()
+        }, 60)
+      })
+      sock.on('error', () => resolve())
+    })
+    // 等服务端发现断连
+    const deadline = Date.now() + 3000
+    while (mock.log.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25))
+
+    assert.equal(mock.calls, 1)
+    assert.equal(mock.log.length, mock.calls)
+    assert.equal(mock.stats.ok + mock.stats.errors, mock.calls)
+    const e = mock.log[0]
+    assert.equal(e.status, 0)
+    assert.equal(e.ok, false)
+    assert.equal(e.fault, 'aborted')
+    assert.equal(mock.stats.faults.aborted, 1)
+    assert.equal(mock.stats.errors, 1)
+
+    // 之后的正常请求不受影响
+    assert.equal((await chat(mock, chatBody('TASK: LEDGER\nx'))).status, 200)
+    assert.equal(mock.calls, 2)
+    assert.equal(mock.log.length, 2)
+    assert.equal(mock.stats.ok + mock.stats.errors, mock.calls)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('D-3: truncateOnce 不劈开代理对（cut 落在高代理时回退 1）', async () => {
+  // 构造：k 个 'x' + 😀（2 个 UTF-16 单元）+ k 个 'y'，全长 2k+2，floor/2 = k+1 → 恰好落在高代理
+  const k = 40
+  const payload = 'x'.repeat(k) + '😀' + 'y'.repeat(k)
+  assert.equal(payload.length, 2 * k + 2)
+  assert.ok(payload.charCodeAt(k) >= 0xd800 && payload.charCodeAt(k) <= 0xdbff, '前提：中点落在高代理')
+  const mock = await startMockDsapi({ quiet: true, scenario: { answers: { VERIFIER_BOOK: payload } }, truncateOnce: true })
+  try {
+    const r = await chat(mock, chatBody('TASK: VERIFIER_BOOK\n正文'))
+    assert.equal(r.status, 200)
+    assert.equal(r.json.choices[0].finish_reason, 'length')
+    const cut = r.json.choices[0].message.content
+    assert.ok(cut.length > 0 && cut.length < payload.length)
+    assertNoLoneSurrogate(cut, 'truncateOnce content')
+    assert.ok(cut.length === k, `应回退到 k=${k}，实际 ${cut.length}`)
+    // 续写拼回完整串（含完整 emoji）
+    const cont = await chat(mock, {
+      model: 'mock',
+      messages: [userMsg('TASK: VERIFIER_BOOK\n正文'), { role: 'assistant', content: cut }],
+    })
+    const rest = cont.json.choices[0].message.content
+    assert.equal(cut + rest, payload)
+    assertNoLoneSurrogate(cut + rest, 'joined')
+  } finally {
+    await mock.close()
+  }
+})
+
+test('D-5: CLI 参数校验 —— 缺值 / 空值 / 非数字 → error；--host \'\' 回落 127.0.0.1', () => {
+  // 缺值
+  for (const argv of [
+    ['--port'],
+    ['--port', '--quiet'],
+    ['--scenario'],
+    ['--scenario', '--quiet'],
+    ['--host'],
+    ['--model'],
+    ['--model', '--quiet'],
+    ['--fail-first-n'],
+    ['--slow-ms'],
+  ]) {
+    const p = parseMockCliArgs(argv)
+    assert.ok(p.error, `应报错: ${JSON.stringify(argv)}`)
+    assert.equal(p.help, false)
+  }
+  // 空串 / 非数字
+  assert.ok(parseMockCliArgs(['--scenario', '']).error, '--scenario 空串要报错')
+  assert.ok(parseMockCliArgs(['--scenario=']).error)
+  assert.ok(parseMockCliArgs(['--port', 'abc']).error)
+  assert.ok(parseMockCliArgs(['--port', '-1']).error)
+  assert.ok(parseMockCliArgs(['--port', '70000']).error)
+  assert.ok(parseMockCliArgs(['--port=']).error)
+  assert.ok(parseMockCliArgs(['--fail-first-n', 'x']).error)
+  assert.ok(parseMockCliArgs(['--model', '']).error)
+
+  // 正常路径
+  const good = parseMockCliArgs(['--port', '0', '--scenario', 'a.json', '--fail-first-n', '2', '--slow-ms', '5', '--quiet'])
+  assert.equal(good.error, undefined)
+  assert.equal(good.opts.port, 0)
+  assert.equal(good.opts.scenarioPath, 'a.json')
+  assert.equal(good.opts.failFirstN, 2)
+  assert.equal(good.opts.slowMs, 5)
+  assert.equal(good.opts.quiet, true)
+
+  // --host '' → 回落默认
+  const h = parseMockCliArgs(['--host', ''])
+  assert.equal(h.error, undefined)
+  assert.equal(h.opts.host, '127.0.0.1')
+  const h2 = parseMockCliArgs(['--host='])
+  assert.equal(h2.opts.host, '127.0.0.1')
+})
+
+test('D-5: startMockDsapi({ host: \'\' }) 回落 127.0.0.1，baseUrl 不会拼成 http://:PORT/v1', async () => {
+  const mock = await startMockDsapi({ quiet: true, scenario: {}, host: '' })
+  try {
+    assert.equal(mock.host, '127.0.0.1')
+    assert.equal(mock.baseUrl, `http://127.0.0.1:${mock.port}/v1`)
+    assert.equal((await fetch(`${mock.baseUrl}/models`)).status, 200)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('D-5: CLI 子进程缺值参数退出码 2 且 stderr 有说明', async () => {
+  const run = (args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> =>
+    new Promise((res) => {
+      const child = spawn(process.execPath, [join(TOOLS, 'mock-dsapi.ts'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (d: Buffer) => (stdout += d.toString('utf8')))
+      child.stderr.on('data', (d: Buffer) => (stderr += d.toString('utf8')))
+      child.once('exit', (code) => res({ code, stdout, stderr }))
+    })
+  const r = await run(['--port'])
+  assert.equal(r.code, 2)
+  assert.ok(r.stderr.includes('--port 缺少参数值'), r.stderr)
+  assert.equal(r.stdout, '')
+  const r2 = await run(['--scenario', ''])
+  assert.equal(r2.code, 2)
+  assert.ok(r2.stderr.includes('--scenario'))
+})
+
+test('D-6: CHAPTER_CARD 的 chapterId —— 优先 chapterId: chNN，其次任意 chNN；支持 2 位以上', async () => {
+  const mock = await startMockDsapi({ quiet: true, scenario: {} })
+  try {
+    const cc = async (prompt: string): Promise<string> => contentJson(await chat(mock, chatBody(prompt))).chapterId
+    assert.equal(await cc('TASK: CHAPTER_CARD\nchapterId: ch10\n前述 ch03 已提过'), 'ch10', 'chapterId 字段优先于正文里的 ch03')
+    assert.equal(await cc('TASK: CHAPTER_CARD\nchapterId=ch012'), 'ch012', '允许 3 位')
+    assert.equal(await cc('TASK: CHAPTER_CARD\n这是第 3 章 ch12 的内容'), 'ch12', '没有 chapterId 字段时的回退')
+    assert.equal(await cc('TASK: CHAPTER_CARD\nchapterId: "ch07"'), 'ch07', '带引号也认')
+    assert.equal(await cc('TASK: CHAPTER_CARD\n没有章节号'), '', '找不到给空串')
+    assert.ok(!/^ch\d$/.test(await cc('TASK: CHAPTER_CARD\nch7')), '1 位数字不算 chapterId')
+  } finally {
+    await mock.close()
+  }
+})
+
+test('D-7: HEAD /v1/models 当 GET 处理；stream:true → 400 stream_unsupported（计 call 并记 log）', async () => {
+  const mock = await startMockDsapi({ quiet: true, scenario: fixtureScenario() })
+  try {
+    const h = await fetch(`${mock.baseUrl}/models`, { method: 'HEAD' })
+    assert.equal(h.status, 200)
+    assert.equal(await h.text(), '', 'HEAD 无 body')
+    assert.ok(Number(h.headers.get('content-length')) > 0, '保留 content-length')
+    assert.equal(mock.calls, 0, 'HEAD /models 不计 chat calls')
+
+    // stream:true → 400
+    const s = await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著', { stream: true }))
+    assert.equal(s.status, 400)
+    assert.equal(s.json.error.code, 'stream_unsupported')
+    assert.equal(mock.calls, 1)
+    assert.equal(mock.log.length, 1)
+    assert.equal(mock.log[0].fault, 'streamUnsupported')
+    assert.equal(mock.log[0].task, 'VERIFIER_BOOK', '失败也记 task')
+    assert.equal(mock.stats.faults.streamUnsupported, 1)
+    assert.equal(mock.stats.ok + mock.stats.errors, mock.calls)
+
+    // stream:false 正常
+    const n = await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著', { stream: false }))
+    assert.equal(n.status, 200)
+    assert.equal(contentJson(n).candidates.length, 2)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('D-1 不变量：混合成功/各类失败后 calls === log.length 且 ok + errors === calls', async () => {
+  const mock = await startMockDsapi({ quiet: true, scenario: fixtureScenario(), failFirstN: 1, noJsonMode: true, truncateOnce: true, maxBodyBytes: 300 })
+  try {
+    await chat(mock, { model: 'mock' }) // 400 missing messages
+    await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著', { response_format: { type: 'json_object' } })) // 400 noJsonMode
+    await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著', { stream: true })) // 400 stream
+    await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著')) // 503 failFirstN
+    const t = await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著')) // 200 but truncated
+    assert.equal(t.json.choices[0].finish_reason, 'length')
+    const ok = await chat(mock, chatBody('TASK: VERIFIER_BOOK\n本书做为一部学术专著')) // 200 full
+    assert.equal(ok.status, 200)
+    const big = JSON.stringify({ model: 'mock', messages: [{ role: 'user', content: 'y'.repeat(500) }] })
+    await fetch(`${mock.baseUrl}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: big }).catch(() => null)
+
+    const st = mock.stats
+    assert.equal(mock.log.length, st.calls)
+    assert.equal(mock.calls, 7)
+    assert.equal(st.ok + st.errors, st.calls)
+    assert.equal(st.ok, 2)
+    assert.equal(st.errors, 5)
+    assert.deepEqual(
+      { a: st.faults.badRequest, b: st.faults.noJsonMode, c: st.faults.streamUnsupported, d: st.faults.failFirstN, e: st.faults.truncateOnce, f: st.faults.payloadTooLarge },
+      { a: 1, b: 1, c: 1, d: 1, e: 1, f: 1 },
+    )
+    assert.deepEqual(mock.log.map((l) => l.status), [400, 400, 400, 503, 200, 200, 413])
+  } finally {
+    await mock.close()
   }
 })
