@@ -984,7 +984,7 @@ test('Q3 R-QUOTE-CURLY：年份/序号后紧跟的开引号不被当英寸（10 
   }
 })
 
-test('Q4 R-QUOTE-CURLY：英寸/开本 + 后文引号（R4 已对的 24 句）：英寸不动、后文引号全对', () => {
+test('Q4 R-QUOTE-CURLY：英寸/开本 + 后文引号（28 句）：英寸不动、后文引号全对', () => {
   const cases: Array<[string, string]> = [
     ['屏幕 5" 的机型，宣传语是"轻薄如纸"。', '屏幕 5" 的机型，宣传语是“轻薄如纸”。'],
     ['5"和7"的屏幕，他说"你好"。', '5"和7"的屏幕，他说“你好”。'],
@@ -1010,6 +1010,50 @@ test('Q4 R-QUOTE-CURLY：英寸/开本 + 后文引号（R4 已对的 24 句）�
     ['磁盘 3.5"，称"软盘"，容量"1.44MB"。', '磁盘 3.5"，称“软盘”，容量“1.44MB”。'],
     ['屏幕 5" 的机型，宣传语是"轻薄如纸"——"值得拥有"。', '屏幕 5" 的机型，宣传语是“轻薄如纸”——“值得拥有”。'],
     ['5" 屏与 7" 屏，分别主打"小巧"和"大屏"。', '5" 屏与 7" 屏，分别主打“小巧”和“大屏”。'],
+    ['屏幕5"的机型号称"高清"。', '屏幕5"的机型号称“高清”。'],
+    ['3.5"的软盘称为"软盘"。', '3.5"的软盘称为“软盘”。'],
+    ['5"的屏幕另称"小屏"。', '5"的屏幕另称“小屏”。'],
+    ['孔径3"的孔记为"甲孔"。', '孔径3"的孔记为“甲孔”。'],
+  ]
+  for (const [t, want] of cases) {
+    const { hits, after } = assertConverges('R-QUOTE-CURLY', t)
+    assert.equal(after, want, t)
+    assert.equal(hits.length % 2, 0, `引号命中应为偶数：${t}`)
+  }
+})
+
+test('Q4b 无空格英寸 / 小数英寸：5"的屏幕另称"小屏"。 等（最终算法默认英寸分支）', () => {
+  const cases: Array<[string, string]> = [
+    ['屏幕5"的机型号称"高清"。', '屏幕5"的机型号称“高清”。'],
+    ['3.5"的软盘称为"软盘"。', '3.5"的软盘称为“软盘”。'],
+    ['5"的屏幕另称"小屏"。', '5"的屏幕另称“小屏”。'],
+    ['孔径3"的孔记为"甲孔"。', '孔径3"的孔记为“甲孔”。'],
+  ]
+  for (const [t, want] of cases) {
+    const { hits, after } = assertConverges('R-QUOTE-CURLY', t)
+    assert.equal(after, want, t)
+    assert.equal(hits.length % 2, 0, `引号命中应为偶数：${t}`)
+  }
+})
+
+test('Q4c 3 位英寸（125" / 100" / 150"）不被当年份：英寸不动、后文引号全对', () => {
+  const cases: Array<[string, string]> = [
+    ['125" 屏幕的投影，宣传为"巨幕"。', '125" 屏幕的投影，宣传为“巨幕”。'],
+    ['100" 电视的卖点是"大屏"。', '100" 电视的卖点是“大屏”。'],
+    ['150" 的屏幕属于"巨幕"。', '150" 的屏幕属于“巨幕”。'],
+  ]
+  for (const [t, want] of cases) {
+    const { hits, after } = assertConverges('R-QUOTE-CURLY', t)
+    assert.equal(after, want, t)
+    assert.equal(hits.length % 2, 0, `引号命中应为偶数：${t}`)
+  }
+})
+
+test('Q3b 枚举形态：1"甲"和2"乙" / 1"甲"、2"乙"、3"丙" 都是开引号；非枚举的英寸不乱判', () => {
+  const cases: Array<[string, string]> = [
+    ['1"甲"和2"乙"', '1“甲”和2“乙”'],
+    ['1"甲"、2"乙"、3"丙"', '1“甲”、2“乙”、3“丙”'],
+    ['步骤 1"甲"、2"乙"、3"丙"。', '步骤 1“甲”、2“乙”、3“丙”。'],
   ]
   for (const [t, want] of cases) {
     const { hits, after } = assertConverges('R-QUOTE-CURLY', t)
@@ -1022,6 +1066,7 @@ test('Q3/B5/M3 英寸边界：无后文引号的英寸仍 0 命中', () => {
   for (const t of ['5"和7"的屏幕', '5"×7"的屏幕', '屏幕 5" 与 7" 两种', '12" 屏幕', '125" 屏幕', '5"×7"']) {
     assert.deepEqual(scan('R-QUOTE-CURLY', t), [], t)
   }
+  assert.deepEqual(scan('R-QUOTE-CURLY', '他说""你好""'), [])
 })
 
 // ------------------------------------------------------------ rev-b2-01b round2（Q1/Q2/M1/M2/M3）

@@ -66,42 +66,50 @@ function isInchTail(ch: string | undefined): boolean {
   return '，。；：、！？）】》」』”’,.;:!?)]}×'.includes(ch)
 }
 
-/** 短 CJK 串（术语/枚举的开引号内容）：≤6 字、无标点、无 ASCII 字母/数字。 */
-const INCH_BETWEEN_PUNCT = new Set('，。、；：,.;:！？!?（）()'.split(''))
-function isShortCjkBetween(between: string): boolean {
-  if (between.length === 0 || between.length > 6) return false
-  for (const ch of between) {
-    if (INCH_BETWEEN_PUNCT.has(ch) || /\s/.test(ch)) return false
-    if (isAsciiAlnum(ch)) return false
-    if (!isCjk(ch) && !isCjkPunct(ch)) return false
-  }
-  return true
-}
-
 /**
- * Q3/Q4：判断 i 处的 `"` 是不是英寸符号（5" / 7"×…），而不是开引号。确定算法（rev-b2-01b 指定）：
- *  1) i 之前的连续数字串长度 run：run===0 或 run>2 → false（4 位年份永不英寸）。
- *  2) isInchTail(text[i+1]) 为 false → false。
- *  3) 下一个 `"` 不存在 → true（默认英寸）。
- *  4) between = text.slice(i+1, nextQ)：
- *     - 含数字 → true（5"和7"、5"×7"、1"、2"）；
- *     - 是「短 CJK 且无标点」（≤6 字，无 [，。、；：,.;:！？!?（）()\s]，无 ASCII 字母数字）→ false
- *       （枚举/术语开引号：1"甲"、2"乙"；2016"十三五" 已由 run>2 处理）；
- *     - 否则 → true（默认英寸；之后真正的开引号走正常状态机）。
- * 调用处语义不变：looksLikeInch → continue（跳过这个 `"`，open 保持 -1，不消耗后续配对）。
+ * 英寸符号 vs 开引号（Q3/Q4 最终确定算法，rev-b2-01b 指定）：
+ *  1) 取 i 之前紧邻的数字 token（连续 [0-9]+，可带一个小数部分如 3.5）；i-1 不是数字 → false。
+ *  2) token 是「4 位整数且在 1900..2100」→ false（年份永不当英寸；2016"十三五" 走开引号）。
+ *  3) !isInchTail(text[i+1]) → false。
+ *  4) nextQ = 下一个 `"`；不存在 → true（默认英寸，如 `5"和7"的屏幕`）。
+ *  5) between = text.slice(i+1, nextQ)：
+ *     a. 含数字 → true（5"和7" / 5"×7" / 1"、2"）；
+ *     b. 枚举形态 → false：nextQ 之后（跳空格）以 [、，,和与及] 开头且其后（跳空格）是 /\d{1,2}(\.\d)?\s*"/
+ *        （`1"甲"、2"乙"、3"丙"` / `1"甲"和2"乙"`）；枚举的**末项**（`3"丙"。` 后面没有下一项）用同一形态的
+ *        前置镜像判定：本 token 前的正文以 `N"字"` + 枚举符 结尾（`2"乙"、`）；
+ *     c. 否则 → true（默认英寸；`5"的屏幕另称"小屏"。`、`125" 屏幕的投影，宣传为"巨幕"。` 都走这里）。
+ * 调用处语义不变：looksLikeInch → continue（open 保持 -1，不消耗后续配对）。
  */
 function looksLikeInch(text: string, i: number): boolean {
+  // 1) 数字 token（含可选小数部分）
   if (!isDigit(text[i - 1])) return false
   let k = i - 1
   while (k >= 0 && isDigit(text[k]!)) k--
-  const run = i - 1 - k
-  if (run === 0 || run > 2) return false
+  let tokStart = k + 1
+  if (text[k] === '.' && isDigit(text[k - 1])) {
+    let j = k - 1
+    while (j >= 0 && isDigit(text[j]!)) j--
+    tokStart = j + 1
+  }
+  const token = text.slice(tokStart, i)
+  // 2) 4 位年份永不英寸
+  if (/^\d{4}$/.test(token)) {
+    const n = Number(token)
+    if (n >= 1900 && n <= 2100) return false
+  }
+  // 3) 右邻
   if (!isInchTail(text[i + 1])) return false
+  // 4) 没有下一个 " → 默认英寸
   const nextQ = text.indexOf('"', i + 1)
   if (nextQ < 0) return true
+  // 5a) between 含数字
   const between = text.slice(i + 1, nextQ)
   if (/\d/.test(between)) return true
-  if (isShortCjkBetween(between)) return false
+  // 5b) 枚举（后续项）：nextQ 之后 `、2"` 形态
+  if (/^\s*[、，,和与及]\s*\d{1,2}(?:\.\d)?\s*"/.test(text.slice(nextQ + 1))) return false
+  // 5b') 枚举（末项）：本 token 前是 `、"上一项"` 形态
+  const beforeTok = text.slice(0, tokStart)
+  if (/\d{1,2}(?:\.\d)?\s*"[^"]{1,2}"\s*[、，,和与及]\s*$/.test(beforeTok)) return false
   return true
 }
 
