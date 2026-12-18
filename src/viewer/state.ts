@@ -1,0 +1,99 @@
+/**
+ * src/viewer/state.ts —— 双栏工作台的纯派生状态（v1.7 §8A.2 / §8A.3）。
+ *
+ * 口径：
+ *  - 一律只读 `ViewerState`（bookmap + 有效视图 effective + actions），不写盘、不产生副作用；
+ *  - 偏移一律用 `location.work ?? location.book`（有效视图已把重放结果落到 `location.work`）；
+ *  - 左栏只给**未处理**条目（`editorState ∈ {open, stale}`）与 risk 待核条目打 mark（标黄），已处理条目只在右栏卡片里出现；
+ *  - 同块多条按 start 排序并给 index（角标 ①②③，与右栏对应）。
+ */
+import type { ActionRecord, BookBlock, BookMap, EffectiveDocument, ReviewComment } from '../contracts.ts'
+
+export interface ViewerState {
+  bm: BookMap
+  effective: EffectiveDocument
+  actions: ActionRecord[]
+  bookTitle: string
+  bookId: string
+  sourcePath?: string
+  outDir?: string
+  format?: { request?: unknown; plan?: unknown; decisions?: unknown[] } | null
+}
+
+export type CommentFilter = { chapterId?: string; triage?: string; severity?: string; category?: string }
+
+export interface PaneMark { commentId: string; start: number; end: number; state: string; index: number }
+export interface PaneBlock { block: BookBlock; marks: PaneMark[] }
+
+/** mark 的 class 后缀（st-open / st-adopted / st-dismissed / st-edited / st-risk / st-stale）。 */
+export function markStateClass(c: Pick<ReviewComment, 'editorState' | 'triage'>): string {
+  if (c.editorState === 'stale') return 'st-stale'
+  if (c.editorState === 'adopted') return 'st-adopted'
+  if (c.editorState === 'dismissed') return 'st-dismissed'
+  if (c.editorState === 'edited') return 'st-edited'
+  if (c.triage === 'risk') return 'st-risk'
+  return 'st-open'
+}
+
+/** 条目是否仍需在左栏标黄：未处理（open / stale）或 risk 待核（editorState 仍为 open）。 */
+function needsMark(c: ReviewComment): boolean {
+  return c.editorState === 'open' || c.editorState === 'stale'
+}
+
+function workLoc(c: ReviewComment): { blockId: string; charStart: number; charEnd: number } {
+  const w = c.location?.work
+  if (w) return w
+  const b = c.location.book
+  return { blockId: b.blockId, charStart: b.charStart, charEnd: b.charEnd }
+}
+
+/** 右栏问题卡列表：按筛选条件过滤（空 / undefined 的筛选项不过滤），保持 effective.comments 原顺序。 */
+export function visibleComments(state: ViewerState, filter?: CommentFilter): ReviewComment[] {
+  const all = state.effective?.comments ?? []
+  if (!filter) return all.slice()
+  return all.filter(c => {
+    if (filter.chapterId && c.location?.book?.chapterId !== filter.chapterId) return false
+    if (filter.triage && c.triage !== filter.triage) return false
+    if (filter.severity && c.severity !== filter.severity) return false
+    if (filter.category && c.category !== filter.category) return false
+    return true
+  })
+}
+
+/** 左栏块序列（bookmap 块序）+ 每块内待标黄的 mark（按 start 升序，index 从 1 起）。 */
+export function paneBlocks(state: ViewerState): PaneBlock[] {
+  const comments = state.effective?.comments ?? []
+  const byBlock = new Map<string, { c: ReviewComment; start: number; end: number }[]>()
+  for (const c of comments) {
+    if (!needsMark(c)) continue
+    const loc = workLoc(c)
+    const list = byBlock.get(loc.blockId)
+    const item = { c, start: loc.charStart, end: loc.charEnd }
+    if (list) list.push(item)
+    else byBlock.set(loc.blockId, [item])
+  }
+  return (state.bm?.blocks ?? []).map(block => {
+    const items = (byBlock.get(block.blockId) ?? []).slice().sort((a, b) => a.start - b.start || a.end - b.end || (a.c.commentId < b.c.commentId ? -1 : 1))
+    const marks: PaneMark[] = items.map((it, i) => ({
+      commentId: it.c.commentId,
+      start: it.start,
+      end: it.end,
+      state: markStateClass(it.c),
+      index: i + 1,
+    }))
+    return { block, marks }
+  })
+}
+
+/** 顶部计数：total 全部 / open 待处理（open + stale）/ handled 已处理（adopted + dismissed + edited）/ risk 待核（未标已看）。 */
+export function counts(state: ViewerState): { total: number; open: number; handled: number; risk: number } {
+  const all = state.effective?.comments ?? []
+  const seen = state.effective?.seen ?? {}
+  let open = 0, handled = 0, risk = 0
+  for (const c of all) {
+    if (c.editorState === 'open' || c.editorState === 'stale') open += 1
+    else handled += 1
+    if (c.triage === 'risk' && !seen[c.commentId]) risk += 1
+  }
+  return { total: all.length, open, handled, risk }
+}

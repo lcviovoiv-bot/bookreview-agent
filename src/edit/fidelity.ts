@@ -1,0 +1,69 @@
+/**
+ * src/edit/fidelity.ts —— 改稿保真自检（B5）。
+ *
+ * 口径（v1.7 §8「写回约束」）：
+ *  - 段落数必须相等；
+ *  - delta = after.chars - original.chars；changedDelta = Σ(new.length - old.length)，**只统计 changes**；
+ *  - skipped 不计统计；skipped 里出现的 commentId 若同时在 changes 里 → problem（同一批既跳过又改，账不一致）；
+ *  - delta !== changedDelta → problem。
+ *  - fidelityFromDocx：用 zipRead 读两边 word/document.xml，段落数 = w:p 起始标签数，
+ *    字数 = 全部 w:t 文本（不含 w:delText）长度之和（删除后长度自然减少；w:ins 里的 w:t 计入）。
+ */
+import { readFileSync } from 'node:fs'
+import { zipRead } from '../util/zip.ts'
+import { docxTextStats } from './docx-track.ts'
+import type { ChangeRecord, SkippedRecord } from './types.ts'
+
+export interface FidelityResult {
+  ok: boolean
+  problems: string[]
+  delta: number
+  changedDelta: number
+}
+
+const DOC_PART = 'word/document.xml'
+
+function readDocumentXml(path: string): string {
+  const entries = zipRead(readFileSync(path))
+  const part = entries.find(e => e.name === DOC_PART)
+  if (!part) throw new Error(`包内缺少 ${DOC_PART}：${path}`)
+  return part.data.toString('utf8')
+}
+
+export function checkFidelity(
+  original: { paragraphs: number; chars: number },
+  after: { paragraphs: number; chars: number },
+  changes: ChangeRecord[],
+  skipped: { commentId: string }[],
+): FidelityResult {
+  const problems: string[] = []
+  if (original.paragraphs !== after.paragraphs) {
+    problems.push(`段落数不一致：原稿 ${original.paragraphs} → 改后 ${after.paragraphs}`)
+  }
+  const changedIds = new Set(changes.map(c => c.commentId))
+  const seen = new Set<string>()
+  for (const s of skipped) {
+    if (changedIds.has(s.commentId) && !seen.has(s.commentId)) {
+      seen.add(s.commentId)
+      problems.push(`commentId ${s.commentId} 同时出现在 changes 与 skipped 中`)
+    }
+  }
+  const delta = after.chars - original.chars
+  let changedDelta = 0
+  for (const c of changes) changedDelta += c.new.length - c.old.length
+  if (delta !== changedDelta) {
+    problems.push(`字数变化不一致：实际 ${delta}，changes 预期 ${changedDelta}`)
+  }
+  return { ok: problems.length === 0, problems, delta, changedDelta }
+}
+
+export function fidelityFromDocx(
+  sourcePath: string,
+  outPath: string,
+  changes: ChangeRecord[],
+  skipped: SkippedRecord[],
+): FidelityResult {
+  const original = docxTextStats(readDocumentXml(sourcePath))
+  const after = docxTextStats(readDocumentXml(outPath))
+  return checkFidelity(original, after, changes, skipped)
+}

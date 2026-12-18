@@ -1,0 +1,240 @@
+/**
+ * tests/edit-a.test.ts —— B5 导出通道验收（src/edit/docx-track.ts / errata.ts / fidelity.ts）。
+ * 只用 node:test + node:assert；.docx / .xlsx 用 src/util/zip.ts 的 zipWrite 现场造在临时目录。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zipRead, zipWrite } from '../src/util/zip.ts'
+import { BrError } from '../src/util/errors.ts'
+import { exportTrackedDocx, docxTextStats } from '../src/edit/docx-track.ts'
+import { writeErrataXlsx, writeErrataCsv, ERRATA_HEADER, errataRowsFromChanges, csvField } from '../src/edit/errata.ts'
+import { checkFidelity, fidelityFromDocx } from '../src/edit/fidelity.ts'
+import type { ChangeRecord } from '../src/edit/types.ts'
+import type { BookMap } from '../src/contracts.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'bookreview-edit-a-'))
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+
+const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+const DOCUMENT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document ${W_NS}><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章 导论</w:t></w:r></w:p>
+<w:p><w:r><w:t>他做为一名编辑。</w:t></w:r></w:p>
+<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>跨run的</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>替换</w:t></w:r><w:r><w:t>测试文本&amp;结尾。</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格里的文字</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:p><w:r><w:t>宿主段落</w:t></w:r><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>文本框内容</w:t></w:r></w:p></w:txbxContent></v:textbox></w:shape></w:pict></w:r></w:p>
+</w:body></w:document>`
+
+const RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`
+
+function makeDocx(path: string): void {
+  const parts: [string, string][] = [
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/document.xml', DOCUMENT],
+    ['word/_rels/document.xml.rels', RELS],
+    ['word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles ${W_NS}><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>`],
+  ]
+  writeFileSync(path, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
+}
+
+const src = join(tmp, 'source.docx')
+makeDocx(src)
+const srcSha = createHash('sha256').update(readFileSync(src)).digest('hex')
+let seq = 0
+function outPath(): string { return join(tmp, `out-${seq++}.docx`) }
+
+function docXmlOf(path: string): string {
+  const part = zipRead(readFileSync(path)).find(e => e.name === 'word/document.xml')
+  assert.ok(part)
+  return part.data.toString('utf8')
+}
+function count(hay: string, needle: string): number { return hay.split(needle).length - 1 }
+
+// 段索引：0 标题 / 1 单 run / 2 三 run / 3 表内 / 4 宿主（带文本框）/ 5 文本框内
+test('单 run 内替换：1 del + 1 ins，w:p 数不变，原稿不动', () => {
+  const out = outPath()
+  const r = exportTrackedDocx({ sourcePath: src, outPath: out, changes: [{ commentId: 'c1', blockId: 'b1', charStart: 1, charEnd: 3, old: '做为', new: '作为', docxParagraph: 1 }] })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.applied, 1)
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 1)
+  assert.equal(count(doc, '<w:del '), 1)
+  assert.equal(count(doc, '<w:p>') + count(doc, '<w:p '), count(DOCUMENT, '<w:p>') + count(DOCUMENT, '<w:p '))
+  assert.match(doc, /<w:del w:id="\d+" w:author="bookreview" w:date="[^"]+"><w:r><w:delText xml:space="preserve">做为<\/w:delText><\/w:r><\/w:del>/)
+  assert.match(doc, /<w:ins w:id="\d+" w:author="bookreview" w:date="[^"]+"><w:r><w:t xml:space="preserve">作为<\/w:t><\/w:r><\/w:ins>/)
+  assert.match(doc, /<w:r><w:t xml:space="preserve">他<\/w:t><\/w:r><w:del/)
+  assert.match(doc, /<\/w:ins><w:r><w:t xml:space="preserve">一名编辑。<\/w:t><\/w:r>/)
+  // 其余成员原样
+  const names = zipRead(readFileSync(out)).map(e => e.name).sort()
+  assert.deepEqual(names, ['[Content_Types].xml', '_rels/.rels', 'word/_rels/document.xml.rels', 'word/document.xml', 'word/styles.xml'])
+  assert.equal(createHash('sha256').update(readFileSync(src)).digest('hex'), srcSha)
+})
+
+test('跨 run 替换：前段 / del / ins / 后段，rPr 原样保留，实体解码', () => {
+  const out = outPath()
+  // 段 2 文本 = "跨run的替换测试文本&结尾。"
+  const r = exportTrackedDocx({ sourcePath: src, outPath: out, changes: [{ blockId: 'b2', charStart: 1, charEnd: 6, old: 'run的替', new: '跑通&"引号"<标>', docxParagraph: 2 }] })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.applied, 1)
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 1)
+  assert.equal(count(doc, '<w:del '), 1)
+  assert.match(doc, /<w:r><w:rPr><w:b\/><\/w:rPr><w:t xml:space="preserve">跨<\/w:t><\/w:r>/)
+  assert.match(doc, /<w:del [^>]*><w:r><w:rPr><w:b\/><\/w:rPr><w:delText xml:space="preserve">run的<\/w:delText><\/w:r><w:r><w:rPr><w:i\/><\/w:rPr><w:delText xml:space="preserve">替<\/w:delText><\/w:r><\/w:del>/)
+  assert.match(doc, /<w:ins [^>]*><w:r><w:rPr><w:b\/><\/w:rPr><w:t xml:space="preserve">跑通&amp;&quot;引号&quot;&lt;标&gt;<\/w:t><\/w:r><\/w:ins>/)
+  assert.match(doc, /<\/w:ins><w:r><w:rPr><w:i\/><\/w:rPr><w:t xml:space="preserve">换<\/w:t><\/w:r>/)
+  // 后段 run 里的实体仍按原样保留，且解析后文本正确
+  assert.match(doc, /<w:t>测试文本&amp;结尾。<\/w:t>/)
+  const delText = [...doc.matchAll(/<w:delText[^>]*>([^<]*)<\/w:delText>/g)].map(m => m[1]).join('')
+  assert.equal(delText, 'run的替')
+})
+
+test('new 为空串（纯删）：只有 del，没有 ins', () => {
+  const out = outPath()
+  const r = exportTrackedDocx({ sourcePath: src, outPath: out, changes: [{ blockId: 'b2', charStart: 5, charEnd: 7, old: '替换', new: '', docxParagraph: 2 }] })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 0)
+  assert.equal(count(doc, '<w:del '), 1)
+  assert.match(doc, /<w:delText xml:space="preserve">替换<\/w:delText>/)
+  const st = docxTextStats(doc)
+  assert.equal(st.paragraphs, docxTextStats(DOCUMENT).paragraphs)
+  assert.equal(st.chars, docxTextStats(DOCUMENT).chars - 2)
+})
+
+test('old 不匹配 → problem 且不改；无法定位 → problem', () => {
+  const out = outPath()
+  const r = exportTrackedDocx({
+    sourcePath: src, outPath: out,
+    changes: [
+      { commentId: 'x', blockId: 'b1', charStart: 1, charEnd: 3, old: '作为', new: '做为', docxParagraph: 1 },
+      { commentId: 'y', blockId: 'b-nope', charStart: 0, charEnd: 1, old: '他', new: '她' },
+    ],
+  })
+  assert.equal(r.ok, false)
+  assert.equal(r.applied, 0)
+  assert.equal(r.problems.length, 2)
+  assert.equal(docXmlOf(out), DOCUMENT)
+  assert.equal(createHash('sha256').update(readFileSync(src)).digest('hex'), srcSha)
+})
+
+test('BookMap 兜底定位（表内段落）与文本框跳过', () => {
+  const out = outPath()
+  const bm = { blocks: [{ blockId: 'blk-tbl', docxParagraph: 3 }] } as unknown as BookMap
+  const r = exportTrackedDocx({ sourcePath: src, outPath: out, changes: [{ blockId: 'blk-tbl', charStart: 0, charEnd: 2, old: '表格', new: '图表' }], bm })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  const doc = docXmlOf(out)
+  assert.match(doc, /<w:delText xml:space="preserve">表格<\/w:delText>/)
+  // 宿主段落的文本不含文本框里的字
+  const host = exportTrackedDocx({ sourcePath: src, outPath: outPath(), changes: [{ blockId: 'b4', charStart: 0, charEnd: 2, old: '宿主', new: '主人', docxParagraph: 4 }] })
+  assert.equal(host.ok, true, host.problems.join('; '))
+})
+
+test('outPath === sourcePath → BrError(EDIT_OVERWRITE)，原稿 sha256 不变', () => {
+  assert.throws(
+    () => exportTrackedDocx({ sourcePath: src, outPath: src, changes: [{ blockId: 'b1', charStart: 1, charEnd: 3, old: '做为', new: '作为', docxParagraph: 1 }] }),
+    (e: unknown) => e instanceof BrError && e.code === 'EDIT_OVERWRITE',
+  )
+  assert.equal(createHash('sha256').update(readFileSync(src)).digest('hex'), srcSha)
+})
+
+// ------------------------------------------------------------------ errata
+
+const rows = [
+  { 位置: '第一章 [1,3)', 原文: '做为', 建议: '作为', 依据: 'R-001 词表', 级别: 'MINOR' },
+  { 位置: '第二章 [0,5)', 原文: '含,逗号"引号"', 建议: '多行\n文本', 依据: 'R-002', 级别: 'MAJOR' },
+]
+
+test('errata xlsx：zipRead 可解，sheet1 含表头与数据行', () => {
+  const p = join(tmp, 'errata.xlsx')
+  writeErrataXlsx(p, rows)
+  const entries = zipRead(readFileSync(p))
+  assert.deepEqual(entries.map(e => e.name).sort(), ['[Content_Types].xml', '_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml'])
+  const sheet = entries.find(e => e.name === 'xl/worksheets/sheet1.xml')!.data.toString('utf8')
+  for (const h of ERRATA_HEADER) assert.ok(sheet.includes(`<t xml:space="preserve">${h}</t>`), h)
+  assert.ok(sheet.includes('<c r="A2" t="inlineStr">'))
+  assert.ok(sheet.includes('<c r="E3" t="inlineStr">'))
+  assert.ok(sheet.includes('含,逗号&quot;引号&quot;'))
+  assert.ok(sheet.includes('多行\n文本'))
+  assert.ok(/<row r="3">/.test(sheet))
+})
+
+test('errata CSV：BOM + \\n + 转义', () => {
+  const p = join(tmp, 'errata.csv')
+  writeErrataCsv(p, rows)
+  const text = readFileSync(p, 'utf8')
+  assert.ok(text.startsWith('\uFEFF'))
+  assert.ok(!text.includes('\r'))
+  // 第二行字段含逗号 / 引号 / 换行：整行按 CSV 解析后还原
+  const body = text.slice(1)
+  assert.ok(body.startsWith('位置,原文,建议,依据,级别\n'))
+  const second = body.split('\n"第二章')[1]!
+  assert.equal('"第二章' + second, '"第二章 [0,5)","含,逗号""引号""","多行\n文本",R-002,MAJOR\n')
+  assert.equal(csvField('a"b'), '"a""b"')
+  assert.equal(csvField(' 前导空格'), '" 前导空格"')
+  assert.equal(csvField('plain'), 'plain')
+})
+
+test('errataRowsFromChanges：默认位置 / 自定义 locOf / 级别', () => {
+  const c: ChangeRecord = { changeId: 'ch1', commentId: 'c1', channel: 'auto', mode: 'errata', policy: 'auto', blockId: 'b1', charStart: 1, charEnd: 3, old: '做为', new: '作为', basis: 'R-001', source: 'rule', appliedAt: '2026-01-01T00:00:00Z' }
+  assert.deepEqual(errataRowsFromChanges([c])[0], { 位置: 'b1 [1,3)', 原文: '做为', 建议: '作为', 依据: 'R-001', 级别: 'MINOR' })
+  assert.equal(errataRowsFromChanges([c], { locOf: x => `P${x.blockId}` })[0]!.位置, 'Pb1')
+  assert.equal(errataRowsFromChanges([{ ...c, severity: 'MAJOR' }])[0]!.级别, 'MAJOR')
+})
+
+// ------------------------------------------------------------------ fidelity
+
+function ch(old: string, neu: string, commentId = 'c1'): ChangeRecord {
+  return { changeId: 'ch-' + commentId, commentId, channel: 'auto', mode: 'tracked', policy: 'auto', blockId: 'b1', charStart: 0, charEnd: old.length, old, new: neu, basis: 'R', source: 'rule', appliedAt: '2026-01-01T00:00:00Z' }
+}
+
+test('fidelity 正例：delta == changedDelta，skipped 不计', () => {
+  const r = checkFidelity({ paragraphs: 5, chars: 100 }, { paragraphs: 5, chars: 98 }, [ch('做为', '作为'), ch('多余', '')], [{ commentId: 's1' }])
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.delta, -2)
+  assert.equal(r.changedDelta, -2)
+})
+
+test('fidelity 反例：段落数不等 / delta 不符 / skipped 混入 changes', () => {
+  const a = checkFidelity({ paragraphs: 5, chars: 100 }, { paragraphs: 4, chars: 100 }, [], [])
+  assert.equal(a.ok, false)
+  assert.equal(a.problems.length, 1)
+  const b = checkFidelity({ paragraphs: 5, chars: 100 }, { paragraphs: 5, chars: 90 }, [ch('做为', '作为')], [])
+  assert.equal(b.ok, false)
+  assert.equal(b.delta, -10)
+  assert.equal(b.changedDelta, 0)
+  const c = checkFidelity({ paragraphs: 5, chars: 100 }, { paragraphs: 5, chars: 100 }, [ch('做为', '作为', 'dup')], [{ commentId: 'dup' }, { commentId: 'other' }])
+  assert.equal(c.ok, false)
+  assert.match(c.problems.join('; '), /dup/)
+})
+
+test('fidelityFromDocx：真实导出文件 delta 与 changes 一致', () => {
+  const out = outPath()
+  const changes = [ch('做为', '作为'), ch('替换', '更换')]
+  const r = exportTrackedDocx({
+    sourcePath: src, outPath: out,
+    changes: [
+      { commentId: 'c1', blockId: 'b1', charStart: 1, charEnd: 3, old: '做为', new: '作为', docxParagraph: 1 },
+      { commentId: 'c2', blockId: 'b2', charStart: 5, charEnd: 7, old: '替换', new: '更换', docxParagraph: 2 },
+    ],
+  })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  const f = fidelityFromDocx(src, out, changes, [{ commentId: 'sk', reason: 'unconfirmed', at: '2026-01-01T00:00:00Z' }])
+  assert.equal(f.ok, true, f.problems.join('; '))
+  assert.equal(f.delta, 0)
+  assert.equal(f.changedDelta, 0)
+  const g = fidelityFromDocx(src, out, [ch('做为', '作为'), ch('替换', '更')], [])
+  assert.equal(g.ok, false)
+  assert.equal(g.delta, 0)
+  assert.equal(g.changedDelta, -1)
+})

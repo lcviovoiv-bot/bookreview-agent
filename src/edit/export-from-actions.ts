@@ -1,0 +1,380 @@
+/**
+ * src/edit/export-from-actions.ts —— 改稿引擎导出：有效视图 + actions → changes.jsonl / skipped.jsonl /
+ * unconfirmed-list.md + 修订 docx 或勘误表 xlsx（B5 导出，v1.7 §8 / §8A.4 双通道）。
+ *
+ * 红线（AGENTS §7.4 / §7.7）：
+ *  - `fix` 只执行 **A 类**（actionPolicy=auto && suggestedEdit）与 **已确认 B 类**（confirm && adopted && confirmed）；
+ *  - 未确认 B 类逐条跳过 → `skipped.jsonl` + `unconfirmed-list.md`，**绝不进 changes.jsonl**；
+ *  - 编辑手改（`edit`）走人工手改通道（channel=human / policy=manual / tool=none），**不改 confirmState**；
+ *  - 不覆盖原稿；非 .docx 输入只出勘误表。
+ *
+ * `eng-edit-a` 的写回 / 勘误 / 保真模块用动态 import 加载：模块缺失时返回 problems（不抛）。
+ *
+ * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 内置模块。
+ */
+import { existsSync, mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+import type { ActionRecord, BookMap, EffectiveDocument, ReviewComment } from '../contracts.ts'
+import { applyAction, appendAction } from '../store/effective.ts'
+import { OutLayout } from '../store/run-dir.ts'
+import { stamp } from '../util/date.ts'
+import { BrError } from '../util/errors.ts'
+import { shortHash } from '../util/hash.ts'
+import { canonical, writeText } from '../util/json.ts'
+import type { ChangeRecord, ExportMode, ExportResult, SkippedRecord } from './types.ts'
+
+export interface ExportFromActionsInput {
+  effective: EffectiveDocument
+  actions: ActionRecord[]
+  bm: BookMap
+  sourcePath: string
+  outDir: string
+  mode: ExportMode
+  includeHumanEdits?: boolean
+  requireAllConfirmed?: boolean
+  autoAdoptA?: boolean
+  now?: Date
+}
+
+interface TrackedChangeInput {
+  commentId: string
+  blockId: string
+  charStart: number
+  charEnd: number
+  old: string
+  new: string
+  docxParagraph?: number
+}
+
+interface ErrataRow {
+  位置: string
+  原文: string
+  建议: string
+  依据: string
+  级别: string
+}
+
+/** 被 undo 撤销的 actionId 集合（undo.targetActionId；同 batchId 的整批一并取消）。 */
+function cancelledActionIds(actions: readonly ActionRecord[]): Set<string> {
+  const cancelled = new Set<string>()
+  const batchIds = new Set<string>()
+  for (const a of actions) {
+    if (a.action !== 'undo') continue
+    if (a.targetActionId) cancelled.add(a.targetActionId)
+    if (a.batchId) batchIds.add(a.batchId)
+    const target = a.targetActionId ? actions.find(x => x.actionId === a.targetActionId) : undefined
+    if (target?.batchId) batchIds.add(target.batchId)
+  }
+  if (batchIds.size > 0) {
+    for (const a of actions) {
+      if (a.action !== 'undo' && a.batchId && batchIds.has(a.batchId)) cancelled.add(a.actionId)
+    }
+  }
+  return cancelled
+}
+
+function blockOf(bm: BookMap, blockId: string): { text: string; docxParagraph?: number } | undefined {
+  const b = bm.blocks.find(x => x.blockId === blockId)
+  return b ? { text: b.text ?? '', docxParagraph: b.docxParagraph } : undefined
+}
+
+/** 系统替换（auto / confirm）的一条 change。 */
+function systemChange(
+  c: ReviewComment,
+  channel: 'auto' | 'confirm',
+  mode: ExportMode,
+  bm: BookMap,
+  appliedAt: string,
+  seq: number,
+  batchId?: string,
+): ChangeRecord {
+  const loc = c.location.book
+  const blk = blockOf(bm, loc.blockId)
+  const old = blk ? blk.text.slice(loc.charStart, loc.charEnd) : (loc.quoteSelector?.exact ?? '')
+  const edit = c.suggestedEdit
+  const next = edit ? edit.text : ''
+  const basisText = [c.basis?.ruleId, c.basis?.lexiconEntry, c.basis?.pack?.refText].filter(Boolean).join(' · ') || c.summary
+  const rec: ChangeRecord = {
+    changeId: `chg-${seq}-${shortHash(canonical({ cid: c.commentId, old, next, channel }), 8)}`,
+    commentId: c.commentId,
+    channel,
+    mode,
+    policy: channel === 'auto' ? 'auto' : 'confirm',
+    blockId: loc.blockId,
+    charStart: loc.charStart,
+    charEnd: loc.charEnd,
+    old,
+    new: next,
+    basis: basisText,
+    source: c.origin,
+    appliedAt,
+    severity: c.severity,
+    origin: c.origin,
+  }
+  if (c.basis?.ruleId) rec.ruleId = c.basis.ruleId
+  if (c.basis?.lexiconEntry) rec.lexiconEntry = c.basis.lexiconEntry
+  if (blk?.docxParagraph !== undefined) rec.docxParagraph = blk.docxParagraph
+  if (batchId) rec.batchId = batchId
+  return rec
+}
+
+/** 未确认清单 markdown（commentId｜类别｜级别｜原因｜是否手改）。 */
+function renderUnconfirmedMd(skipped: readonly SkippedRecord[], comments: readonly ReviewComment[], at: string): string {
+  const byId = new Map(comments.map(c => [c.commentId, c]))
+  const lines: string[] = []
+  lines.push('# 未确认条目清单')
+  lines.push('')
+  lines.push(`- 生成时间：${at}`)
+  lines.push(`- 条数：${skipped.length}`)
+  lines.push('- 说明：以下条目**未确认**，按红线不进入 changes.jsonl、未被系统替换。')
+  lines.push('')
+  lines.push('| commentId | 类别 | 级别 | 原因 | 是否手改 |')
+  lines.push('| --- | --- | --- | --- | --- |')
+  for (const s of skipped) {
+    const c = byId.get(s.commentId)
+    const cells = [
+      s.commentId,
+      c?.category ?? '',
+      c?.severity ?? s.severity ?? '',
+      s.reason,
+      s.handEdited ? '是' : '否',
+    ].map(x => String(x).replace(/\|/g, '\\|').replace(/\n/g, ' '))
+    lines.push(`| ${cells.join(' | ')} |`)
+  }
+  lines.push('')
+  return lines.join('\n')
+}
+
+async function tryImport<T>(spec: string): Promise<T | null> {
+  try {
+    return (await import(spec)) as T
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 导出入口。返回 ExportResult；`requireAllConfirmed` 且存在未确认 B 类时抛 BrError('UNCONFIRMED_PENDING')（先不写任何文件）。
+ */
+export async function exportFromActions(input: ExportFromActionsInput): Promise<ExportResult> {
+  const now = input.now ?? new Date()
+  const appliedAt = now.toISOString()
+  const ts = stamp(now)
+  const outDir = resolve(input.outDir)
+  const problems: string[] = []
+  const { effective, actions, bm } = input
+
+  const cancelled = cancelledActionIds(actions)
+
+  // ---- 未确认 B 类（先判后写：requireAllConfirmed 时不写任何文件） ----
+  const isConfirmedB = (c: ReviewComment): boolean =>
+    c.actionPolicy === 'confirm' && c.editorState === 'adopted' && c.confirmState === 'confirmed'
+  const pendingB = effective.comments.filter(c => c.actionPolicy === 'confirm' && !isConfirmedB(c))
+  if (input.requireAllConfirmed && pendingB.length > 0) {
+    const ids = pendingB.map(c => c.commentId).slice(0, 20).join('、')
+    throw new BrError(
+      'UNCONFIRMED_PENDING',
+      `未确认 ${pendingB.length} 条 B 类条目，requireAllConfirmed 下不导出（${ids}${pendingB.length > 20 ? ' …' : ''}）`,
+    )
+  }
+
+  // ---- A 类自动采纳（可关闭）：先落 actions.jsonl，再在本地 effective 副本上置 adopted ----
+  let doc = effective
+  let batchId: string | undefined
+  if (input.autoAdoptA) {
+    const ids = doc.comments
+      .filter(c => c.actionPolicy === 'auto' && !!c.suggestedEdit && c.editorState !== 'adopted')
+      .map(c => c.commentId)
+    if (ids.length > 0) {
+      batchId = `batch-${ts}`
+      const written = appendAction(join(outDir, OutLayout.actions), {
+        action: 'batch_adopt',
+        commentIds: ids,
+        batchId,
+        source: 'cli',
+        actor: 'cli',
+        at: appliedAt,
+      })
+      // effective 若带重放历史，追加动作的 seq 必须接在既有动作之后（outDir 里没有 actions.jsonl 时
+      // appendAction 会从 1 起编号，与历史不一致 → 退回到按既有最大 seq + 1 的副本重放）。
+      const maxSeq = actions.reduce((m, a) => (typeof a.seq === 'number' && a.seq > m ? a.seq : m), 0)
+      const forReplay = written.seq === maxSeq + 1 ? written : { ...written, seq: maxSeq + 1 }
+      doc = applyAction(doc, forReplay)
+    }
+  }
+
+  const changes: ChangeRecord[] = []
+  const skipped: SkippedRecord[] = []
+  let seq = 0
+
+  for (const c of doc.comments) {
+    if (c.actionPolicy === 'auto' && c.suggestedEdit) {
+      changes.push(systemChange(c, 'auto', input.mode, bm, appliedAt, ++seq, batchId))
+      continue
+    }
+    if (isConfirmedB(c)) {
+      changes.push(systemChange(c, 'confirm', input.mode, bm, appliedAt, ++seq))
+      continue
+    }
+    if (c.actionPolicy === 'confirm') {
+      skipped.push({
+        commentId: c.commentId,
+        reason: 'unconfirmed',
+        at: appliedAt,
+        handEdited: c.editorState === 'edited',
+        actionPolicy: c.actionPolicy,
+        severity: c.severity,
+      })
+    }
+  }
+
+  // ---- 人工手改通道（不改 confirmState） ----
+  if (input.includeHumanEdits) {
+    const lastEdit = new Map<string, ActionRecord>()
+    for (const a of actions) {
+      if (a.action !== 'edit' || !a.after) continue
+      if (cancelled.has(a.actionId)) continue
+      const key = a.commentId ?? `anchor:${a.after.blockId}:${a.after.charStart}:${a.after.charEnd}`
+      lastEdit.set(key, a)
+    }
+    for (const a of lastEdit.values()) {
+      const after = a.after!
+      const before = a.before ?? null
+      const blk = blockOf(bm, after.blockId)
+      const rec: ChangeRecord = {
+        changeId: `chg-${++seq}-${shortHash(canonical({ cid: a.commentId ?? '', old: before?.text ?? '', next: after.text }), 8)}`,
+        commentId: a.commentId ?? '',
+        channel: 'human',
+        mode: input.mode,
+        policy: 'manual',
+        blockId: after.blockId,
+        charStart: after.charStart,
+        charEnd: after.charEnd,
+        old: before?.text ?? '',
+        new: after.text,
+        basis: '编辑手改',
+        source: 'human',
+        appliedAt,
+        tool: 'none',
+        severity: a.commentId ? doc.comments.find(c => c.commentId === a.commentId)?.severity : undefined,
+      }
+      if (blk?.docxParagraph !== undefined) rec.docxParagraph = blk.docxParagraph
+      changes.push(rec)
+    }
+  }
+
+  // ---- 落盘 ----
+  mkdirSync(outDir, { recursive: true })
+  const outputFiles: string[] = []
+
+  const changesPath = join(outDir, OutLayout.changes)
+  writeText(changesPath, changes.map(c => JSON.stringify(c)).join('\n') + (changes.length ? '\n' : ''))
+  outputFiles.push(changesPath)
+
+  const skippedPath = join(outDir, OutLayout.skipped)
+  writeText(skippedPath, skipped.map(s => JSON.stringify(s)).join('\n') + (skipped.length ? '\n' : ''))
+  outputFiles.push(skippedPath)
+
+  const mdPath = join(outDir, OutLayout.unconfirmedList)
+  writeText(mdPath, renderUnconfirmedMd(skipped, doc.comments, appliedAt))
+  outputFiles.push(mdPath)
+
+  // ---- 产物：tracked + .docx → 修订_<ts>.docx；否则勘误表_<ts>.xlsx ----
+  const isDocx = /\.docx$/i.test(input.sourcePath ?? '')
+  const modeUsed: ExportMode = input.mode === 'tracked' && isDocx ? 'tracked' : 'errata'
+  if (input.mode === 'tracked' && !isDocx) {
+    problems.push(`sourcePath 不是 .docx（${input.sourcePath}），按口径只出勘误表`)
+  }
+
+  const trackedInputs: TrackedChangeInput[] = changes
+    .map(c => ({
+      commentId: c.commentId,
+      blockId: c.blockId,
+      charStart: c.charStart,
+      charEnd: c.charEnd,
+      old: c.old,
+      new: c.new,
+      ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
+    }))
+
+  if (modeUsed === 'tracked') {
+    const mod = await tryImport<{
+      exportTrackedDocx: (o: {
+        sourcePath: string
+        outPath: string
+        changes: TrackedChangeInput[]
+        bm?: BookMap
+      }) => Promise<{ ok: boolean; applied: number; problems: string[] }> | { ok: boolean; applied: number; problems: string[] }
+    }>('../edit/docx-track.ts')
+    const outPath = join(outDir, `修订_${ts}.docx`)
+    if (!mod || typeof mod.exportTrackedDocx !== 'function') {
+      problems.push('edit/docx-track.ts 不可用（缺失或未导出 exportTrackedDocx），未写出修订 docx')
+    } else if (!existsSync(input.sourcePath)) {
+      problems.push(`原稿不存在：${input.sourcePath}，未写出修订 docx`)
+    } else {
+      try {
+        const r = await mod.exportTrackedDocx({ sourcePath: input.sourcePath, outPath, changes: trackedInputs, bm })
+        if (Array.isArray(r?.problems)) problems.push(...r.problems)
+        if (r?.ok) outputFiles.push(outPath)
+      } catch (e) {
+        problems.push(`exportTrackedDocx 失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  } else {
+    const mod = await tryImport<{
+      writeErrataXlsx: (outPath: string, rows: ErrataRow[]) => unknown
+      errataRowsFromChanges?: (changes: ChangeRecord[], opts?: unknown) => ErrataRow[]
+    }>('../edit/errata.ts')
+    const outPath = join(outDir, `勘误表_${ts}.xlsx`)
+    if (!mod || typeof mod.writeErrataXlsx !== 'function') {
+      problems.push('edit/errata.ts 不可用（缺失或未导出 writeErrataXlsx），未写出勘误表')
+    } else {
+      try {
+        const rows = typeof mod.errataRowsFromChanges === 'function'
+          ? mod.errataRowsFromChanges(changes, { mode: modeUsed })
+          : changes.map(c => ({
+              位置: `${c.blockId} [${c.charStart}, ${c.charEnd})`,
+              原文: c.old,
+              建议: c.new,
+              依据: c.basis,
+              级别: c.severity ?? '',
+            }))
+        await mod.writeErrataXlsx(outPath, rows)
+        outputFiles.push(outPath)
+      } catch (e) {
+        problems.push(`writeErrataXlsx 失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  }
+
+  // ---- 保真自检（edit/fidelity.ts 缺失或失败时只记 problem，不抛） ----
+  const outDocx = outputFiles.find(f => f.endsWith('.docx'))
+  if (modeUsed === 'tracked' && outDocx) {
+    const fid = await tryImport<{
+      fidelityFromDocx: (sourcePath: string, outPath: string, changes: ChangeRecord[], skipped: SkippedRecord[]) =>
+        Promise<{ ok: boolean; problems: string[] }> | { ok: boolean; problems: string[] }
+    }>('../edit/fidelity.ts')
+    if (typeof fid?.fidelityFromDocx === 'function') {
+      try {
+        const r = await fid.fidelityFromDocx(input.sourcePath, outDocx, changes, skipped)
+        if (Array.isArray(r?.problems)) problems.push(...r.problems)
+      } catch (e) {
+        problems.push(`保真自检失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  }
+
+  const result: ExportResult = {
+    ok: problems.length === 0,
+    applied: changes.length,
+    skipped: skipped.length,
+    changes: changes.length,
+    outputFiles,
+    problems,
+    modeUsed,
+    changeRecords: changes,
+    skippedRecords: skipped,
+  }
+  return result
+}
