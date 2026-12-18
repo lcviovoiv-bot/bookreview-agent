@@ -13,7 +13,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -206,6 +206,48 @@ test('S5 未完成章必须披露到报告 §12.3（不得把没归并的章报�
     // 已完成的章确实落了产物（不是整批丢）
     const files = readdirSync(join(dir, 'out', 'chapter-review')).filter((f) => f.endsWith('.json'))
     assert.ok(files.length > 0 && files.length < 12, `已完成章应落产物（实际 ${files.length} 个）`)
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('run-review 集成：rejected.json 汇总落盘 + 章评落盘（方案 §6 S5）', async () => {
+  const { runReview } = await import('../src/agents/run-review.ts')
+  const mock = await startMockDsapi({
+    port: 0, quiet: true,
+    scenario: {
+      schema: 'bookreview/mock-scenario/1',
+      candidates: [{ quote: '区域协作', summary: 'S4候选', bodyMarkdown: 'b', category: 'consistency', suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', evidence: [] }],
+      claimSuspects: [],
+      answers: {
+        MERGE: {
+          candidates: [],
+          chapterComment: '本章整体论证完整。',
+          rejected: [{ index: 0, reason: '与机械层同锚点，判为重复' }],
+        },
+      },
+    },
+  } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-s5-rej-'))
+  try {
+    await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: join(dir, 'out'), baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B',
+    })
+    // rejected.json 汇总（方案 §6 S5「冲突以带锚点可复现者为准，记 rejected.json」）
+    const rejPath = join(dir, 'out', 'chapter-review', 'rejected.json')
+    assert.ok(existsSync(rejPath), '有 rejected 时须落 chapter-review/rejected.json')
+    const rej = JSON.parse(readFileSync(rejPath, 'utf8')) as { schema: string; rejected: { chapterId: string; reason: string; quote: unknown }[] }
+    assert.equal(rej.schema, 'bookreview/chapter-rejected/1')
+    assert.ok(rej.rejected.length >= 1)
+    assert.equal(rej.rejected[0]!.reason, '与机械层同锚点，判为重复')
+    assert.equal(rej.rejected[0]!.quote, '区域协作', 'rejected 须带原 quote（可追溯）')
+    assert.ok(typeof rej.rejected[0]!.chapterId === 'string')
+    // 章评落盘
+    const ch12 = JSON.parse(readFileSync(join(dir, 'out', 'chapter-review', 'ch12.json'), 'utf8')) as { chapterComment: string; rejected: unknown[] }
+    assert.equal(ch12.chapterComment, '本章整体论证完整。')
+    assert.equal(ch12.rejected.length, 1)
   } finally {
     await mock.close()
     rmSync(dir, { recursive: true, force: true })
