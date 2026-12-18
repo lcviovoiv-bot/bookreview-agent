@@ -48,11 +48,19 @@ export function referenceLineSpans(text: string): Span[] {
  * 宽松题录行：行内含文献类型标识 `[M]/[J]/…` 且含 19xx/20xx 年份（如「参考文献：张三. 题名[M]. 北京: 出版社, 2021.」
  * 这类不带 `[n]` 序号的题录行）。只用于「这类行上的 . : , 是著录标点，不能按散文全角化 / 千分位化」。
  */
+/** 文献类型标识后紧跟句点：`[M].` / `[J].`（题录著录形态，散文里的「[M] 的适用性」不算）。 */
+const REF_TYPE_DOT_RE = /\[(?:M|J|D|C|N|R|S|G|Z|A|P|EB|DB|CP)(?:\/[A-Z]{2})?\]\s*[.．。]/
+
 export function looseRefLineSpans(text: string): Span[] {
   const out: Span[] = []
   let off = 0
   for (const line of text.split('\n')) {
-    if (isReferenceLine(line) || (REF_TYPE_RE.test(line) && /(?:19|20)\d{2}\s*[.。]?\s*$/.test(line.trimEnd()))) {
+    const isLooseRef =
+      REF_TYPE_DOT_RE.test(line) &&
+      /(?:19|20)\d{2}\s*[.。．]?\s*$/.test(line.trimEnd()) &&
+      // 散文特征：句内出现「，」或「。」后还有内容（题录里也有逗号，但形式是「, 」半角 + 空格）
+      !/[，。][^\s]/.test(line.replace(/^\s*\[\d+\]\s*/, ''))
+    if (isReferenceLine(line) || isLooseRef) {
       out.push({ start: off, end: off + line.length })
     }
     off += line.length + 1

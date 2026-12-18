@@ -814,6 +814,113 @@ test('补充：全角量词/编号写法不拆空格（共12章 / (共12章) / �
   assert.equal(h[0]!.old, '章A')
 })
 
+// ------------------------------------------------------------ rev-b2-01b 回归（B1–B8）
+
+test('B1 R-NUM-THOUSAND 年份语境：作者-年份夹注 / (2020) / 于自起届级 / 区间 不加千分位', () => {
+  for (const t of [
+    '已有研究（陈思远，2021）的梳理',
+    'Smith (2020) 指出',
+    '（张三，2020）',
+    '该书出版于 2020。',
+    '自 2019 起',
+    '2020 届',
+    '2020 级',
+    '2020—2026 年',
+    '2020—2026',
+    '2020年—2026年',
+    '（2020）：45',
+    '（2020, p. 45）',
+    '〈2020〉',
+    '"2020"',
+    '1999 至 2005 年的数据',
+  ]) {
+    assert.deepEqual(scan('R-NUM-THOUSAND', t), [], t)
+  }
+  // 量词 / 数量仍要报
+  for (const [t, want] of [
+    ['共 1922 个', '1,922'],
+    ['共享 1922 辆', '1,922'],
+    ['128000 册', '128,000'],
+    ['1000000 名读者', '1,000,000'],
+    ['在 1922 个样本中', '1,922'],
+  ] as const) {
+    assert.equal(scan('R-NUM-THOUSAND', t)[0]?.newText, want, t)
+  }
+  // 年份区间两遍幂等（上一轮会 2020—2026 → 2020—2,026 → 2,020—2,026）
+  assertConverges('R-NUM-THOUSAND', '2020—2026')
+  assertConverges('R-NUM-THOUSAND', '2020~2026 与 2020 至 2026')
+})
+
+test('B2 R-SPACE-CJK-LATIN 字母编号不拆：第A章 / 表A.1 / 图A-1 / 附录A / 式C / 注D / 卷E / 第X节', () => {
+  for (const t of ['第A章', '表A.1', '图A-1', '表B', '图B', '式C', '注D', '卷E', '第X节', '附录A', '见附录B']) {
+    assert.deepEqual(scan('R-SPACE-CJK-LATIN', t), [], t)
+  }
+  // 普通中文-英文混排仍报；第3章ABC 只拆 章A
+  assert.equal(scan('R-SPACE-CJK-LATIN', '中文English混排')[0]?.old, '文E')
+  const h = scan('R-SPACE-CJK-LATIN', '第3章ABC')
+  assert.deepEqual(olds(h), ['章A'])
+})
+
+test('B3 R-TYPO-PAIR 2 字白名单的上下文边界：既使用 / 各自已 / 独自已 / 亲自已 / 各自有 不报', () => {
+  for (const t of [
+    '该方法既使用传统目录，又使用数字工具。',
+    '各省份各自已完成',
+    '他独自已承担',
+    '研究者亲自已完成校对',
+    '各自已有一套标准',
+  ]) {
+    assert.deepEqual(scan('R-TYPO-PAIR', t), [], t)
+  }
+  // 真错写仍报 error
+  assert.equal(scan('R-TYPO-PAIR', '既使条件有限')[0]?.triage, 'error')
+  assert.equal(scan('R-TYPO-PAIR', '布署工作')[0]?.triage, 'error')
+  assert.equal(scan('R-TYPO-PAIR', '防碍交通')[0]?.triage, 'error')
+})
+
+test('B4 R-QUOTE-CURLY 连续直引号不幂等："" 串整串跳过、不产出 hit、重扫 0 命中', () => {
+  for (const t of ['他说""你好""', '甲""乙""丙', '他说""""', '""']) {
+    const hits = scan('R-QUOTE-CURLY', t)
+    assert.deepEqual(hits, [], `连续直引号应跳过：${t}`)
+  }
+  // 正常的成对直引号仍改
+  const ok = assertConverges('R-QUOTE-CURLY', '他说"你好"然后走了')
+  assert.equal(ok.after, '他说“你好”然后走了')
+  // 单引号连续串同样跳过、幂等
+  assert.deepEqual(scan('R-QUOTE-CURLY', "他说''你好''"), [])
+  assertConverges('R-QUOTE-CURLY', "他说'你好'然后走了")
+})
+
+test('B5 数字后紧贴汉字的英寸：5"和7"的屏幕 不报', () => {
+  assert.deepEqual(scan('R-QUOTE-CURLY', '5"和7"的屏幕'), [])
+  assert.deepEqual(scan('R-QUOTE-CURLY', '屏幕 5" 与 7" 两种'), [])
+})
+
+test('B6 R-DASH 带日期单位的数字区间：2020年—2026年 不报', () => {
+  for (const t of ['2020年—2026年', '2020 年 — 2026 年', '2020 年-2026 年', '20年—30年']) {
+    assert.deepEqual(scan('R-DASH', t), [], t)
+  }
+})
+
+test('B7 looseRefLineSpans 不过宽：散文含 [M] 与句读不整行跳过', () => {
+  // 散文行：仍按散文改逗号（只报 1 个逗号）
+  const hits = scan('R-PUNCT-WIDTH', '本节讨论模型 [M] 的适用性,相关研究始于 2020.')
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.old, ',')
+  // 无序号题录行（[M]. 形态）仍跳过
+  assert.deepEqual(scan('R-PUNCT-WIDTH', '参考文献：张三. 地方文献研究[M]. 北京: 国家图书馆出版社, 2021.'), [])
+  // [n] 题录行仍跳过
+  assert.deepEqual(scan('R-PUNCT-WIDTH', '[1] 张三. 题名[M]. 北京: 出版社, 2021.'), [])
+})
+
+test('B8 R-UNIT-SPACE 小数区间：3.14m 的 old 是 3.14m（不是 14m）', () => {
+  const lex = loadLexicon()
+  const { hits, after } = assertConverges('R-UNIT-SPACE', '3.14m 与 10km', { lexicon: lex })
+  assert.deepEqual(olds(hits), ['3.14m', '10km'])
+  assert.equal(after, '3.14 m 与 10 km')
+  // 100m2 仍不报
+  assert.deepEqual(scan('R-UNIT-SPACE', '100m2 的面积', { lexicon: lex }), [])
+})
+
 // ------------------------------------------------------------ lexicon
 
 test('lexicon：loadLexicon 默认读仓库 lexicon/ + state（存在才读），条数达标', () => {

@@ -19,7 +19,9 @@ import {
   isAsciiAlnum,
   isAsciiLetter,
   isCjk,
+  isCjkPunct,
   isDigit,
+  isWhitespace,
   mkHit,
   paramString,
   paramStringArray,
@@ -45,6 +47,8 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     // 编号 / 日期习惯写法不拆：第3章、图1-1、2026年、12月、〔注1〕
     // 注意：前缀字（第/图/表/注…）只在「数字在右」方向豁免；后缀字只在「数字在左」方向豁免。
     const CJK_PREFIX = '第图表格式卷期页章节条款项版次注式'
+    // 字母编号标签（B2）：第A章、表A.1、图A-1、附录A、式C、注D、卷E、第X节
+    const LABEL_PREFIX = CJK_PREFIX + '附录录'
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
     // 量词：数字 + 量词整体不拆（共12章 / 10个 / 3条）
     const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名'
@@ -56,6 +60,16 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
       if (!cjkAlnum) continue
       // CJK 在左、数字在右：第3章 / 图1-1 / 注1
       if (isCjk(a) && isDigit(b) && CJK_PREFIX.includes(a)) continue
+      // B2：字母编号（第A章 / 表A.1 / 图A-1 / 附录A / 式C / 注D / 卷E / 第X节）不拆空格
+      if (isCjk(a) && isAsciiLetter(b) && LABEL_PREFIX.includes(a)) {
+        const afterLetter = text[i + 1]
+        const isLabelTail =
+          afterLetter === undefined ||
+          afterLetter === '.' || afterLetter === '-' || afterLetter === '－' ||
+          isCjkPunct(afterLetter) ||
+          (isCjk(afterLetter) && CJK_SUFFIX.includes(afterLetter)) // 第A章 / 第X节
+        if (isLabelTail) continue
+      }
       // 数字在左、CJK 在右：2026年 / 12月 / 第3章 / 10个
       if (isAsciiAlnum(a) && CJK_MEASURE.includes(b)) continue
       // 汉字（日期单位）在左、数字在右：年12 / 月18
@@ -212,6 +226,61 @@ function isIdContext(text: string, s: number, e: number): boolean {
   return false
 }
 
+/**
+ * 年份语境判定（B1）：4 位 1900–2100 的数字，除「后接 年」外，下列写法也属年份，不得加千分位：
+ *  - 括号/引号括起：（2020） (2020) 〈2020〉 “2020” "2020"
+ *  - 作者-年份夹注：（陈思远，2021） （张三，2020） (2020, p. 45) （2020）：45
+ *  - 年份语境词前置：于/自/起/至/截至/截止/届/级/年度/出版/发表/始于/结束于/在/从/到/由/约/公元
+ *  - 年份区间两侧：2020—2026 / 1999 至 2005 / 2020年—2026年
+ * 「共 1922 个」「共享 1922 辆」「128000 册」「1000000 名读者」不是年份语境 → 仍报千分位。
+ */
+const YEAR_BEFORE = /(?:于|自|起|至|截至|截止|届|级|年度|出版|发表|始于|结束于|在|从|到|由|约|公元)\s*$/
+const MEASURE_AFTER = /^\s*(?:个|名|册|项|条|位|家|次|辆|份|种|类|篇|本|部|只|台|套|组|批|块|张|页|章|节|卷|期|版|次|倍|年(?!度)|名|人)/
+const BR_OPEN = '（(<〈“"「『【[〔［〖'
+const BR_CLOSE = '）)>〉”"」』】]〕］〗'
+
+function isYearBracketContext(text: string, s: number, e: number): boolean {
+  const p = text[s - 1]
+  const n = text[e]
+  // 直接括起：（2020） (2020) 〈2020〉 “2020” "2020"
+  if (p !== undefined && BR_OPEN.includes(p) && n !== undefined && BR_CLOSE.includes(n)) return true
+  // （2020, p. 45） / （2020）：45 —— 开括号后直接是年份，右邻是序号页码 + 闭括号
+  if (p !== undefined && BR_OPEN.includes(p)) {
+    const right = text.slice(e, e + 16)
+    if (/^\s*[,，:：]\s*(?:pp?\.\s*|第)?\s*\d{1,4}\s*[）)〉”"」』】]?/.test(right)) return true
+  }
+  // 作者-年份夹注：（陈思远，2021） （张三，2020） （陈思远，2021；林若谷，2022） (2020, p. 45)
+  const left = text.slice(Math.max(0, s - 24), s)
+  if (/[（(][^（）()]{1,20}[，,]\s*$/.test(left)) {
+    const right = text.slice(e, e + 30)
+    if (/^\s*[）)]/.test(right)) return true // 单条夹注关闭
+    if (/^\s*[,，]\s*(?:pp?\.\s*)?\d+\s*[）)]?/.test(right)) return true // 页码
+    if (/^\s*[；;]\s*[^（）()]{1,24}?[）)]/.test(right)) return true // 多条夹注：；作者，年）
+    if (/^\s*[，,]\s*[^（）()]{1,24}?[）)]/.test(right)) return true
+  }
+  return false
+}
+
+function isYearRangeSide(text: string, s: number, e: number): boolean {
+  // 左/右邻（跳过空白与一个 年/月/日 后缀）后紧跟区间符 + 另一 4 位年份
+  const right = text.slice(e, e + 16)
+  if (/^\s*[年月日]?\s*(?:[—–\-~～－]|至|到)\s*(?:19|20|21)\d{2}/.test(right)) return true
+  const left = text.slice(Math.max(0, s - 16), s)
+  if (/(?:19|20|21)\d{2}\s*[年月日]?\s*[—–\-~～－至到]\s*$/.test(left)) return true
+  return false
+}
+
+function isYearContext(text: string, s: number, e: number): boolean {
+  const after = text.slice(e, e + 6)
+  if (/^\s*(?:年|年度|年代|届|级)/.test(after)) return true
+  if (isYearBracketContext(text, s, e)) return true
+  if (isYearRangeSide(text, s, e)) return true
+  // 年份语境词前置：但若后接量词（个/名/册…）则不算（「在 1922 个样本中」）
+  const before = text.slice(Math.max(0, s - 8), s)
+  if (YEAR_BEFORE.test(before) && !MEASURE_AFTER.test(after)) return true
+  return false
+}
+
 function addThousands(digits: string): string {
   let out = ''
   for (let i = 0; i < digits.length; i++) {
@@ -245,13 +314,9 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       if (next !== undefined && (isAsciiLetter(next) || isDigit(next) || next === ',' || next === '-' || next === '/' || next === ':' || next === '_' || next === '%' || next === '‰')) continue
       if (next === '.' && isDigit(text[e + 1])) continue
       if (prev === '.' && isDigit(text[s - 2])) continue
-      // 年份豁免：只认「四位数 1900–2100 且后接 年」（「共 1922 个」「共享 1922 辆」照报）
+      // 年份豁免（B1）：4 位 1900–2100，且处于年份语境（后接 年/届/级、括号夹注、年份区间、于/自/在… 前导）
       const yearLike = digits.length === 4 && Number(digits) >= 1900 && Number(digits) <= 2100
-      if (yearLike && /^\s*年/.test(text.slice(e, e + 3))) continue
-      // 年份区间：2020—2026 年 / 1999 至 2005 年（首端不是「后接年」的写法）
-      if (yearLike && /^\s*(?:[—–\-~～]|至|到)\s*(?:19|20|21)\d{2}\s*年?/.test(text.slice(e, e + 14))) continue
-      // 公文字号：〔2024〕 / （2024） / [2024] 括起来的四位年份
-      if (yearLike && '〔（[［【'.includes(prev ?? '') && '〕）]］】'.includes(next ?? '')) continue
+      if (yearLike && isYearContext(text, s, e)) continue
       if (digits[0] === '0') continue // 前导零：编号 / 页码
       if (digits.length === 11 && /^1[3-9]/.test(digits)) continue // 手机号
       if (digits.length >= 10 && digits[0] === '0') continue // 区号 / 座机
@@ -286,7 +351,10 @@ export const R_NUM_THOUSAND: TextRule = {
   scan: scanNumThousand,
   describe: () => ({
     params: ['mode', 'exclude'],
-    defaultExclude: ['年份 1900–2100 且后接「年」', '编号 / 页码 / 文号 / 标准号（RFC、ISO、GB/T…）', '电话', '小数', '题录行'],
+    defaultExclude: [
+      '年份 1900–2100（后接 年/届/级、括号与作者-年份夹注、年份区间、于/自/在… 前导）',
+      '编号 / 页码 / 文号 / 标准号（RFC、ISO、GB/T…）', '电话', '小数', '题录行',
+    ],
   }),
 }
 
@@ -299,8 +367,9 @@ export const R_NUM_THOUSAND: TextRule = {
 const WEAK_UNIT_SYMBOLS = new Set(['K', 'A', 'a', 's'])
 
 function unitRegex(symbol: string): RegExp {
-  // 完整数字串 + 可选空格 + 单位；单位后不能紧跟字母或数字（100m2、4Km 不算）
-  return new RegExp(`(\\d+)([ \\u00a0]*)(${escapeRegExp(symbol)})(?![A-Za-z0-9])`, 'g')
+  // 完整数字串（含小数，B8：3.14m 的 old 是 '3.14m' 不是 '14m'）+ 可选空格 + 单位；
+  // 单位后不能紧跟字母或数字（100m2、4Km 不算）
+  return new RegExp(`(\\d+(?:\\.\\d+)?)([ \\u00a0]*)(${escapeRegExp(symbol)})(?![A-Za-z0-9])`, 'g')
 }
 
 function scanUnitSpace(text: string, params?: RuleParams): RuleHit[] {

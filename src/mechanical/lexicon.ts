@@ -273,6 +273,7 @@ export function findTypoHits(text: string, lex: Lexicon = getDefaultLexicon(), o
   for (const pair of pairs) {
     for (const i of findAll(text, pair.wrong)) {
       if (spans.length && inSpan(spans, i)) continue
+      if (pair.wrong.length === 2 && shortTypoBlocked(text, pair.wrong, i)) continue
       raw.push({ pair, charStart: i, charEnd: i + pair.wrong.length })
     }
   }
@@ -303,6 +304,28 @@ export const SHORT_TYPO_HIGH_CONFIDENCE: ReadonlySet<string> = new Set([
 /** 词条的两字短词标记：2 字词条（不在高置信白名单内）易撞正常搭配 → 规则层只提示（triage hint）不自动改。 */
 export function isShortTypo(hit: TypoHit): boolean {
   return hit.pair.wrong.length === 2 && !SHORT_TYPO_HIGH_CONFIDENCE.has(hit.pair.wrong)
+}
+
+/**
+ * 2 字高置信词条的上下文边界（B3，宁可不报不可改错）：
+ *  - 既使：后一字为「用」→ 既使用（既 + 使用），不是「即使」
+ *  - 自已：前一字为 各/独/亲/自 → 各自已 / 独自已 / 亲自已；后一字为 经/有 → 自已经济？…
+ * 命中边界 → 该处不报（不是 error 也不是 hint）。
+ */
+const SHORT_TYPO_GUARD: Record<string, { left?: string; right?: string }> = {
+  既使: { right: '用' },
+  自已: { left: '各独亲自', right: '经有' },
+}
+
+/** 该位置（wrong 起点 i，长 2）是否触发上下文保护（触发 → 不报）。 */
+export function shortTypoBlocked(text: string, wrong: string, i: number): boolean {
+  const g = SHORT_TYPO_GUARD[wrong]
+  if (!g) return false
+  const l = text[i - 1]
+  const r = text[i + wrong.length]
+  if (g.left !== undefined && l !== undefined && g.left.includes(l)) return true
+  if (g.right !== undefined && r !== undefined && g.right.includes(r)) return true
+  return false
 }
 
 /** 文本中的规范词（禁用 / 慎用）命中。 */

@@ -58,10 +58,11 @@ function isEnglishQuote(text: string, open: number, close: number, content: stri
   return true
 }
 
-/** 英寸符号 5" 的右邻：空白 / 标点 / 行尾 / 右括号。 */
+/** 英寸符号 5" 的右邻：空白 / 标点 / 行尾 / 右括号 / 汉字（B5：5"和7"的屏幕）。 */
 function isInchTail(ch: string | undefined): boolean {
   if (ch === undefined) return true
   if (isWhitespace(ch)) return true
+  if (isCjk(ch) || isCjkPunct(ch)) return true
   return '，。；：、！？）】》」』”’,.;:!?)]}'.includes(ch)
 }
 
@@ -78,12 +79,30 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
     spans.some((sp) => sp.end === i || sp.start === i + 1)
 
   // ---- 双引号 " → “ ”（状态机：open = 当前开启引号的位置，-1 = 无）
+  // B4：连续直引号（"" 等 run 长度 ≥2）无法可靠判内外层 → 整串跳过、并作废已开的引号（宁可不报）。
+  //     否则 `他说""你好""` 第一遍得到 `他说"“你好”"`，第二遍会再配成 `““你好””`（不幂等、嵌套错）。
   let open = -1
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== '"') continue
-    if (inSpans(spans, i) || touchesProtected(i)) continue
+    if (inSpans(spans, i)) {
+      open = -1
+      continue
+    }
+    if (touchesProtected(i)) {
+      open = -1
+      continue
+    }
+    // 连续 " 串
+    let runEnd = i
+    while (runEnd < text.length && text[runEnd] === '"') runEnd++
+    const runLen = runEnd - i
+    if (runLen >= 2) {
+      open = -1 // 作废可能已开的引号；整串不产出 hit
+      i = runEnd - 1
+      continue
+    }
     if (open < 0) {
-      // 无开启引号：前为数字且右邻为空白 / 标点 / 行尾 → 英寸符号 5"，不开引号
+      // 无开启引号：前为数字且右邻为空白 / 标点 / 行尾 / 汉字 → 英寸符号 5"，不开引号
       if (isDigit(text[i - 1]) && isInchTail(text[i + 1])) continue
       open = i
       continue
@@ -91,8 +110,7 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
     // 闭合候选
     const content = text.slice(open + 1, i)
     if (content.length === 0) {
-      // 相邻两个 " → 以前一个为开
-      open = i
+      open = -1
       continue
     }
     if (excludeEnglish && isEnglishQuote(text, open, i, content)) {
@@ -284,9 +302,12 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
   }
   /** 数字区间（2020—2026 / 20—30% / 3—5 个）：两侧均数字 → 不是破折号。 */
   const isNumericRange = (s: number, e: number): boolean => {
-    const l = prevNonSpace(text, s)
-    const r = nextNonSpace(text, e - 1)
-    return l !== undefined && r !== undefined && isDigit(l) && isDigit(r)
+    // B6：2020年—2026年 这类带 年/月/日 的区间同样算数字区间
+    let l = s - 1
+    while (l >= 0 && (isWhitespace(text[l]) || '年月日'.includes(text[l]!))) l--
+    let r = e
+    while (r < text.length && (isWhitespace(text[r]) || '年月日'.includes(text[r]!))) r++
+    return l >= 0 && r < text.length && isDigit(text[l]) && isDigit(text[r])
   }
 
   // ---- 连字符 -- （≥2 个）→ ——
