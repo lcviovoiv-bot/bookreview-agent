@@ -1,35 +1,40 @@
 # bookreview · 进度看板（lead 维护）
 
 > 状态：`TODO` → `DOING`（已派单）→ `REVIEW`（工程师完成，审查员在验）→ `DONE`（审查员 PASS）→ `FIX`（FAIL 退回修）
-> 唯一任务状态源是共享 Team 任务板；本表是人读快照。
+> 唯一任务状态源是共享 Team 任务板；本表是人读快照。门禁：`node eval/gate.ts`。
 
 ## 批次进度
 
 | 批次 | 状态 | 备注 |
 | --- | --- | --- |
-| 配置：DSH bundle `@local/dsh-bookreview-team`（3 预设 + teams 默认开 + 并发 12） | DONE | 已安装到 desktop profile；Config schema 可见三个新预设 |
-| 契约：AGENTS.md / CONTRACTS.md / WBS.md / contracts.ts / util/* | DONE | lead |
-| B0 底座 | REVIEW | 5 个任务全部交付，5 个审查员在验 |
-| B1 账本与存储 | DOING | B1-01 在写；B1-02 交付待验 |
-| B2 确定性层 + packs | DOING | B2-01 在写；B2-03 交付待验；B2-02/B2-04 待派 |
-| B3 LLM 层 | TODO | |
-| B4 裁决 + 报告 + 终检 | TODO | |
-| B5 改稿 + 工作台 | TODO | |
-| B5F format | TODO | |
-| B6 评测 + 门禁 + 交付 | TODO | |
+| DSH 配置 bundle `@local/dsh-bookreview-team` | DONE | 3 预设 + teams 默认开 + 并发 12；已装入 desktop profile |
+| 契约 / 手册 / WBS / contracts.ts / util | DONE | AGENTS.md、CONTRACTS.md、WBS.md、DECISIONS D-001…D-025 |
+| B0 底座（LLM / doc / mock-dsapi / 夹具 / 结构） | DONE | 全部经审查员多轮对抗验收（llm 4 轮、doc 3 轮、structure 2 轮） |
+| B1 账本与存储 | DONE | store 2 轮、ledger/claims 4 轮验收 |
+| B2 确定性层 + packs | DONE | rules 6 轮、checkers 2 轮、kb 2 轮、pack 2 轮验收 |
+| B3 LLM 层 | DONE | prompts/windows/context/cards（B3-01）+ verifier/proof/channels/run-review（B3-02） |
+| B4 裁决 + 报告 + 终检 | DONE | fuse（B4-01）+ report（B4-02）+ audit/replay-check（B4-03） |
+| B5 改稿 + 工作台 | DONE | docx-track/errata/fidelity/export-from-actions/feedback/learn/diff-mine + viewer render/server/offsets |
+| B5F format | DOING | rules/scan/plan 完成；apply/rollback/draft 测试收尾中 |
+| B6 评测 + 门禁 + 交付 | DOING | ci-assert、gate.ts 完成；168 项夹具与 eval.ts/README/ACCEPTANCE 在写 |
+| CLI 集成（lead） | DONE | src/cli.ts 全部子命令接线；review 端到端冒烟通过（arm B 120 次调用，audit ok） |
 
-## 任务明细
+## 门禁现状（lead 实测）
 
-| 编号 | 任务板 id | 工程师 | 审查员 | 状态 | 证据 |
-| --- | --- | --- | --- | --- | --- |
-| B0-01 | task-1 → review task-14 | eng-b0-01 | rev-b0-01 | REVIEW | tests/llm.test.ts 37/37；tsc 0；commit aa6ecb8 |
-| B0-02 | task-2 → review task-15 | eng-b0-02 | rev-b0-02 | REVIEW | tests/doc.test.ts 25/25；commit 098119b |
-| B0-03 | task-3 → review task-13 | eng-b0-03 | rev-b0-03 | REVIEW | tests/mock-dsapi.test.ts 22/22；commit ed7d8ec |
-| B0-04 | task-4 | eng-b0-04 | (待派) | REVIEW | tests/fixtures.test.ts 18/18；commit 0ac0341 |
-| B0-05 | task-5 → review task-11 | eng-b0-05 | rev-b0-05 | DONE (PASS) | 22/22；发现 D-1..D-5；lead 已修 d415699（D-013） |
-| B1-01 | task-6 | eng-b1-01 | | DOING | |
-| B1-02 | task-7 → review task-12 | eng-b1-02 | rev-b1-02 | REVIEW | tests/ledger.test.ts 20/20；commit 6605ac2 |
-| B2-01 | task-8 | eng-b2-01 | | DOING | |
-| B2-02 | task-9 | (待派) | | TODO | 依赖 task-8 types |
-| B2-03 | task-10 → review task-16 | eng-b2-03 | rev-b2-03 | REVIEW | tests/pack.test.ts 28/28；mock packs 5 个已生成；commit 0bcf2c7 |
-| B2-04 | (待建) | | | TODO | 依赖 task-9/10 |
+| 门禁 | 结果 |
+| --- | --- |
+| `node --test tests/*.test.ts` | 690 pass / 0 fail（format-b 收尾后更高） |
+| `./node_modules/.bin/tsc -p tsconfig.json --noEmit` | 0 错 |
+| `node eval/ci-assert.ts` | ok（8 项静态断言全过） |
+| `node src/cli.ts doctor`（mock 端点） | ok，runtime.json 生成 |
+| `node src/cli.ts review fixtures/sample-book.md`（mock） | exit 0，35 条批注，audit ok |
+| `node src/cli.ts audit-review` | 21/21 checks ok |
+| `node eval/replay-check.ts <out>` | ok（独立第二实现重放一致） |
+
+## 已知缺口（如实记录）
+
+1. **S5 章级归并 0 次 LLM 调用**（方案 §3 的 12 次未实现；同锚点合并由 fuse 程序完成）。调用账公式 `2N + 7W + 12`（12 章 12 窗 = 120）已写入 run-review.ts 文件头。
+2. **30 万字规模未实测**；窗口/覆盖在 2.5 万字样书上验证。
+3. **M-K2N mock 包已过期**（dataAsOf 2026-01-15）→ 涉政结论按设计降为 risk 待核（正确行为，非缺陷）。
+4. format 支线的 `edition` 参数仅记录，R-REF-GBT7714 未消费。
+5. eval 的 168 项植入与三臂 McNemar 依赖 B6-01/B6-02 落盘。
