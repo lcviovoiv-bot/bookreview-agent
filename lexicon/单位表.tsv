@@ -1,0 +1,64 @@
+# 单位表.tsv —— 数值与单位符号之间的空格形态（GB 3100-3102 / GB/T 15834 口径）。
+# 列：symbol<TAB>name<TAB>space(space|thin|none)<TAB>canonical（推荐形态，可空）<TAB>note
+# space = 数值与单位符号间留一个空格（10 km）；none = 不留空格（50%、30°、20℃）；thin = 窄空格。
+# symbol	name	space	canonical	note
+%	百分号	none	%	GB 3100：百分号不留空格
+‰	千分号	none	‰	GB 3100：千分号不留空格
+℃	摄氏度	none	℃	中文出版惯例：20℃ 不留空格
+°C	摄氏度（C）	space	℃	ISO 80000 写法 20 °C；中文出版推荐 ℃
+°	度	none	°	角度：30° 不留空格
+′	分	none	′	角度
+″	秒	none	″	角度
+km	千米	space	km	
+m	米	space	m	
+cm	厘米	space	cm	
+mm	毫米	space	mm	
+nm	纳米	space	nm	
+μm	微米	space	μm	
+µm	微米	space	µm	
+km²	平方千米	space	km²	
+m²	平方米	space	m²	
+cm²	平方厘米	space	cm²	
+m³	立方米	space	m³	
+cm³	立方厘米	space	cm³	
+kg	千克	space	kg	
+g	克	space	g	
+mg	毫克	space	mg	
+μg	微克	space	μg	
+µg	微克	space	µg	
+t	吨	space	t	
+L	升	space	L	
+mL	毫升	space	mL	
+ml	毫升	space	mL	推荐 mL
+μL	微升	space	μL	
+s	秒	space	s	
+ms	毫秒	space	ms	
+min	分钟	space	min	
+h	小时	space	h	
+Hz	赫兹	space	Hz	
+kHz	千赫兹	space	kHz	
+MHz	兆赫兹	space	MHz	
+GHz	吉赫兹	space	GHz	
+V	伏特	space	V	
+kV	千伏	space	kV	
+mV	毫伏	space	mV	
+A	安培	space	A	
+mA	毫安	space	mA	
+W	瓦特	space	W	
+kW	千瓦	space	kW	
+MW	兆瓦	space	MW	
+J	焦耳	space	J	
+kJ	千焦	space	kJ	
+Pa	帕斯卡	space	Pa	
+kPa	千帕	space	kPa	
+MPa	兆帕	space	MPa	
+N	牛顿	space	N	
+kN	千牛	space	kN	
+mol	摩尔	space	mol	
+mmol	毫摩尔	space	mmol	
+K	开尔文	space	K	
+Ω	欧姆	space	Ω	
+m/s	米每秒	space	m/s	
+km/h	千米每小时	space	km/h	
+r/min	转每分	space	r/min	
+dB	分贝	space	dB	

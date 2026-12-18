@@ -1,0 +1,14 @@
+# 社内词库.example.tsv —— 运行态社内词库示例（M-K5）。
+# 用法：复制为 state/lexicon/社内词库.tsv（state/ 不入库），编辑本机即时生效，不签名；
+#       src/mechanical/lexicon.ts 的 loadLexicon() 会在读仓库 lexicon/ 之后追加它（存在才读）。
+# 列：kind(typo|banned|caution)<TAB>word<TAB>right<TAB>reason
+# kind	word	right	reason
+typo	帐户名	账户名	社内体例：账目用「账」
+typo	登陆系统	登录系统	社内体例：「登录」不用「登陆」
+typo	截止目前	截至目前	社内体例：「截至目前」为规范搭配
+typo	人大常委	人大常委会	社内体例：简称须写全「人大常委会」
+typo	北大	北京大学	社内体例：正文首次出现须写全称
+banned	笔者以为		社内体例：学术专著不用第一人称「笔者以为」
+banned	很明显		社内体例：「很明显」为口语化表述
+caution	大家知道		社内体例：慎用「大家知道」类课堂语
+caution	说白了		社内体例：口语化表述慎用

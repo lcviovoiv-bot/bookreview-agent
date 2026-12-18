@@ -47,11 +47,15 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
   const msgClose = '直引号应改为中文弯引号（闭引号）'
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
 
+  // 引号紧贴受保护区（如 URL 前后）→ 视为英文引文，不改
+  const touchesProtected = (i: number): boolean =>
+    spans.some((sp) => sp.end === i || sp.start === i + 1)
+
   // ---- 双引号 " → “ ”
   const dq: number[] = []
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== '"') continue
-    if (inSpans(spans, i)) continue
+    if (inSpans(spans, i) || touchesProtected(i)) continue
     if (isDigit(text[i - 1])) continue // 5" 英寸
     dq.push(i)
   }
@@ -69,7 +73,7 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
   const sq: number[] = []
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== "'") continue
-    if (inSpans(spans, i)) continue
+    if (inSpans(spans, i) || touchesProtected(i)) continue
     const l = text[i - 1]
     const r = text[i + 1]
     if (isAsciiAlnum(l) || isAsciiAlnum(r)) continue
