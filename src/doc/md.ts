@@ -58,14 +58,16 @@ export function parseMdText(src: string): DocParseResult {
     table = []
     if (t) blocks.push({ type: 'table', text: t })
   }
-  const flushAll = (): void => { flushPara(); flushQuote(); flushTable() }
+  const flushAll = (): void => { flushPara(); flushQuote(); flushTable(); inList = false }
 
+  let inList = false
   let i = 0
   while (i < lines.length) {
     const line = lines[i]!
     const fence = FENCE_RE.exec(line)
     if (fence) {
       flushAll()
+      inList = false
       const marker = fence[1]!
       const closeRe = new RegExp(`^ {0,3}${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`)
       const body: string[] = []
@@ -109,11 +111,13 @@ export function parseMdText(src: string): DocParseResult {
     if (LIST_ITEM_RE.test(line)) {
       flushPara(); flushQuote(); flushTable()
       para.push(line)
+      inList = true
       i++
       continue
     }
 
-    // 普通段落行：若上一块是列表项段落，续行并入同一段
+    // 普通段落行：列表项之后的普通行不再并入列表块（列表块遇非列表行即 flush）
+    if (inList) { flushPara(); inList = false }
     flushQuote(); flushTable()
     para.push(line)
     i++

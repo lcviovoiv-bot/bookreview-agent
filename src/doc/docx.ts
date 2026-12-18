@@ -26,7 +26,7 @@
  */
 import { BrError } from '../util/errors.ts'
 import { zipRead } from '../util/zip.ts'
-import { localName, parseXml, textOf } from './xml.ts'
+import { localName, parseXml, textOf, XmlDepthError } from './xml.ts'
 import type { XmlNode } from './xml.ts'
 import { isReferenceHeading } from './assemble.ts'
 import type { BlockType } from '../contracts.ts'
@@ -189,6 +189,9 @@ function scanSubtree(root: XmlNode): ScanInfo {
     for (const c of n.children) {
       if (c.name === '#text') continue
       const ln = localName(c.name)
+      // D4：w:pPr / w:rPr 是「段落标记 / 字符格式」属性，其中的 w:ins / w:del 是修订的格式标记
+      //（rPrChange、段落标记插入删除），不是内容区修订 → 不据此把整段标 excluded:'revision'
+      if (ln === 'pPr' || ln === 'rPr') continue
       if (ln === 'txbxContent') { info.textboxRoots.push(c); continue }
       if (ln === 'AlternateContent') {
         // Word 对同一文本框会同时写 mc:Choice 与 mc:Fallback（两份同样的文字）→ 只取第一个分支，避免重复块
@@ -391,6 +394,17 @@ function numSuffix(name: string, base: 'header' | 'footer'): number {
  * 包内缺 word/document.xml → 抛 BrError('DOCX_INVALID')。
  */
 export function parseDocx(buf: Buffer): DocParseResult {
+  try {
+    return parseDocxInner(buf)
+  } catch (e) {
+    if (e instanceof BrError) throw e
+    // 深层嵌套 XML（XmlDepthError）/ 畸形输入导致的栈溢出或其他意外 → 统一成 BrError，不把堆栈漏给调用方
+    const why = e instanceof XmlDepthError ? '嵌套过深' : e instanceof Error ? e.message : String(e)
+    throw new BrError('DOCX_INVALID', `docx 解析失败：${why}`, e)
+  }
+}
+
+function parseDocxInner(buf: Buffer): DocParseResult {
   let entries: { name: string; data: Buffer }[]
   try {
     entries = zipRead(buf)

@@ -14,7 +14,8 @@ import { parseDocx } from '../src/doc/docx.ts'
 import { parseMdText } from '../src/doc/md.ts'
 import { parseTxtText } from '../src/doc/txt.ts'
 import { parseEpub } from '../src/doc/epub.ts'
-import { parsePdf } from '../src/doc/pdf.ts'
+import { parsePdf, extractTextFromContentStream } from '../src/doc/pdf.ts'
+import { txtChapterLevel } from '../src/doc/txt.ts'
 import { assessQuality, qualityGate } from '../src/doc/quality.ts'
 import { assembleChapters } from '../src/doc/assemble.ts'
 import { parseXml, textOf } from '../src/doc/xml.ts'
@@ -251,6 +252,54 @@ test('docx: 无 document.xml 抛 BrError(DOCX_INVALID)；样式表名 标题 1 �
   assert.equal(r.blocks[0]!.headingLevel, 1)
 })
 
+// ---- D3: 深层嵌套 XML → BrError（不是 RangeError 堆栈） ----
+
+test('D3 docx: 深层嵌套 XML（w:r×5000）→ 抛 BrError(DOCX_INVALID)，不是 RangeError', () => {
+  const depth = 5000
+  const body = `<w:p>${'<w:r>'.repeat(depth)}<w:t>deep</w:t>${'</w:r>'.repeat(depth)}</w:p>`
+  const buf = docx({ 'word/document.xml': docXml(body) })
+  let err: unknown
+  try { parseDocx(buf) } catch (e) { err = e }
+  assert.ok(err instanceof BrError, `应抛 BrError，实际 ${String(err)}`)
+  assert.equal((err as BrError).code, 'DOCX_INVALID')
+  assert.equal(String((err as Error).message).includes('Maximum call stack'), false, '消息不应是原生 RangeError 文案')
+
+  // 恰好在上限内的浅层文档不受影响（300 层以内可用）
+  const okBody = `<w:p>${'<w:r>'.repeat(50)}<w:t>not so deep</w:t>${'</w:r>'.repeat(50)}</w:p>`
+  const ok = parseDocx(docx({ 'word/document.xml': docXml(okBody) }))
+  assert.deepEqual(ok.blocks.map(b => b.text), ['not so deep'])
+})
+
+test('D3 xml: parseXml 深度超限抛 XmlDepthError（可捕获的 Error，不是栈溢出）', async () => {
+  const { XmlDepthError, MAX_XML_DEPTH } = await import('../src/doc/xml.ts')
+  assert.ok(MAX_XML_DEPTH >= 50 && MAX_XML_DEPTH <= 1000)
+  const deep = '<a>'.repeat(MAX_XML_DEPTH + 5) + '</a>'.repeat(MAX_XML_DEPTH + 5)
+  assert.throws(() => parseXml(deep), (e: unknown) => e instanceof XmlDepthError)
+})
+
+// ---- D4: w:pPr/w:rPr 里的 w:ins（段落标记 / 字符格式修订）不得把整段标 excluded:'revision' ----
+
+test("D4 docx: w:pPr/w:rPr/w:ins 只是格式修订 → 不标 excluded；内容区 w:ins → 仍标 revision", () => {
+  const body = [
+    // 段落标记带 rPr/ins（段落标记格式修订）：不算内容区修订
+    `<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"/></w:rPr></w:pPr><w:r><w:t>普通正文，段落标记有格式修订。</w:t></w:r></w:p>`,
+    para('Head', { style: 'Heading1' }),
+    // 内容区 w:ins：仍是 revision
+    '<w:p><w:r><w:t>正文</w:t></w:r><w:ins w:id="2" w:author="a"><w:r><w:t>插入的内容</w:t></w:r></w:ins></w:p>',
+    // w:rPr 里的 w:del（字符格式被修订）在 run 内也属于属性；但内容区真的 w:del 仍算
+    '<w:p><w:r><w:rPr><w:del w:id="3" w:author="a"/></w:rPr><w:t>格式修订的字符。</w:t></w:r></w:p>',
+  ].join('')
+  const r = parseDocx(docx({ 'word/document.xml': docXml(body) }))
+  const plain = r.blocks.find(b => b.text.startsWith('普通正文，段落标记有格式修订'))!
+  assert.equal(plain.excluded, undefined, 'pPr/rPr 里的 w:ins 是格式修订，不该把整段排除')
+  const charFmt = r.blocks.find(b => b.text.startsWith('格式修订的字符'))!
+  assert.equal(charFmt.excluded, undefined, 'rPr 里的 w:del 是字符格式修订，不该把整段排除')
+  const head = r.blocks.find(b => b.text === 'Head')!
+  assert.equal(head.type, 'heading', '格式修订不影响标题识别')
+  const contentIns = r.blocks.find(b => b.text.includes('插入的内容'))!
+  assert.equal(contentIns.excluded, 'revision', '内容区 w:ins 仍标 revision')
+})
+
 // ------------------------------------------------------------------ md
 
 const MD = `# 第一章 导论
@@ -318,6 +367,19 @@ test('md: 无 # 标题 → 整本 1 章 title=正文；未闭合围栏吃掉余�
   assert.deepEqual(r.blocks.map(b => b.type), ['paragraph', 'paragraph', 'code'])
 })
 
+test('D7 md: 列表项后的普通行不再并入列表块（遇非列表行即 flush）', () => {
+  const src = ['- 第一项', '- 第二项', '普通段落紧跟列表之后。', '', '- 第三项', '紧接列表的段落。', '', '下一段。'].join('\n')
+  const r = parseMdText(src)
+  const texts = r.blocks.map(b => b.text)
+  assert.deepEqual(texts, ['- 第一项', '- 第二项', '普通段落紧跟列表之后。', '- 第三项', '紧接列表的段落。', '下一段。'])
+  assert.ok(r.blocks.every(b => b.type === 'paragraph'))
+})
+
+test('D7 md: 列表项之后的行一律 flush（与「遇非列表行即 flush」一致）', () => {
+  const r = parseMdText('- item one\n- item two\nNormal para.\nstill same paragraph.')
+  assert.deepEqual(r.blocks.map(b => b.text), ['- item one', '- item two', 'Normal para.\nstill same paragraph.'])
+})
+
 // ------------------------------------------------------------------ txt
 
 const TXT = `前言部分文字。
@@ -369,6 +431,24 @@ test('txt: 普通文本无章节行 → 1 章 title=正文，段落按空行切'
   assert.equal(chapters[0]!.title, '正文')
   assert.deepEqual(r.blocks.map(b => b.text), ['第一段。\n继续。', '第二段。', '第三段。'])
   assert.equal(r.blocks.every(b => b.type === 'paragraph'), true)
+})
+
+test('D7 txt: 无空格章题「第一章绪论」识别；「第一章节」/「第一章程」等复合词不误判', () => {
+  assert.equal(txtChapterLevel('第一章绪论'), 1)
+  assert.equal(txtChapterLevel('第二章研究方法'), 1)
+  assert.equal(txtChapterLevel('第一章 绪论'), 1)
+  assert.equal(txtChapterLevel('第一章：绪论'), 1)
+  assert.equal(txtChapterLevel('第一章节'), undefined)
+  assert.equal(txtChapterLevel('第一章节 绪论'), undefined)
+  assert.equal(txtChapterLevel('第一章程'), undefined)
+  assert.equal(txtChapterLevel('第二章节目单'), undefined)
+  assert.equal(txtChapterLevel('第一章介绍了研究背景。'), undefined, '正文句子不认作章题')
+  assert.equal(txtChapterLevel('第一节 小节'), 2)
+
+  const r = parseTxtText('第一章绪论\n正文一。\n\n第二章方法\n正文二。')
+  const chs = assembleChapters(r.blocks)
+  assert.deepEqual(chs.map(c => c.title), ['第一章绪论', '第二章方法'])
+  assert.equal(chs[0]!.blocks[0]!.headingLevel, 1)
 })
 
 // ------------------------------------------------------------------ epub
@@ -458,6 +538,85 @@ test('pdf: 有文本层 → 抽取为块（可解压 FlateDecode 流；ASCII 文
   assert.equal(r.diagnostics!.scannedPages, 0)
 })
 
+// ---- D1: TJ 数组操作数 `[ (a) -20 (b) ] TJ` 必须整段出文本（不能静默丢） ----
+
+test('D1 pdf: 纯 TJ 数组 → 文本完整抽出（字符串 + 数字字距）', () => {
+  assert.equal(extractTextFromContentStream('BT /F1 12 Tf 72 700 Td [ (Hello) -20 ( world) ] TJ ET', []), 'Hello world\n')
+  assert.equal(extractTextFromContentStream('BT /F1 12 Tf 72 700 Td [ (Alpha) ] TJ ET', []), 'Alpha\n')
+  // -300 的字距（< -250）视为词间空格
+  assert.equal(extractTextFromContentStream('BT /F1 12 Tf 72 700 Td [ (foo) -300 (bar) ] TJ ET', []), 'foo bar\n')
+  // 一个 TJ 里多段字符串拼接（无字距）
+  assert.equal(extractTextFromContentStream('BT /F1 12 Tf 72 700 Td [ (a) (b) (c) ] TJ ET', []), 'abc\n')
+  // 多个 TJ 连续（同一行）
+  assert.equal(extractTextFromContentStream('BT /F1 12 Tf 72 700 Td [ (x) ] TJ [ (y) ] TJ ET', []), 'xy\n')
+})
+
+test('D1 pdf: Tj 与 TJ 混合流 → 两者都抽出（不再只有 Tj 行）', () => {
+  const mixed = 'BT /F1 12 Tf 72 700 Td (Head line) Tj 0 -14 Td [ (Body) -250 ( line) ] TJ 0 -14 Td (tail) Tj ET'
+  const out = extractTextFromContentStream(mixed, [])
+  assert.ok(out.includes('Head line'), out)
+  assert.ok(out.includes('Body line'), out)
+  assert.ok(out.includes('tail'), out)
+  assert.equal(out.includes('\u0000'), false)
+})
+
+test('D1 pdf: 回归「页眉 Tj + 正文 TJ」→ 正文必须抽出且质量可接受', () => {
+  // 第 1 页：只有 Tj 页眉；第 2 页：正文全在 TJ 数组里
+  const tjBody = 'BT /F1 12 Tf 72 700 Td [ (Chapter 1 ) -120 (Introduction) ] TJ 0 -14 Td [ (This is the body ) -200 (text.) ] TJ ET'
+  const header = 'BT /F1 10 Tf 72 760 Td (Book Title Running Header) Tj ET'
+  const buf = buildPdf(header + '\n' + tjBody, { pages: 2 })
+  const r = parsePdf(buf)
+  const all = r.blocks.map(b => b.text).join('\n')
+  assert.ok(all.includes('Introduction'), 'TJ 正文不能被丢：' + all)
+  assert.ok(all.includes('This is the body text.'), all)
+  assert.equal(r.scanned, undefined)
+  // 两页（页对象 2 个）→ 都指向同一内容流 → scannedPages 应为 0（D2 同修正）
+  assert.equal(r.diagnostics!.pages, 2)
+  assert.equal(r.diagnostics!.scannedPages, 0)
+  const q = qualityOfPdf(r)
+  assert.equal(q.acceptable, true)
+})
+
+test('D2 pdf: 多页共享同一 /Contents 流 → 不算扫描页（scannedRatio 0，acceptable）', () => {
+  // 3 页的 /Contents 都指向同一对象 4 0 R（真实 PDF 里很常见：空白页/模板页复用内容流）
+  const parts: Buffer[] = []
+  parts.push(Buffer.from('%PDF-1.4\n', 'latin1'))
+  parts.push(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R 7 0 R 8 0 R] /Count 3 >>\nendobj\n', 'latin1'))
+  for (const n of [3, 7, 8]) parts.push(Buffer.from(`${n} 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R /MediaBox [0 0 612 792] >>\nendobj\n`, 'latin1'))
+  const content = Buffer.from('BT /F1 12 Tf 72 700 Td (Shared content stream text.) Tj ET', 'latin1')
+  parts.push(Buffer.concat([Buffer.from(`4 0 obj\n<< /Length ${content.length} >>\nstream\n`, 'latin1'), content, Buffer.from('\nendstream\nendobj\n', 'latin1')]))
+  parts.push(Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1'))
+  const r = parsePdf(Buffer.concat(parts))
+  assert.equal(r.diagnostics!.pages, 3)
+  assert.equal(r.diagnostics!.scannedPages, 0, '同一 /Contents 被 3 页引用 → 3 页都有文本层')
+  const q = qualityOfPdf(r)
+  assert.equal(q.scannedRatio, 0)
+  assert.equal(q.acceptable, true)
+  assert.ok(r.blocks.some(b => b.text.includes('Shared content stream text.')))
+})
+
+test('D2 pdf: 一页多流（/Contents [a b]）+ 空白页 → scannedPages 按页映射正确', () => {
+  const parts: Buffer[] = []
+  parts.push(Buffer.from('%PDF-1.4\n', 'latin1'))
+  parts.push(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R 8 0 R] /Count 2 >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents [4 0 R 5 0 R] >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('8 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 9 0 R >>\nendobj\n', 'latin1'))
+  const c1 = 'BT /F1 12 Tf 72 700 Td (First part of page) Tj ET'
+  const c2 = 'BT /F1 12 Tf 72 680 Td (second part of page.) Tj ET'
+  const c3 = '0 0 m 10 10 l S' // 第 2 页：纯图形，无文本
+  let o = 4
+  for (const c of [c1, c2, c3]) {
+    parts.push(Buffer.concat([Buffer.from(`${o === 4 ? 4 : o === 9 ? 9 : o} 0 obj\n<< /Length ${c.length} >>\nstream\n`, 'latin1'), Buffer.from(c, 'latin1'), Buffer.from('\nendstream\nendobj\n', 'latin1')]))
+    o = o === 4 ? 5 : 9
+  }
+  const r = parsePdf(Buffer.concat(parts))
+  assert.equal(r.diagnostics!.pages, 2)
+  // 第 1 页（两段流）有文本；第 2 页无文本 → scannedPages = 1
+  assert.equal(r.diagnostics!.scannedPages, 1)
+})
+
 test('pdf: ToUnicode CMap（2 字节码）→ 中文文本层可抽出', () => {
   // 给「第一章 导论」的每个字符分配 0x0001.. 的 2 字节码
   const text = '第一章 导论'
@@ -490,6 +649,41 @@ test('pdf: ToUnicode CMap（2 字节码）→ 中文文本层可抽出', () => {
   assert.equal(r.blocks[0]!.type, 'heading')
   assert.equal(r.blocks[0]!.headingLevel, 1)
   assert.equal(r.blocks[0]!.text, '第一章 导论')
+})
+
+test('D5 pdf: 康熙部首汉字（第⼀章 U+2F00）经 NFKC 认章 → heading；block.text 保留原文', () => {
+  // 用 ToUnicode CMap 让文本层吐出「第⼀章 导论」（⼀ = U+2F00 康熙部首）
+  const text = '第\u2F00章 导论'
+  const codes: number[] = []
+  const bf: string[] = []
+  const seen = new Map<string, number>()
+  for (const ch of text) {
+    let c = seen.get(ch)
+    if (c === undefined) { c = 0x0001 + seen.size; seen.set(ch, c) }
+    codes.push(c)
+    bf.push(`<${c.toString(16).padStart(4, '0')}> <${ch.charCodeAt(0).toString(16).padStart(4, '0')}>`)
+  }
+  const cmapStream = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange ${bf.length} beginbfchar ${bf.join(' ')} endbfchar endcmap end end`
+  const content = `BT /F1 12 Tf 72 700 Td <${codes.map(c => c.toString(16).padStart(4, '0')).join('')}> Tj ET`
+  // 手工构造 PDF（含 CMap 流）
+  const data = Buffer.from(content, 'latin1')
+  const cmapData = Buffer.from(cmapStream, 'latin1')
+  const parts: Buffer[] = []
+  parts.push(Buffer.from('%PDF-1.4\n', 'latin1'))
+  parts.push(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.concat([Buffer.from(`4 0 obj\n<< /Length ${data.length} >>\nstream\n`, 'latin1'), data, Buffer.from('\nendstream\nendobj\n', 'latin1')]))
+  parts.push(Buffer.concat([Buffer.from(`5 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R >>\nendobj\n`, 'latin1'), Buffer.from(`6 0 obj\n<< /Length ${cmapData.length} >>\nstream\n`, 'latin1'), cmapData, Buffer.from('\nendstream\nendobj\n', 'latin1')]))
+  parts.push(Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1'))
+  const r = parsePdf(Buffer.concat(parts))
+  assert.equal(r.blocks.length, 1)
+  assert.equal(r.blocks[0]!.type, 'heading')
+  assert.equal(r.blocks[0]!.headingLevel, 1)
+  assert.equal(r.blocks[0]!.text, '第\u2F00章 导论', 'block.text 保留原文（不做 NFKC 改写）')
+  // 同样地 txtChapterLevel 对康熙部首行做 NFKC 判定
+  assert.equal(txtChapterLevel('第\u2F00章 导论'), 1)
+  assert.equal(txtChapterLevel('第\u2F00节 小节'), 2)
 })
 
 test('pdf: 无文本层（纯图片/空流）→ scanned 标记、blocks 空、不抛', () => {
@@ -544,6 +738,15 @@ function mkParsed(blocks: { type?: 'paragraph' | 'heading'; text: string }[], di
   }
 }
 
+function qualityOfPdf(r: { blocks: { type: string; text: string }[]; diagnostics?: { pages?: number; scannedPages?: number; fontDamage?: boolean; notes?: string[] } }): ReturnType<typeof assessQuality> {
+  const d = r.diagnostics ?? {}
+  return assessQuality({
+    source: 'pdf', sourcePath: 'x.pdf', sourceSha256: '0'.repeat(64), title: 't',
+    chapters: [{ title: '正文', blocks: r.blocks as never[] }], blocks: r.blocks as never[],
+    diagnostics: { pages: d.pages ?? 1, scannedPages: d.scannedPages ?? 0, fontDamage: Boolean(d.fontDamage), notes: d.notes ?? [] },
+  })
+}
+
 test('quality: garbledRate = 含 U+FFFD/控制字符的块字数 / 总字数；阈值 2% / 10%', () => {
   const clean = mkParsed([{ text: '正常文字十个字'.repeat(10) }])
   const q0 = assessQuality(clean)
@@ -586,10 +789,18 @@ test('quality: scannedRatio 阈值 10%；严格等于阈值视为通过；emptyB
   assert.equal(fd.fontDamage, true)
   assert.ok(fd.warnings.some(w => w.includes('U+FFFD')))
 
-  // 空文档：0 字 0 乱码 → garbledRate 0，acceptable 取决于扫描比
+  // D6：空文档（0 块）不是可接受 → 有告警且 acceptable=false；garbledRate 仍为 0（不除零）
   const emptyDoc = assessQuality(mkParsed([]))
   assert.equal(emptyDoc.garbledRate, 0)
-  assert.equal(emptyDoc.acceptable, true)
+  assert.equal(emptyDoc.emptyBlocks, 0)
+  assert.equal(emptyDoc.acceptable, false)
+  assert.ok(emptyDoc.warnings.some(w => w.includes('未抽取到任何文本块')))
+  assert.equal(qualityGate(emptyDoc).ok, false)
+  assert.ok(qualityGate(emptyDoc).reasons.includes('noText'))
+  // 全是空白文本的块同样不可接受
+  const blankOnly = assessQuality(mkParsed([{ text: '   ' }, { text: '' }]))
+  assert.equal(blankOnly.acceptable, false)
+  assert.equal(blankOnly.emptyBlocks, 2)
 })
 
 test('quality: 纯文本解析结果可直接评估（端到端 md 乱码）', async () => {

@@ -16,6 +16,18 @@ export interface XmlNode {
   text: string
 }
 
+/** 最大嵌套深度（防恶意 / 畸形 XML 把递归遍历栈打爆）。真实 OOXML / XHTML 远小于此值。 */
+export const MAX_XML_DEPTH = 300
+
+/** 嵌套深度超限（parseXml 抛出；调用方应转 BrError，如 DOCX_INVALID / EPUB_INVALID）。 */
+export class XmlDepthError extends Error {
+  code = 'XML_TOO_DEEP'
+  constructor(depth: number) {
+    super(`xml nesting depth exceeds ${MAX_XML_DEPTH} (${depth})`)
+    this.name = 'XmlDepthError'
+  }
+}
+
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
   nbsp: '\u00A0', ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009',
@@ -141,16 +153,24 @@ export function parseXml(xml: string): XmlNode {
     }
     const node: XmlNode = { name, attrs, children: [], text: '' }
     stack[stack.length - 1]!.children.push(node)
-    if (!selfClose) stack.push(node)
+    if (!selfClose) {
+      if (stack.length >= MAX_XML_DEPTH) throw new XmlDepthError(stack.length)
+      stack.push(node)
+    }
   }
   return doc
 }
 
-/** Concatenate all text of a node (its own `#text` children and those of all descendants). */
+/** Concatenate all text of a node (its own `#text` children and those of all descendants). 迭代实现，无递归栈风险。 */
 export function textOf(node: XmlNode): string {
   if (node.name === '#text') return node.text
   let out = ''
-  for (const c of node.children) out += c.name === '#text' ? c.text : textOf(c)
+  const st: XmlNode[] = [node]
+  while (st.length > 0) {
+    const cur = st.pop()!
+    if (cur.name === '#text') { out += cur.text; continue }
+    for (let k = cur.children.length - 1; k >= 0; k--) st.push(cur.children[k]!)
+  }
   return out
 }
 
@@ -171,42 +191,45 @@ export function findChildren(node: XmlNode, name: string): XmlNode[] {
   return out
 }
 
+/** Depth-first document-order traversal (iterative: no recursion-stack risk on deep trees). */
+function walkIter(root: XmlNode, visit: (n: XmlNode) => boolean | void): void {
+  const st: XmlNode[] = []
+  for (let k = root.children.length - 1; k >= 0; k--) st.push(root.children[k]!)
+  while (st.length > 0) {
+    const n = st.pop()!
+    if (visit(n) === false) return
+    for (let k = n.children.length - 1; k >= 0; k--) st.push(n.children[k]!)
+  }
+}
+
 /** First descendant (depth-first, document order) with the exact name. */
 export function findDescendant(node: XmlNode, name: string): XmlNode | undefined {
-  for (const c of node.children) {
-    if (c.name === name) return c
-    const r = findDescendant(c, name)
-    if (r) return r
-  }
-  return undefined
+  let hit: XmlNode | undefined
+  walkIter(node, (n) => { if (n.name === name) { hit = n; return false } })
+  return hit
 }
 
 /** All descendants (depth-first, document order) with the exact name. */
 export function collectDescendants(node: XmlNode, name: string, out: XmlNode[] = []): XmlNode[] {
-  for (const c of node.children) {
-    if (c.name === name) out.push(c)
-    collectDescendants(c, name, out)
-  }
+  walkIter(node, (n) => { if (n.name === name) out.push(n) })
   return out
 }
 
 /** First descendant whose local name matches (namespace-prefix agnostic). */
 export function findDescendantLocal(node: XmlNode, local: string): XmlNode | undefined {
-  for (const c of node.children) {
-    if (c.name === '#text') continue
-    if (localName(c.name) === local) return c
-    const r = findDescendantLocal(c, local)
-    if (r) return r
-  }
-  return undefined
+  let hit: XmlNode | undefined
+  walkIter(node, (n) => {
+    if (n.name === '#text') return
+    if (localName(n.name) === local) { hit = n; return false }
+  })
+  return hit
 }
 
 /** All descendants whose local name matches (namespace-prefix agnostic, document order). */
 export function collectDescendantsLocal(node: XmlNode, local: string, out: XmlNode[] = []): XmlNode[] {
-  for (const c of node.children) {
-    if (c.name === '#text') continue
-    if (localName(c.name) === local) out.push(c)
-    collectDescendantsLocal(c, local, out)
-  }
+  walkIter(node, (n) => {
+    if (n.name === '#text') return
+    if (localName(n.name) === local) out.push(n)
+  })
   return out
 }

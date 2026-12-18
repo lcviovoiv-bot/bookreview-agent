@@ -155,6 +155,16 @@ function findDescendantsLocal(node: XmlNode, local: string, out: XmlNode[] = [])
 
 /** 解析 epub 包（Buffer 来自 zip）。 */
 export function parseEpub(buf: Buffer): DocParseResult {
+  try {
+    return parseEpubInner(buf)
+  } catch (e) {
+    if (e instanceof BrError) throw e
+    // 深层嵌套 XHTML（XmlDepthError）等意外 → 统一 BrError，不把堆栈漏给调用方
+    throw new BrError('EPUB_INVALID', `epub 解析失败：${e instanceof Error ? e.message : String(e)}`, e)
+  }
+}
+
+function parseEpubInner(buf: Buffer): DocParseResult {
   let entries: { name: string; data: Buffer }[]
   try {
     entries = zipRead(buf)

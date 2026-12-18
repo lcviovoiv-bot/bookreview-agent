@@ -58,9 +58,12 @@ export function assessQuality(parsed: ParsedDoc): QualityReport {
   else if (parsed.scanned) scannedRatio = 1
 
   const fontDamage = Boolean(diag?.fontDamage)
-  const acceptable = garbledRate <= QUALITY_LIMITS.garbledRate + 1e-12 && scannedRatio <= QUALITY_LIMITS.scannedRatio + 1e-12
+  // D6：0 块 / 无任何非空白文本（空文档 / 只有空白块 / 什么都没抽到）不是「可接受」——S0 门禁必须拦住并给出告警
+  const noText = emptyBlocks === blocks.length
+  const acceptable = !noText && garbledRate <= QUALITY_LIMITS.garbledRate + 1e-12 && scannedRatio <= QUALITY_LIMITS.scannedRatio + 1e-12
 
   const warnings: string[] = []
+  if (noText) warnings.push('未抽取到任何文本块（空文档或解析不到文本层）：不可审校')
   if (garbledRate > QUALITY_LIMITS.garbledRate + 1e-12) {
     warnings.push(`乱码率 ${(garbledRate * 100).toFixed(2)}% 超过 2% 阈值：请检查原稿编码 / 是否打开方式错误`)
   }
@@ -78,6 +81,7 @@ export function assessQuality(parsed: ParsedDoc): QualityReport {
 export function qualityGate(report: QualityReport): { ok: boolean; exitCode: number; reasons: string[] } {
   if (report.acceptable) return { ok: true, exitCode: 0, reasons: [] }
   const reasons: string[] = []
+  if (report.warnings.some(w => w.startsWith('未抽取到任何文本块'))) reasons.push('noText')
   if (report.garbledRate > QUALITY_LIMITS.garbledRate + 1e-12) reasons.push(`garbledRate=${report.garbledRate}`)
   if (report.scannedRatio > QUALITY_LIMITS.scannedRatio + 1e-12) reasons.push(`scannedRatio=${report.scannedRatio}`)
   return { ok: false, exitCode: 2, reasons }
