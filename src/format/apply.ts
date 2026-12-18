@@ -1,0 +1,341 @@
+/**
+ * src/format/apply.ts —— 格式调整支线的「勾选 → 写文件」（B5F；v1.7 §8C.3 ⑥–⑨）。
+ *
+ * 铁律：
+ *  - 只有 `decision === 'apply'` 的 plan item 被应用；未勾选一律 skip（默认关闭）。
+ *  - 不覆盖原稿 / 任何既有文件（output === input → BrError('FORMAT_OVERWRITE')）；不写 actions.jsonl；
+ *    不改 review.json / review.effective.json（跑前跑后 sha256 校验，变了 → ok:false）。
+ *  - 输入输出链：--input 缺省 = 最近一次未 reverted 的 apply 输出，否则原稿；连同 sha256 记入 format/run.json。
+ *  - 幂等：每条 item 按**输入文档**块文本校验 `text.slice(charStart,charEnd) === old`，不匹配即跳过
+ *    （以第一次输出为 input 重跑 → old 不再匹配 → applied 0）。
+ *  - dedupOf 条目不应用、不写 changes.jsonl；conflicts.json 中未 forced 的条目跳过（dismissed 需 forceDismissed 并留痕）；
+ *    needsReview 一律跳过；引文 / 古籍 / 代码块默认排除（includeQuotes 才打开）。
+ *  - 写文件只经 src/edit/docx-track.ts / src/edit/errata.ts（动态 import；失败 → problems + ok:false，**不写任何账本**）。
+ *  - 本文件不含任何字符级体例判定（判定全部来自 scan/plan 阶段，同源 mechanical 规则）。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { extname, join, resolve } from 'node:path'
+import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
+import { BrError, errMsg } from '../util/errors.ts'
+import { stamp } from '../util/date.ts'
+import { sha256File } from '../store/run-dir.ts'
+import { zipRead } from '../util/zip.ts'
+import type { BookMap } from '../contracts.ts'
+import type { FormatConflict, FormatPlanItem } from './scan.ts'
+
+// ---------------------------------------------------------------- 类型
+
+export interface FormatDecision { fmtId: string; requestId: string; decision: 'apply' | 'skip'; actor: string; at: string }
+
+export interface FormatRunRecord {
+  requestId: string; mode: 'tracked' | 'errata'
+  input: string; inputSha256: string; output: string; outputSha256: string
+  at: string; applied: number; skipped: number; revertedAt?: string
+}
+
+export interface FormatApplyInput {
+  outDir: string; requestId: string; sourcePath?: string; bm?: BookMap
+  mode: 'tracked' | 'errata'
+  includeQuotes?: boolean; forceDismissed?: string
+  inputPath?: string; outputPath?: string; now?: Date; decisions?: FormatDecision[]
+}
+
+export interface FormatApplyResult {
+  ok: boolean; applied: number; skipped: number
+  outputFile: string | null; runFile: string; changesFile: string
+  problems: string[]; dryRun: boolean
+}
+
+/** changes.jsonl 的一条（channel 固定 'format'）。 */
+export interface FormatChangeRecord {
+  channel: 'format'; requestId: string; ruleId: string; fmtId: string
+  blockId: string; charStart: number; charEnd: number; old: string; new: string; at: string
+  dedupOf?: string
+  forcedOverDismissed?: { commentId: string; reason: string }
+}
+
+interface PlanFile { sourcePath?: string; items?: FormatPlanItem[] }
+interface ConflictFile { conflicts?: FormatConflict[] }
+interface RunFile { records?: FormatRunRecord[] }
+/** 计划条目上可能带的写回定位（可选扩展；缺省取 BookMap 块的 docxParagraph）。 */
+type PlanItemWithPara = FormatPlanItem & { docxParagraph?: number }
+interface Forced { commentId: string; reason: string }
+
+const QUOTE_LIKE = ['quote', 'classic', 'code']
+const DOC_PART = 'word/document.xml'
+
+// ---------------------------------------------------------------- 输入文档的段落文本（只读，不判定）
+
+interface Tag { name: string; local: string; prefix: string; start: number; end: number; innerEnd: number; parent: number }
+
+/** 极简标签扫描（只为取段落文本；引号内的 `>` 不会截断标签）。 */
+function scanTags(xml: string): Tag[] {
+  const out: Tag[] = []
+  const stack: number[] = []
+  const re = /<(\/?)([^\s/>]+)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g
+  let m = re.exec(xml)
+  while (m !== null) {
+    const [, closing, rawName, , selfClose] = m
+    const start = m.index
+    const end = start + m[0].length
+    re.lastIndex = end
+    if (rawName!.startsWith('?') || rawName!.startsWith('!')) { m = re.exec(xml); continue }
+    if (closing === '/') {
+      for (let k = stack.length - 1; k >= 0; k--) {
+        if (out[stack[k]!]!.name === rawName) { out[stack[k]!]!.innerEnd = start; stack.length = k; break }
+      }
+    } else {
+      const c = rawName!.lastIndexOf(':')
+      out.push({
+        name: rawName!,
+        local: c < 0 ? rawName! : rawName!.slice(c + 1),
+        prefix: c < 0 ? '' : rawName!.slice(0, c),
+        start, end, innerEnd: end,
+        parent: stack.length > 0 ? stack[stack.length - 1]! : -1,
+      })
+      if (selfClose !== '/') stack.push(out.length - 1)
+    }
+    m = re.exec(xml)
+  }
+  for (const idx of stack) out[idx]!.innerEnd = xml.length
+  return out
+}
+
+const ENTITIES: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-fA-F]+);/g, (_m, e: string) => {
+    if (e in ENTITIES) return ENTITIES[e]!
+    return e.startsWith('#x') ? String.fromCodePoint(parseInt(e.slice(2), 16)) : String.fromCodePoint(Number(e.slice(1)))
+  })
+}
+
+function hasAncestor(tags: Tag[], j: number, stop: number, locals: string[]): boolean {
+  for (let k = tags[j]!.parent; k >= 0 && k !== stop; k = tags[k]!.parent) if (locals.includes(tags[k]!.local)) return true
+  return false
+}
+
+/** 文档序段落文本（与 docx-track 口径一致：只取直接 w:r 下的 w:t，跳过文本框 / 域 / 修订删除文本）。 */
+export function docxParagraphTexts(path: string): string[] | null {
+  try {
+    const part = zipRead(readFileSync(path)).find((e) => e.name === DOC_PART)
+    if (!part) return null
+    const xml = part.data.toString('utf8')
+    const tags = scanTags(xml)
+    const out: string[] = []
+    for (let i = 0; i < tags.length; i++) {
+      const p = tags[i]!
+      if (p.local !== 'p') continue
+      let text = ''
+      for (let j = i + 1; j < tags.length && tags[j]!.start < p.innerEnd; j++) {
+        const t = tags[j]!
+        if (t.local !== 't' || t.parent < 0) continue
+        const par = tags[t.parent]!
+        if (par.local !== 'r' || par.prefix !== t.prefix) continue
+        if (hasAncestor(tags, j, i, ['txbxContent', 'p', 'tbl'])) continue
+        text += decodeEntities(xml.slice(t.end, t.innerEnd))
+      }
+      out.push(text)
+    }
+    return out
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------- 主入口
+
+function decisionMapOf(rows: readonly FormatDecision[], requestId: string): Map<string, 'apply' | 'skip'> {
+  const map = new Map<string, 'apply' | 'skip'>()
+  for (const d of rows) {
+    if (!d || typeof d.fmtId !== 'string' || d.requestId !== requestId) continue
+    if (d.decision === 'apply' || d.decision === 'skip') map.set(d.fmtId, d.decision)   // 同 fmtId 取最后一条
+  }
+  return map
+}
+
+function fail(problems: string[], runFile: string, changesFile: string, skipped: number): FormatApplyResult {
+  return { ok: false, applied: 0, skipped, outputFile: null, runFile, changesFile, problems, dryRun: false }
+}
+
+export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyResult> {
+  const outDir = input.outDir
+  const fmtDir = join(outDir, 'format')
+  const planPath = join(fmtDir, 'plan.json')
+  const runFile = join(fmtDir, 'run.json')
+  const changesFile = join(fmtDir, 'changes.jsonl')
+  const problems: string[] = []
+
+  if (!existsSync(planPath)) {
+    // 默认关闭：没有需求单 / 没有计划 → 不写任何文件（连 format/ 目录都不建）。
+    return {
+      ok: false, applied: 0, skipped: 0, outputFile: null, runFile, changesFile, dryRun: true,
+      problems: ['未找到 format/plan.json：先运行 format plan（未提供需求单时 format 默认关闭，不做任何修改）'],
+    }
+  }
+
+  const requestId = input.requestId
+  const now = input.now ?? new Date()
+  const at = now.toISOString()
+  const plan = readJson<PlanFile>(planPath)
+  const items = (Array.isArray(plan.items) ? plan.items : []).filter((it) => it && it.requestId === requestId)
+
+  const conflictFile = existsSync(join(fmtDir, 'conflicts.json')) ? readJson<ConflictFile>(join(fmtDir, 'conflicts.json')) : {}
+  const conflictByFmt = new Map<string, FormatConflict>()
+  for (const c of conflictFile.conflicts ?? []) if (c && typeof c.fmtId === 'string') conflictByFmt.set(c.fmtId, c)
+
+  const decisions = input.decisions
+    ? decisionMapOf(input.decisions, requestId)
+    : decisionMapOf(readJsonl<FormatDecision>(join(fmtDir, 'decisions.jsonl')), requestId)
+
+  const run = existsSync(runFile) ? readJson<RunFile>(runFile) : {}
+  const records: FormatRunRecord[] = Array.isArray(run.records) ? run.records : []
+
+  // ---- 输入输出链
+  const lastOut = [...records].reverse().find((r) => r && r.revertedAt === undefined && typeof r.output === 'string' && existsSync(r.output))
+  const inputPath = input.inputPath ?? lastOut?.output ?? input.sourcePath ?? plan.sourcePath ?? input.bm?.sourcePath
+  if (!inputPath) problems.push('找不到输入文档（未给 --input / sourcePath，run.json 也无历史输出）')
+  if (!inputPath || !existsSync(inputPath)) return fail(problems.concat(inputPath ? [`输入文档不存在：${inputPath}`] : []), runFile, changesFile, 0)
+
+  const st = stamp(now)
+  let outputPath = input.outputPath
+  if (outputPath === undefined) {
+    const base = join(fmtDir, input.mode === 'errata' ? `格式调整_勘误表_${st}.xlsx` : `格式调整_${st}.docx`)
+    outputPath = base
+    // 缺省名撞上输入文档或既有产物时换后缀（-2、-3…），绝不覆盖任何既有文件。
+    for (let n = 2; resolve(outputPath) === resolve(inputPath) || existsSync(outputPath); n++) {
+      outputPath = base.replace(/(\.(?:docx|xlsx))$/, `-${n}$1`)
+    }
+  }
+  if (resolve(outputPath) === resolve(inputPath)) throw new BrError('FORMAT_OVERWRITE', `拒绝覆盖输入文档：${outputPath}`)
+
+  const reviewBefore = [sha256File(join(outDir, 'review.json')), sha256File(join(outDir, 'review.effective.json'))]
+
+  // ---- 逐条判定（只做区间 / 状态比较，不做体例判定）
+  const isDocx = extname(inputPath).toLowerCase() === '.docx'
+  const paraTexts = isDocx ? docxParagraphTexts(inputPath) : null
+  const blockById = new Map<string, BookMap['blocks'][number]>()
+  for (const b of input.bm?.blocks ?? []) blockById.set(b.blockId, b)
+
+  const paraIndexOf = (item: PlanItemWithPara): number | undefined => {
+    if (typeof item.docxParagraph === 'number') return item.docxParagraph
+    const b = blockById.get(item.blockId)
+    return typeof b?.docxParagraph === 'number' ? b.docxParagraph : undefined
+  }
+  const blockTextOf = (item: PlanItemWithPara): string | null => {
+    const idx = paraIndexOf(item)
+    if (paraTexts && idx !== undefined && idx >= 0 && idx < paraTexts.length) return paraTexts[idx]!
+    return blockById.get(item.blockId)?.text ?? null
+  }
+  const matches = (text: string, item: FormatPlanItem): boolean => {
+    if (text.slice(item.charStart, item.charEnd) === item.old) return true
+    const lead = text.length - text.trimStart().length   // 块文本首部空白被裁掉时平移偏移再比一次
+    return lead > 0 && text.slice(item.charStart + lead, item.charEnd + lead) === item.old
+  }
+
+  const toApply: { item: PlanItemWithPara; forced?: Forced }[] = []
+  let skipped = 0
+  for (const raw of items) {
+    const item = raw as PlanItemWithPara
+    const label = `${item.fmtId} ${item.ruleId} ${item.blockId}[${item.charStart},${item.charEnd})`
+    if (item.dedupOf !== undefined) { skipped++; continue }                        // 去重：审校侧已改，不写
+    if (item.needsReview === true) { problems.push(`${label}：needsReview，须人工核对，跳过`); skipped++; continue }
+    const conflict = conflictByFmt.get(item.fmtId)
+    let forced: Forced | undefined
+    if (conflict) {
+      if (conflict.forcedOverDismissed) forced = conflict.forcedOverDismissed
+      else if (conflict.editorState === 'dismissed' && typeof input.forceDismissed === 'string' && input.forceDismissed.length > 0) {
+        forced = { commentId: conflict.commentId, reason: input.forceDismissed }
+      } else {
+        problems.push(`${label}：与审校条目 ${conflict.commentId}（${conflict.editorState}）冲突，跳过`)
+        skipped++
+        continue
+      }
+    }
+    if (decisions.get(item.fmtId) !== 'apply') { skipped++; continue }             // 未勾选一律 skip
+    const block = blockById.get(item.blockId)
+    if (block?.excluded !== undefined && QUOTE_LIKE.includes(block.excluded) && input.includeQuotes !== true) {
+      problems.push(`${label}：块 ${item.blockId} 为 ${block.excluded}（默认排除），跳过`)
+      skipped++
+      continue
+    }
+    const text = blockTextOf(item)
+    if (text === null) { problems.push(`${label}：无法取输入文档块文本（缺 bm / docxParagraph），跳过`); skipped++; continue }
+    if (!matches(text, item)) {
+      problems.push(`${label}：old 与输入文档块文本不匹配（期望 "${item.old}"，实际 "${text.slice(item.charStart, item.charEnd)}"），跳过`)
+      skipped++
+      continue
+    }
+    if (input.mode === 'tracked' && isDocx && paraIndexOf(item) === undefined) {
+      problems.push(`${label}：缺 docxParagraph 定位，跳过`)
+      skipped++
+      continue
+    }
+    toApply.push(forced ? { item, forced } : { item })
+  }
+
+  // 块内偏移从后往前（避免偏移漂移）
+  toApply.sort((a, b) => (a.item.blockId < b.item.blockId ? -1 : a.item.blockId > b.item.blockId ? 1 : b.item.charStart - a.item.charStart || b.item.charEnd - a.item.charEnd))
+
+  // ---- 写文件（动态 import；失败即整体失败，不写账本）
+  let exportProblems: string[] = []
+  let exported = false
+  try {
+    if (input.mode === 'tracked' && isDocx) {
+      const mod = await import('../edit/docx-track.ts')
+      const r = mod.exportTrackedDocx({
+        sourcePath: inputPath,
+        outPath: outputPath,
+        bm: input.bm,
+        changes: toApply.map(({ item }) => {
+          const para = paraIndexOf(item)
+          return { blockId: item.blockId, charStart: item.charStart, charEnd: item.charEnd, old: item.old, new: item.new, ...(para === undefined ? {} : { docxParagraph: para }) }
+        }),
+      })
+      exported = true
+      exportProblems = r.problems ?? []
+      if (r.applied !== toApply.length) exportProblems.push(`导出条数 ${r.applied} ≠ 计划应用条数 ${toApply.length}`)
+    } else {
+      const mod = await import('../edit/errata.ts')
+      mod.writeErrataXlsx(outputPath, toApply.map(({ item, forced }) => ({
+        位置: `${item.blockId} [${item.charStart},${item.charEnd})`,
+        原文: item.old,
+        建议: item.new,
+        依据: forced ? `${item.ruleId}（覆盖已忽略条目 ${forced.commentId}）` : item.ruleId,
+        级别: 'MINOR',
+      })))
+      exported = true
+    }
+  } catch (e) {
+    exportProblems.push(`导出失败：${errMsg(e)}`)
+  }
+  if (!exported || !existsSync(outputPath)) {
+    problems.push(...exportProblems)
+    return fail(problems, runFile, changesFile, skipped)
+  }
+  problems.push(...exportProblems)
+
+  // ---- 记账
+  const applied = toApply.length
+  for (const { item, forced } of toApply) {
+    const rec: FormatChangeRecord = {
+      channel: 'format', requestId, ruleId: item.ruleId, fmtId: item.fmtId,
+      blockId: item.blockId, charStart: item.charStart, charEnd: item.charEnd, old: item.old, new: item.new, at,
+      ...(forced ? { forcedOverDismissed: forced } : {}),
+    }
+    appendJsonl(changesFile, rec)
+  }
+  records.push({
+    requestId, mode: input.mode, input: inputPath, inputSha256: sha256File(inputPath) ?? '',
+    output: outputPath, outputSha256: sha256File(outputPath) ?? '', at, applied, skipped,
+  })
+  writeJson(runFile, { records })
+
+  const reviewAfter = [sha256File(join(outDir, 'review.json')), sha256File(join(outDir, 'review.effective.json'))]
+  let ok = exportProblems.length === 0
+  if (reviewBefore[0] !== reviewAfter[0] || reviewBefore[1] !== reviewAfter[1]) {
+    problems.push('review.json / review.effective.json 在本次运行中被改动（format 不得触碰审校快照）')
+    ok = false
+  }
+  return { ok, applied, skipped, outputFile: outputPath, runFile, changesFile, problems, dryRun: false }
+}

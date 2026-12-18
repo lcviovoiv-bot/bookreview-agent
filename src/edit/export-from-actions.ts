@@ -2,14 +2,9 @@
  * src/edit/export-from-actions.ts —— 改稿引擎导出：有效视图 + actions → changes.jsonl / skipped.jsonl /
  * unconfirmed-list.md + 修订 docx 或勘误表 xlsx（B5 导出，v1.7 §8 / §8A.4 双通道）。
  *
- * 红线（AGENTS §7.4 / §7.7）：
- *  - `fix` 只执行 **A 类**（actionPolicy=auto && suggestedEdit）与 **已确认 B 类**（confirm && adopted && confirmed）；
- *  - 未确认 B 类逐条跳过 → `skipped.jsonl` + `unconfirmed-list.md`，**绝不进 changes.jsonl**；
- *  - 编辑手改（`edit`）走人工手改通道（channel=human / policy=manual / tool=none），**不改 confirmState**；
- *  - 不覆盖原稿；非 .docx 输入只出勘误表。
- *
- * `eng-edit-a` 的写回 / 勘误 / 保真模块用动态 import 加载：模块缺失时返回 problems（不抛）。
- *
+ * 红线：`fix` 只执行 A 类（auto && suggestedEdit）与已确认 B 类（confirm && adopted && confirmed）；未确认 B 类逐条跳过
+ * （skipped.jsonl + unconfirmed-list.md，**绝不进 changes.jsonl**）；编辑手改走 human 通道且**不改 confirmState**；
+ * 不覆盖原稿；非 .docx 输入只出勘误表。eng-edit-a 的写回 / 勘误 / 保真模块用动态 import 加载，缺失时只记 problems（不抛）。
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 内置模块。
  */
 import { existsSync, mkdirSync } from 'node:fs'
@@ -37,23 +32,8 @@ export interface ExportFromActionsInput {
   now?: Date
 }
 
-interface TrackedChangeInput {
-  commentId: string
-  blockId: string
-  charStart: number
-  charEnd: number
-  old: string
-  new: string
-  docxParagraph?: number
-}
-
-interface ErrataRow {
-  位置: string
-  原文: string
-  建议: string
-  依据: string
-  级别: string
-}
+type TrackedChangeInput = Pick<ChangeRecord, 'commentId' | 'blockId' | 'charStart' | 'charEnd' | 'old' | 'new' | 'docxParagraph'>
+type ErrataRow = { 位置: string; 原文: string; 建议: string; 依据: string; 级别: string }
 
 /** 被 undo 撤销的 actionId 集合（undo.targetActionId；同 batchId 的整批一并取消）。 */
 function cancelledActionIds(actions: readonly ActionRecord[]): Set<string> {
@@ -287,16 +267,10 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
     problems.push(`sourcePath 不是 .docx（${input.sourcePath}），按口径只出勘误表`)
   }
 
-  const trackedInputs: TrackedChangeInput[] = changes
-    .map(c => ({
-      commentId: c.commentId,
-      blockId: c.blockId,
-      charStart: c.charStart,
-      charEnd: c.charEnd,
-      old: c.old,
-      new: c.new,
-      ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
-    }))
+  const trackedInputs: TrackedChangeInput[] = changes.map(c => ({
+    commentId: c.commentId, blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old: c.old, new: c.new,
+    ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
+  }))
 
   if (modeUsed === 'tracked') {
     const mod = await tryImport<{
@@ -308,7 +282,7 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
       }) => Promise<{ ok: boolean; applied: number; problems: string[] }> | { ok: boolean; applied: number; problems: string[] }
     }>('../edit/docx-track.ts')
     const outPath = join(outDir, `修订_${ts}.docx`)
-    if (!mod || typeof mod.exportTrackedDocx !== 'function') {
+    if (typeof mod?.exportTrackedDocx !== 'function') {
       problems.push('edit/docx-track.ts 不可用（缺失或未导出 exportTrackedDocx），未写出修订 docx')
     } else if (!existsSync(input.sourcePath)) {
       problems.push(`原稿不存在：${input.sourcePath}，未写出修订 docx`)
@@ -327,19 +301,13 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
       errataRowsFromChanges?: (changes: ChangeRecord[], opts?: unknown) => ErrataRow[]
     }>('../edit/errata.ts')
     const outPath = join(outDir, `勘误表_${ts}.xlsx`)
-    if (!mod || typeof mod.writeErrataXlsx !== 'function') {
+    if (typeof mod?.writeErrataXlsx !== 'function') {
       problems.push('edit/errata.ts 不可用（缺失或未导出 writeErrataXlsx），未写出勘误表')
     } else {
       try {
         const rows = typeof mod.errataRowsFromChanges === 'function'
           ? mod.errataRowsFromChanges(changes, { mode: modeUsed })
-          : changes.map(c => ({
-              位置: `${c.blockId} [${c.charStart}, ${c.charEnd})`,
-              原文: c.old,
-              建议: c.new,
-              依据: c.basis,
-              级别: c.severity ?? '',
-            }))
+          : changes.map(c => ({ 位置: `${c.blockId} [${c.charStart}, ${c.charEnd})`, 原文: c.old, 建议: c.new, 依据: c.basis, 级别: c.severity ?? '' }))
         await mod.writeErrataXlsx(outPath, rows)
         outputFiles.push(outPath)
       } catch (e) {
