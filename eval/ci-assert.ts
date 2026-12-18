@@ -13,6 +13,8 @@
  *   no-network-in-runtime src/ 下不 import 任何网络客户端库（node:http 仅允许出现在 tools/ 与 src/viewer/server.ts）。
  *   rules-have-tests     16 条 R-* 规则在 tests/rules.test.ts 中都有提及；13 条 F-* 都在 src/mechanical/rules/index.ts 的 FORMAT_RULE_MAP 里。
  *   contracts-frozen     src/contracts.ts 仍导出 SCHEMA_VERSION === 'bookreview/1.7'。
+ *   replay-check-independent  eval/replay-check.ts（有效视图的独立第二实现）去注释后不得 import src/store/* 或 src/fuse/*
+ *                        ——否则「独立复核」退化为与被复核方共享实现，§9.3「独立第二实现」不成立。
  *
  * 用法：`node eval/ci-assert.ts`（打印 JSON 到 stdout；exit 0/1）。
  */
@@ -206,6 +208,33 @@ export function runCiAssert(): CiCheck[] {
       hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
     }
     checks.push({ id: 'contracts-frozen', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- replay-check-independent（rev-b4c 缺陷 2：独立第二实现需自动化守卫）
+  {
+    const hits: string[] = []
+    try {
+      const code = stripComments(readFileSync(join(ROOT, 'eval', 'replay-check.ts'), 'utf8'))
+      // 只允许 node:* 与 src/contracts.ts 的 type-only import
+      const imports = [...code.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!)
+      for (const spec of imports) {
+        if (spec.startsWith('node:')) continue
+        if (spec === '../src/contracts.ts') {
+          // 必须是 type-only：import type { ... } from '../src/contracts.ts'
+          if (!/import\s+type\s*\{[^}]*\}\s*from\s*['"]\.\.\/src\/contracts\.ts['"]/.test(code)) {
+            hits.push(`eval/replay-check.ts 对 contracts.ts 用了值 import（应 type-only）`)
+          }
+          continue
+        }
+        if (spec.includes('/store/') || spec.includes('/fuse/')) hits.push(`eval/replay-check.ts import 了被复核实现：${spec}`)
+        else hits.push(`eval/replay-check.ts import 了非预期模块：${spec}`)
+      }
+      if (imports.length === 0) hits.push('eval/replay-check.ts 未解析到任何 import（读文件失败？）')
+      if (/\breplay\s*\(/.test(code) && /from\s+['"][^'"]*store\/effective/.test(code)) hits.push('eval/replay-check.ts 引用了 store/effective 的 replay')
+    } catch (e) {
+      hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+    checks.push({ id: 'replay-check-independent', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
   }
 
   return checks

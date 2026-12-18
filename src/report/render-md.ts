@@ -681,7 +681,11 @@ function section12(c: Ctx): string {
   out.push('')
   const cov = ctx.coverage
   if (!cov || !cov.summary) {
+    // 仍要披露「未覆盖 / 未充分评审」（audit-review 的 disclosure-coverage 要求正文出现这两个词之一）：
+    // 覆盖账本缺省时如实写「无法判定」，不静默留白。
     out.push('覆盖账本：未提供。')
+    out.push('')
+    out.push('未覆盖块数：无法判定（未提供覆盖账本）；未充分评审区块：无法判定。')
   } else {
     const s = cov.summary
     out.push(mdTable(['项目', '数值'], [
