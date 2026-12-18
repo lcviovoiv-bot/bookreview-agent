@@ -110,6 +110,9 @@ function structuralAnchorProblem(c: ReviewComment): string | null {
 function anchorProblems(comments: readonly ReviewComment[], bm?: BookMap): string[] {
   const bad: string[] = []
   for (const c of comments) {
+    // 无锚点 risk 待核（如未审签时政包条目 / 任职链缺口风险）没有可回定位的原文区间：不参与锚点校验（只进待核清单披露）
+    const book0 = (c as { location?: { book?: { blockId?: string } } }).location?.book
+    if (c.actionPolicy === 'risk' && c.triage === 'risk' && (!book0 || !book0.blockId)) continue
     if (bm) {
       const book = (c as { location?: { book?: unknown } }).location?.book as Parameters<typeof verifyLocation>[1] | undefined
       if (!book || !verifyLocation(bm, book)) bad.push(c.commentId)
