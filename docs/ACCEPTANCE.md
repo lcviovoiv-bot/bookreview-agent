@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 792 / pass 792 / fail 0 / skipped 0`（30 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 793 / pass 793 / fail 0 / skipped 0`（30 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
@@ -155,3 +155,24 @@ Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS
 | R-2 | 中 | S2 中止时 `spendReal(0)` 把 S3 的 PARSE_REF HTTP 也算进 `baseCalls`（违反「PARSE_REF 另计」） | 改用 **S2 起点快照**作基准。实测 `realHttp=5 / parseRefCalls=3 / baseCalls=2` |
 | R-3 | 轻 | 正常路径的 client 透明重试在账上不可见（注入 2 次 503 → 真实 122 / 账上 120） | `audit.json` 另记 `realHttpCalls` / `realHttpRetries`；`baseCalls` 保持 `2N+7W+12` 口径，两者并存 |
 | R-4 | 轻 | 区段全部为未覆盖块时仍写「其余为覆盖次数不足」（其余为 0） | 加「全部从未进入任何审读窗口」分支 |
+
+### 7.2 S5 章级归并的独立验收（rev-s5b，PASS）
+
+首轮 rev-s5 因 429 中断无结论；rev-s5b 重派后 **PASS**（无阻断级缺陷），留 2 条 MAJOR + 7 条 MINOR，
+已在 `docs/DECISIONS.md` D-043 全部处理（2 条 MAJOR 修复 + 回归测试，7 条 MINOR 修 1 条、其余记为已知边界）：
+
+| 编号 | 严重度 | 缺陷 | 处理 |
+| --- | --- | --- | --- |
+| R-1 | MAJOR | `--resume` 时**命中检查点**的章被误报为「未完成章级归并」（`loadChapter` 命中未从 `s5Pending` 删除） | 修复 + 回归测试。实测续跑后 `unfinishedMerge=[]`、§12.3 显示「无」 |
+| R-2 | MAJOR | S5 凭证失效路径调用账**重复计**（`spendReal` 与段末 `spend` 各记一次，`baseCalls=117` vs `realHttp=113`） | 修复（`s5Accounted` 标记）+ 回归测试。实测 `113 === 113`、续跑 `9 === 9` |
+| R-3 | MINOR | `merge.ts` 头注释仍是 D-042 之前的口径（与 D-042 矛盾） | 已改写 |
+| R-4 | MINOR | S5 台账增量的 `kind` 恒为 `mechanical`，方案 §6 S5 要求的 `mechanical / interpretive 分列` 在 S5 路径上没有 interpretive | 记为已知偏差（归并产物不带 kind 标注，强造会污染跨章比对分列语义） |
+| R-5 | MINOR | 方案 §6 S5 写了「回写章卡」，实现未碰 `cards/` | 记为已知省略（章卡由 S2 产出、S5 只读不改；改章卡会牵动 S4/S6 上下文与检查点失效） |
+| R-6 | MINOR | D-042 只覆盖路数：merge 的 `evidence` 仍参与 `clusterHasReproducibleEvidence`、其 `suggestedSeverity` 仍参与 `strongestClaim` | 记为已知边界（merge 的 evidence 是对 S4 已有证据的引用，回定位闸门保证 quote 逐字来自原文） |
+| R-7 | 观察 | S5 可产出 S4 没有的新候选（merge-only 簇 `passes:0 / advice`） | 记为已知语义偏差（不违红线 1，`suggestedEdit` 已剥） |
+| R-8 | MINOR | 「本章无窗口 → 不发 S5」判据用**计划窗口**而非**已评审窗口** | 记为已知边界（当前 S4 只整体 break，不会误发；若将来支持单窗跳过需改传 `windowKeysReviewed`） |
+| R-9 | 轻微 | 无窗口的章仍落 `chapter-review/<id>.json`（`calls:0 / windows:[]`）；arm A 留空目录 | 记为观察项（§12.3 有披露） |
+
+**rev-s5b 独立复现的关键结论**：D-042 门槛**没有被放宽**（3 路真独立 S4 仍 `error / multi_pass / passes:3`；merge-only 簇 `passes:0`；2 路 S4 + 2 路 merge 仍 `passes:2`）；
+S5 无红线级越界（不会把没跑 S5 的章报成已完成——401 / 触顶 / 本章无窗口三种情况都进 `unfinishedMergeChapters` 并在 §12.3 披露；
+不会绕过 B 类确认闸门——注入的替换文本在全部 5 个产物里 0 次出现、`actionPolicy=advice`）。

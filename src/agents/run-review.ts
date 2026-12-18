@@ -757,6 +757,8 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   const unfinishedMergeChapters: string[] = []
   /** 本次真正归并完成的章（命中检查点或跑完）；未完成的章按它判定（与窗口的 R-1 同口径） */
   const mergeChaptersDone = new Set<string>()
+  /** true = S5 的调用已由 spendReal 记过账（凭证失效路径），S5 段末尾不再重复 spend（rev-s5b R-2） */
+  let s5Accounted = false
   let mergeCalls = 0
   let mergeRetries = 0
   if (arm === 'B') {
@@ -812,6 +814,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
             if (!hit.hit) return null
             skipped += 1
             mergeChaptersDone.add(chapterId)
+            // 命中的章必须同步从 s5Pending 里删（rev-s5b R-1）：
+            // 否则 --resume 会把「已完成并命中检查点」的章误报成未完成。
+            const at = s5Pending.indexOf(chapterId)
+            if (at >= 0) s5Pending.splice(at, 1)
             return hit.value as import('./merge.ts').ChapterMergeResult
           },
           saveChapter: (chapterId, result) => {
@@ -835,16 +841,21 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
           warnings.push(`S5 章级归并：${mr.failed.length} 章失败（${mr.failed.join('、')}），这些章的候选按 S4 原样进裁决`)
         }
         // 未完成 = 失败 + 仍未落检查点的（本次真正归并完成的已在 mergeChaptersDone）
-        for (const cid of s5Pending) if (!unfinishedMergeChapters.includes(cid)) unfinishedMergeChapters.push(cid)
+        for (const cid of s5Pending) {
+          if (!mergeChaptersDone.has(cid) && !unfinishedMergeChapters.includes(cid)) unfinishedMergeChapters.push(cid)
+        }
       } catch (e) {
         // 凭证失效：**已完成的章照常落产物与检查点**（--resume 只补未完成的），
         // 未完成的章记入 unfinishedMergeChapters。runChapterMerge 抛出时已完成章的结果在
         // `mergePartial` 里（下方 try 之前已挂上 onChapter 回调）。
         if (!isAuthError(e)) throw e
         authAbort('S5')
-        // 凭证失效前已发出的 S5 调用要如实记账（不能因为抛错就报 0）
+        // 凭证失效前已发出的 S5 调用要如实记账（不能因为抛错就报 0）。
+        // `spendReal` 已按真实 HTTP 增量计入 baseCalls；置 `s5Accounted` 防止 S5 段末尾再 spend 一次
+        // （rev-s5b R-2：实测 audit.baseCalls 虚高 4）。
         mergeCalls = Math.max(0, llm.stats.calls - callsBeforeS5)
         spendReal(callsBeforeS5)
+        s5Accounted = true
         // 已完成的章已通过 onChapter 落盘；rejected 汇总也要落
         if (allRejected.length > 0) {
           writeJson(join(outDir, 'chapter-review', 'rejected.json'), { schema: 'bookreview/chapter-rejected/1', rejected: allRejected })
@@ -859,7 +870,8 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
         }
       }
     }
-    if (mergeCalls > 0) spend({ calls: mergeCalls, retries: mergeRetries })
+    // 正常路径按 agent 层口径记账；凭证失效路径已由 spendReal 记过（s5Accounted），不再重复
+    if (mergeCalls > 0 && !s5Accounted) spend({ calls: mergeCalls, retries: mergeRetries })
   }
 
   // ---- S6 全书 9 通道（arm B） ----

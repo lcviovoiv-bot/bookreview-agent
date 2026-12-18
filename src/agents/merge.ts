@@ -14,11 +14,12 @@
  *    避免把 LLM 归并产物升级为可执行修改，撞红线 1）。
  * 2. **不吞凭证失效**：`isAuthError` 原样上抛，由 `run-review` 中止整轮（与 S4/S6 同口径）。
  * 3. **失败不阻断**：单章失败只记 warning + 该章 `failed`；调用数照记（调用账可复算）。
- * 4. **path 命名**：`chapter:<chapterId>:merge`——fuse 的 `pathLabel` 取末段 `merge`，
- *    会被当作**独立一路**计入 `pathsYes`。这意味着 S5 归并出的候选若与 S4 某路同锚点，
- *    会让该锚点的路数 +1，可能把原本「2 路 + 可复现证据」推到「≥3 路」而升 BLOCKER/CRITICAL。
- *    这是方案 §7.1 硬规则的自然结果（≥3 路同锚点 + 可复现证据 → 升级），不是绕过——
- *    但**只有真正独立的一路才该计数**，所以 S5 只在模型**确实产出了候选**时才贡献路数。
+ * 4. **path 命名**：`chapter:<chapterId>:merge`——fuse 的 `pathLabel` 取末段 `merge`。
+ *    **D-042 已定口径**：归并是对本章 S4 候选的**再陈述**，不是又一路独立审读，故
+ *    `passes` / `agreed` / 「≥3 路」升级判定**只数独立路**（fuse 的 `isRestatementLabel('merge')`），
+ *    `pathsYes` 仍保留 `merge` 留痕可核。实测：2 路 S4 + 1 路 merge → `suspected / single_pass / passes:2`。
+ *    注意：merge 候选的 `evidence` 仍参与 `clusterHasReproducibleEvidence`（可复现证据那一半），
+ *    且其 `suggestedSeverity` 仍参与 `strongestClaim`——这两条**未**按再陈述排除（见 D-043）。
  *
  * ## 产出
  *   `chapter-review/<chapterId>.json`：{ chapterId, title, calls, retries, failed, candidateCount,

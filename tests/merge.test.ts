@@ -254,6 +254,59 @@ test('run-review 集成：rejected.json 汇总落盘 + 章评落盘（方案 §6
   }
 })
 
+test('run-review 集成：401 中断 → --resume 命中的章不得误报为未完成（rev-s5b R-1）；账实相符（R-2）', async () => {
+  const { runReview } = await import('../src/agents/run-review.ts')
+  const { LlmClient } = await import('../src/llm/index.ts')
+  const mock = await startMockDsapi({ port: 0, quiet: true } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-s5-resume-'))
+  const out = join(dir, 'out')
+  try {
+    let n = 0
+    let failAt = 112   // S2 25 + S4 84 = 109；第 112 次落在 S5 第 3 章内部
+    const mk = () => new LlmClient({
+      baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1,
+      fetchImpl: (async (u: string, init: unknown) => {
+        n += 1
+        if (n > failAt) return new Response('{"error":"unauthorized"}', { status: 401 })
+        return (globalThis.fetch as unknown as (a: string, b: unknown) => Promise<Response>)(u, init)
+      }) as never,
+    })
+
+    const r1 = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: out, baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm: mk(),
+    })
+    assert.equal(r1.authAborted, true)
+    assert.equal(r1.unfinishedMergeChapters?.length, 9, '首次：9 章未归并')
+    assert.ok((r1.mergeCalls ?? 0) > 0, '凭证失效前已发出的 S5 调用要如实记账')
+    // R-2：S5 凭证失效路径不得重复记账（baseCalls + retryCalls == 真实 HTTP）
+    const a1 = JSON.parse(readFileSync(join(out, 'audit.json'), 'utf8')) as { calls: { baseCalls: number; retryCalls: number }; realHttpCalls?: number }
+    assert.equal(a1.calls.baseCalls + a1.calls.retryCalls, a1.realHttpCalls,
+      `账实须相符（baseCalls ${a1.calls.baseCalls} + retryCalls ${a1.calls.retryCalls} vs realHttp ${a1.realHttpCalls}）`)
+
+    // 修复凭证后 --resume：只补未完成的 9 章；**命中的 3 章不得被误报为未完成**（R-1）
+    n = 0
+    failAt = Number.MAX_SAFE_INTEGER
+    const r2 = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: out, baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', resume: true, llm: mk(),
+    })
+    assert.equal(r2.authAborted, false)
+    assert.equal(r2.mergeCalls, 9, '续跑只补未完成的 9 章（命中的 3 章不发调用）')
+    assert.deepEqual(r2.unfinishedMergeChapters ?? [], [], '命中的章不得误报为未完成')
+    const files = readdirSync(join(out, 'chapter-review')).filter((f) => f.endsWith('.json'))
+    assert.equal(files.length, 12, '12 章都有产物')
+    const md = readFileSync(join(out, 'report.md'), 'utf8')
+    const sec = md.slice(md.indexOf('### 12.3'), md.indexOf('### 12.4'))
+    assert.ok(/未完成章级归并（S5） \| 无/.test(sec), '§12.3 须显示「无」')
+    const a2 = JSON.parse(readFileSync(join(out, 'audit.json'), 'utf8')) as { calls: { baseCalls: number; retryCalls: number }; realHttpCalls?: number }
+    assert.equal(a2.calls.baseCalls + a2.calls.retryCalls, a2.realHttpCalls, '续跑后账实相符')
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('chapterIdOfBlock：按块查章；查不到退回前缀', () => {
   const bm = mkBm()
   assert.equal(chapterIdOfBlock(bm, 'ch01.b001'), 'ch01')
