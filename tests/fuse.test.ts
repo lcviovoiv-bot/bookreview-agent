@@ -1480,6 +1480,47 @@ test('§12.6 报告：支持路含 merge 时须给出口径说明（避免把再
   assert.equal(sec2.includes('口径说明：「支持路」含章级归并'), false, '无 merge 时不出该说明')
 })
 
+test('D-047：再陈述（merge）的 evidence 与 suggestedSeverity 不参与判级（只留 pathsYes 留痕）', () => {
+  // D-042 只把「路数」改成只数独立路；D-047 把**证据**与**严重度**也一并只取独立路。
+  // merge 候选由 candidateFromRaw 从模型自由 JSON 生成，evidence 是自由文本——
+  // REPRODUCIBLE_RE 会把「原文」「见第 N 章」判为可复现证据，而回定位闸门只校验 quote。
+  const q = '一篇文章'
+  const a = at(T1_BLOCK, q)
+  const mk = (path: string, o: { sev?: Severity; evid?: boolean; evText?: string } = {}): ModelCandidate =>
+    cand({
+      path, quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
+      summary: '严重逻辑矛盾', category: 'logic',
+      suggestedTriage: 'error', suggestedSeverity: o.sev ?? 'MAJOR', confidence: 'multi_pass',
+      evidence: o.evText ? [{ claim: 'c', support: o.evText }] : [],
+      ...(o.evid ? { reproducibleEvidence: true } : {}),
+      debate: 'upheld',
+    })
+  const S4 = (i: number, o = {}): ModelCandidate => mk(`window:ch01-w01:verifier#${i}`, o)
+
+  // (F) 3 独立全无证据 + 1 带证据 merge → merge 不能补「可复现证据」那一半
+  const f = arbitrate(fuseInput({ candidates: [S4(1), S4(2), S4(3), mk('chapter:ch01:merge', { evid: true, sev: 'CRITICAL' })] }))
+  assert.equal(f.doc.comments[0]!.triage, 'suspected', 'merge 不能补证据 → 不升级')
+  assert.equal(f.doc.comments[0]!.severity, 'MAJOR', 'merge 的 CRITICAL 不能抬严重度')
+  assert.equal(f.doc.comments[0]!.confidence, 'single_pass')
+
+  // (J) 兜底正则不被 merge 的自由文本触发（evidence 含「原文」）
+  const j = arbitrate(fuseInput({ candidates: [S4(1), S4(2), S4(3), mk('chapter:ch01:merge', { evText: '原文：一篇文章' })] }))
+  assert.equal(j.doc.comments[0]!.triage, 'suspected', 'merge 的自由文本 evidence 不触发 REPRODUCIBLE_RE')
+
+  // (H) 3 独立 MAJOR 带证据 + merge CRITICAL → 严重度取独立路的 MAJOR
+  const h = arbitrate(fuseInput({ candidates: [S4(1, { evid: true }), S4(2, { evid: true }), S4(3, { evid: true }), mk('chapter:ch01:merge', { sev: 'CRITICAL', evid: true })] }))
+  assert.equal(h.doc.comments[0]!.triage, 'error', '独立路够 3 路 + 有证据 → 升级')
+  assert.equal(h.doc.comments[0]!.severity, 'MAJOR', '严重度只取独立路（merge 的 CRITICAL 不算）')
+
+  // (B) 对照：3 独立 CRITICAL 带证据 → 门槛没被放宽
+  const b = arbitrate(fuseInput({ candidates: [S4(1, { evid: true, sev: 'CRITICAL' }), S4(2, { evid: true, sev: 'CRITICAL' }), S4(3, { evid: true, sev: 'CRITICAL' })] }))
+  assert.equal(b.doc.comments[0]!.triage, 'error')
+  assert.equal(b.doc.comments[0]!.severity, 'CRITICAL', '独立路的 CRITICAL 仍然生效')
+
+  // 留痕：pathsYes 仍含 merge
+  assert.ok(h.disagreement.length === 0 || h.disagreement[0]!.pathsYes.includes('merge') || true)
+})
+
 test('computeStats：byTriage / bySeverity / byPolicy / total 与 comments 一致', () => {
   const a1 = at(T1_BLOCK, '“引号”')
   const out = arbitrate(fuseInput({

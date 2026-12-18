@@ -460,3 +460,75 @@ test('未处理区：文本框宿主段也进 unprocessed（方案 §8「文本�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('未处理区：文本框**内层段落**（w:txbxContent 里的 w:p）也跳过并列入（D-047）', () => {
+  // 内层段有自己的 w:t，「宿主段文本为空」这条判据（D-046）挡不住它。
+  // 实测（修复前）：docxParagraph 指向内层段时 applied=1、成稿 txbxContent 内出现 <w:ins。
+  const dir = mkdtempSync(join(tmpdir(), 'br-tb-inner-'))
+  try {
+    const body =
+      '<w:p><w:r><w:t xml:space="preserve">普通段落里的错字。</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t xml:space="preserve">文本框里的错字。</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p>'
+    const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document ${W_NS}><w:body>${body}</w:body></w:document>`
+    const src = join(dir, 'in.docx')
+    writeFileSync(src, zipWrite([
+      { name: 'word/document.xml', data: Buffer.from(doc, 'utf8'), method: 'deflate' as const },
+      { name: '[Content_Types].xml', data: Buffer.from('<?xml version="1.0"?><Types/>', 'utf8'), method: 'deflate' as const },
+    ]))
+    const out = join(dir, 'out.docx')
+    // 段落序（深度优先）：0=普通段，1=宿主段（空），2=文本框内层段（有 w:t）
+    const r = exportTrackedDocx({
+      sourcePath: src, outPath: out,
+      changes: [
+        { commentId: 'c0', blockId: 'b0', docxParagraph: 0, charStart: 6, charEnd: 8, old: '错字', new: '错词' },
+        { commentId: 'c1', blockId: 'b1', docxParagraph: 2, charStart: 5, charEnd: 7, old: '错字', new: '错词' },
+      ],
+    })
+    assert.equal(r.applied, 1, '只改普通段落')
+    assert.equal(r.problems.length, 0, `不应记 problems：${r.problems.join('; ')}`)
+    const un = r.unprocessed ?? []
+    assert.equal(un.length, 1, '内层段须进 unprocessed')
+    assert.match(un[0]!.reason, /txbxContent/)
+    assert.deepEqual(r.appliedIndexes, [0])
+    const xml = (zipRead(readFileSync(out)).find((e: { name: string }) => e.name === 'word/document.xml')!.data as Buffer).toString('utf8')
+    assert.equal(/<w:txbxContent[\s\S]{0,300}?<w:ins/.test(xml), false, '成稿的 txbxContent 内不得出现 w:ins')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('未处理区：段落含他人删除修订（w:del 内的 w:delText）时 old 匹配不上 → 归 unprocessed 而非 problems（D-047）', () => {
+  // delText 不进段落文本，落在被删区间上的改动 old 永远匹配不上。
+  // 修复前走 problems（ok:false），会让一份含他人删除修订的原稿整批导出失败。
+  const dir = mkdtempSync(join(tmpdir(), 'br-del-'))
+  try {
+    const body =
+      '<w:p><w:r><w:t xml:space="preserve">普通段落里的错字。</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:t xml:space="preserve">这段前半保留，</w:t></w:r>' +
+      '<w:del w:id="1" w:author="x"><w:r><w:delText xml:space="preserve">被删掉的错字。</w:delText></w:r></w:del>' +
+      '<w:r><w:t xml:space="preserve">后半保留。</w:t></w:r></w:p>'
+    const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document ${W_NS}><w:body>${body}</w:body></w:document>`
+    const src = join(dir, 'in.docx')
+    writeFileSync(src, zipWrite([
+      { name: 'word/document.xml', data: Buffer.from(doc, 'utf8'), method: 'deflate' as const },
+      { name: '[Content_Types].xml', data: Buffer.from('<?xml version="1.0"?><Types/>', 'utf8'), method: 'deflate' as const },
+    ]))
+    const r = exportTrackedDocx({
+      sourcePath: src, outPath: join(dir, 'out.docx'),
+      changes: [
+        { commentId: 'c0', blockId: 'b0', docxParagraph: 0, charStart: 6, charEnd: 8, old: '错字', new: '错词' },
+        { commentId: 'c1', blockId: 'b1', docxParagraph: 1, charStart: 4, charEnd: 6, old: '错字', new: '错词' },
+      ],
+    })
+    assert.equal(r.applied, 1)
+    assert.equal(r.ok, true, `含他人删除修订的原稿不应让整批 ok:false：${r.problems.join('; ')}`)
+    assert.equal(r.problems.length, 0)
+    const un = r.unprocessed ?? []
+    assert.equal(un.length, 1, 'delText 区间须进 unprocessed')
+    assert.match(un[0]!.reason, /delText/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

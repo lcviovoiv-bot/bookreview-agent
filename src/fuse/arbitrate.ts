@@ -776,12 +776,28 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
   const labels = uniq(models.map(c => pathLabel(c.path)))
   /** 独立审读路数：排除 S5 再陈述（见 isRestatementLabel） */
   const independent = labels.filter(l => !isRestatementLabel(l))
-  const reproducible = clusterHasReproducibleEvidence(models)
+  /**
+   * **独立路候选**（排除 path 末段为 `merge` 的再陈述）。
+   *
+   * D-042 只把「路数」改成只数独立路；这里把**证据**与**严重度**也一并只取独立路
+   * （rev-b4-recheck3 缺陷 1）：merge 候选由 `candidateFromRaw` 从模型自由 JSON 生成，
+   * `evidence` 是自由文本——`REPRODUCIBLE_RE` 会把「原文」「见第 N 章」这类字样判为可复现证据，
+   * 而回定位闸门只保证 `quote` 逐字来自原文、**不校验 evidence**。若不排除，一次非独立归并
+   * 可以同时提供 (a) 升级门槛的「证据」那一半、(b) 最终严重度（strongestClaim）——
+   * 与 D-042 修掉的「凭空造出第三路」是同一类问题（换成了证据/严重度两半）。
+   *
+   * `pathsYes` / `evidence` 展示仍保留 merge（留痕可核），只是不参与**判级**。
+   */
+  const independentModels = models.filter(c => !isRestatementLabel(pathLabel(c.path)))
+  /** 判级用的候选集合：有独立路时只用独立路；纯再陈述簇（merge-only）退化为全部候选 */
+  const judged = independentModels.length > 0 ? independentModels : models
+  const reproducible = clusterHasReproducibleEvidence(judged)
   const unadjudicated = models.some(c => c.debate === 'unadjudicated')
   const adviceOnly = models.every(c => c.suggestedTriage === 'hint' || c.suggestedSeverity === 'SUGGESTION')
-  const claimedSevere = models.some(c => c.suggestedSeverity === 'BLOCKER' || c.suggestedSeverity === 'CRITICAL')
+  // 判级只认独立路的声称严重度（merge 的 CRITICAL 不能单独把 MAJOR 抬成 CRITICAL）
+  const claimedSevere = judged.some(c => c.suggestedSeverity === 'BLOCKER' || c.suggestedSeverity === 'CRITICAL')
 
-  const sorted = models.slice().sort((a, b) => {
+  const sorted = judged.slice().sort((a, b) => {
     const sa = severityRank(isSeverityValue(a.suggestedSeverity) ? a.suggestedSeverity : 'MAJOR')
     const sb = severityRank(isSeverityValue(b.suggestedSeverity) ? b.suggestedSeverity : 'MAJOR')
     if (sa !== sb) return sa - sb

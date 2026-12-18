@@ -228,8 +228,19 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     if (afterBlockText.slice(after.charStart, after.charEnd) !== after.text) {
       throw bad('EDIT_MISMATCH', 'after.text 与改后块文本不一致')
     }
+    // `after` 偏移必须**就是这次编辑的落点**（rev-b4-recheck3 缺陷 5）：
+    // 改后块里 `after.text` 可能出现在别处（重复文本），只校验「slice 等于 after.text」会放行
+    // 把锚点记到未改动文本上的 edit。要求 after.charStart === before.charStart 且
+    // after.charEnd === before.charStart + after.text.length。
+    if (after.charStart !== before.charStart || after.charEnd !== before.charStart + after.text.length) {
+      throw bad('EDIT_MISMATCH', `after 偏移必须是本次编辑的落点（期望 ${before.charStart}..${before.charStart + after.text.length}，实际 ${after.charStart}..${after.charEnd}）`)
+    }
     const input = actionInputFrom({ ...body, action: 'edit' })
-    if (input.offsetsAfter === undefined) {
+    // **始终由服务端重算 `offsetsAfter`**（rev-b4-recheck3 缺陷 4）：客户端自带的值一律忽略。
+    // 原先「客户端传了就采信」——攻击面/误操作面：客户端可把无关条目的偏移置 `null`（→ 被标 stale）
+    // 或写成任意值直接落盘，而服务端不校验。UI（render.ts）一直在传该字段，
+    // 所以「服务端补算」分支在正常路径下其实是死代码；改成始终重算后它成为唯一路径。
+    {
       const cid = typeof body.commentId === 'string' ? body.commentId : undefined
       const others: OffsetComment[] = state.effective.comments
         .filter(c => c.commentId !== cid && workLocOf(c)?.blockId === anchor.blockId)

@@ -462,3 +462,56 @@ test('缺少 review.json / bookmap.json → BrError', async () => {
   writeFileSync(join(dir, 'review.json'), '{}', 'utf8')
   await assert.rejects(() => createViewerServer({ outDir: dir }), (e: any) => e.code === 'NO_BOOKMAP')
 })
+
+test('/api/edit：客户端自带的 offsetsAfter 一律忽略（服务端始终重算）+ after 偏移必须绑定落点（D-047）', async () => {
+  // 缺陷 4：客户端可把无关条目置 null（→ 被标 stale）或把偏移写成任意值直接落盘。
+  // 缺陷 5：after.text 在改后块里可能出现在别处（重复文本），只校验 slice 会放行「锚点记到未改动文本」。
+  const dir = makeOutDir()
+  const srv = await createViewerServer({ outDir: dir })
+  try {
+    const st = await get(srv, '/api/state')
+    const eff = st.json.effective as EffectiveDocument
+    const first = eff.comments[0]!
+    const loc = first.location!.book!
+    const block = JSON.parse(readFileSync(join(dir, 'bookmap.json'), 'utf8')) as BookMap
+    const text = block.blocks.find((b) => b.blockId === loc.blockId)!.text
+    const before = text.slice(loc.charStart, loc.charEnd)
+    const anchor = { blockId: loc.blockId, charStart: loc.charStart, charEnd: loc.charEnd, quoteSelector: loc.quoteSelector }
+
+    // 缺陷 5：after 偏移不在落点 → EDIT_MISMATCH
+    const bad5 = await post(srv, '/api/edit', {
+      commentId: first.commentId, anchor,
+      before: { blockId: loc.blockId, charStart: loc.charStart, charEnd: loc.charEnd, text: before },
+      after: { blockId: loc.blockId, charStart: 0, charEnd: before.length, text: before },
+    })
+    assert.equal(bad5.status, 400, `after 偏移不在落点应被拒：${JSON.stringify(bad5.json)}`)
+    assert.equal((bad5.json as { error?: { code?: string } }).error?.code, 'EDIT_MISMATCH')
+    assert.equal(lines(join(dir, 'actions.jsonl')), 0, '被拒的 edit 不落盘')
+
+    // 缺陷 4：客户端带恶意 offsetsAfter（把别人置 null、把自己挪到 0..2）→ 服务端覆盖
+    const other = eff.comments[1]
+    const evil: Record<string, unknown> = { [first.commentId]: { blockId: loc.blockId, charStart: 0, charEnd: 2 } }
+    if (other) evil[other.commentId] = null
+    const ok = await post(srv, '/api/edit', {
+      commentId: first.commentId, anchor,
+      before: { blockId: loc.blockId, charStart: loc.charStart, charEnd: loc.charEnd, text: before },
+      after: { blockId: loc.blockId, charStart: loc.charStart, charEnd: loc.charStart + before.length, text: before },
+      offsetsAfter: evil,
+    })
+    assert.equal(ok.status, 200, JSON.stringify(ok.json))
+    const rec = JSON.parse(readFileSync(join(dir, 'actions.jsonl'), 'utf8').trim().split('\n').pop()!) as { offsetsAfter?: Record<string, { charStart: number } | null> }
+    // 服务端重算：恶意值不生效（要么没有该键，要么是算出来的合法值）
+    if (rec.offsetsAfter && first.commentId in rec.offsetsAfter) {
+      const v = rec.offsetsAfter[first.commentId]
+      assert.notEqual(v, null)
+      assert.notDeepEqual(v, { blockId: loc.blockId, charStart: 0, charEnd: 2 }, '恶意偏移不得落盘')
+    }
+    const eff2 = JSON.parse(readFileSync(join(dir, 'review.effective.json'), 'utf8')) as EffectiveDocument
+    if (other) {
+      const o = eff2.comments.find((c) => c.commentId === other.commentId)!
+      assert.notEqual(o.editorState, 'stale', '恶意的 null 不得把无关条目标成 stale')
+    }
+  } finally {
+    await srv.close()
+  }
+})

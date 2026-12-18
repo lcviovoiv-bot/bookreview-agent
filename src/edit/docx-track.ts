@@ -138,7 +138,7 @@ function hasAncestorLocal(els: El[], j: number, stop: number, locals: string[]):
 // ------------------------------------------------------------------ 段落 / 文本 run
 
 interface Seg { tIdx: number; rIdx: number; text: string; pStart: number; pEnd: number; protected: boolean; why: string }
-interface Para { start: number; end: number; text: string; segs: Seg[]; hasField: boolean }
+interface Para { start: number; end: number; text: string; segs: Seg[]; hasField: boolean; inTextbox: boolean; hasDeletion: boolean }
 
 /** 已有修订容器 / 域代码容器：落在其中的文本**不得再写**（会产出嵌套 w:ins / w:del）。 */
 const PROTECTED_ANCESTORS = ['ins', 'del', 'moveFrom', 'moveTo', 'fldSimple']
@@ -159,6 +159,20 @@ function collectParagraphs(xml: string, els: El[]): Para[] {
     const segs: Seg[] = []
     let text = ''
     let hasField = false
+    // 该 w:p 自身是否位于文本框内（祖先链含 w:txbxContent）。
+    // 方案 §8「文本框默认跳过并列入未处理区」：文本框**内层段落**有自己的 w:t，
+    // 「宿主段文本为空」这条判据挡不住它（rev-b4-recheck3 缺陷 2）——
+    // 实测 docxParagraph 指向内层段时改动会被写进 w:txbxContent。
+    const inTextbox = hasAncestorLocal(els, i, -1, ['txbxContent'])
+    // 该段是否含**他人已删除的修订**（w:del 内的 w:delText）：delText 不进段落文本，
+    // 故落在被删区间上的改动 old 永远匹配不上 → 必须归「未处理区」而非 problems
+    // （rev-b4-recheck3 缺陷 3：否则含他人删除修订的原稿会让整批 ok:false）。
+    // （`hasAncestorLocal` 从 els[i].parent 往上走，故这里传 -1 = 一路走到根）
+    let hasDeletion = false
+    for (let j = i + 1; j < els.length && els[j]!.start < p.end; j++) {
+      const t = els[j]!
+      if (t.local === 'delText' || (t.local === 'del' && t.parent === i)) { hasDeletion = true; break }
+    }
     for (let j = i + 1; j < els.length && els[j]!.start < p.end; j++) {
       const t = els[j]!
       if (t.local === 'instrText' || t.local === 'fldChar') hasField = true
@@ -173,7 +187,7 @@ function collectParagraphs(xml: string, els: El[]): Para[] {
       segs.push({ tIdx: j, rIdx: t.parent, text: s, pStart: text.length, pEnd: text.length + s.length, protected: isProtected, why })
       text += s
     }
-    out.push({ start: p.start, end: p.end, text, segs, hasField })
+    out.push({ start: p.start, end: p.end, text, segs, hasField, inTextbox, hasDeletion })
   }
   return out
 }
@@ -316,6 +330,11 @@ export function exportTrackedDocx(input: {
       unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框宿主段 / 空段（无可写文本）' })
       return
     }
+    // 文本框**内层段落**（w:txbxContent 里的 w:p）：方案 §8 要求跳过并列入未处理区
+    if (paras0[pi]!.inTextbox) {
+      unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框（w:txbxContent 内层段落）' })
+      return
+    }
     pending.push({ c, i, pi, delta: 0 })
   })
 
@@ -374,7 +393,13 @@ export function exportTrackedDocx(input: {
         if (para.text.slice(a, b) !== c.old) {
           const lead = para.text.length - para.text.trimStart().length
           if (lead > 0 && para.text.slice(a + lead, b + lead) === c.old) { a += lead; b += lead }
-          else { bad(`old 与段落文本不匹配（期望 "${c.old}"，实际 "${para.text.slice(a, b)}"）`); continue }
+          else if (para.hasDeletion) {
+            // 该段含他人已删除的修订（w:del 内的 w:delText 不进段落文本）：old 永远匹配不上。
+            // 归「未处理区」而非 problems（方案 §8；rev-b4-recheck3 缺陷 3）——
+            // 否则一份含他人删除修订的原稿会让整批导出 ok:false，而它其实是可预期的跳过。
+            unprocessed.push({ index: w.i, blockId: c.blockId, reason: '已有删除修订区（w:del 内的 w:delText 不进段落文本）' })
+            continue
+          } else { bad(`old 与段落文本不匹配（期望 "${c.old}"，实际 "${para.text.slice(a, b)}"）`); continue }
         }
         // 可恢复冲突（同段重叠 / 同一 run）：本趟让给已规划的改动，下一趟在切分后的 XML 上重试。
         // 纯插入（a === b）按「点」判触碰：落在某 run 的边界上也算触碰该 run —— 否则两条改动会各自
