@@ -1,0 +1,293 @@
+/**
+ * src/llm/json-repair.ts —— 容错 JSON 抽取与修复（零依赖，纯函数）。
+ *
+ * 导出口径（CONTRACTS §5）：
+ *   extractJson(text): unknown | null   只做「抽取 + 严格 JSON.parse」：
+ *                                       整段 / ``` 围栏内 / 前后废话剥离（平衡括号扫描）。
+ *   repairJson(text): string | null     抽取后做常见修复，返回一个可被 JSON.parse 的字符串：
+ *                                       尾逗号、单引号串、未加引号的键、// 与 /* *\/ 注释、
+ *                                       Python 字面量（True/False/None）、弯引号、截断补全（容错解析后重序列化）。
+ *   追加（非契约必需）：parseJsonLoose(text)、jsonCandidates(text)、stripFences(text)。
+ *
+ * 边界：只修「语法形态」，不改语义与数值；找不到任何 JSON 候选返回 null（不抛）。
+ * 修复走「容错解析 → JSON.stringify」：未闭合的字符串 / 括号 / 截到一半的成员会被补全或丢弃。
+ */
+
+export interface LooseParse { value: unknown; repaired: boolean }
+
+function stripBom(s: string): string {
+  return s.replace(/^\uFEFF/, '').replace(/^\u200B+/, '')
+}
+
+function isWs(c: string): boolean {
+  return c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\u00a0' || c === '\u3000' || c === '\uFEFF' || c === '\u200B'
+}
+
+/** 取 ``` 围栏内的内容（含未闭合的围栏：取到文本末尾）。 */
+export function stripFences(text: string): string[] {
+  const out: string[] = []
+  const re = /```[^\n`]*\r?\n?([\s\S]*?)```/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) out.push(m[1] ?? '')
+  // 未闭合围栏（截断的输出）：把已闭合围栏挖掉后再找一次 ```
+  const rest = text.replace(re, ' ')
+  const open = /```[^\n`]*\r?\n?([\s\S]*)$/.exec(rest)
+  if (open && (open[1] ?? '').trim() !== '') out.push(open[1] ?? '')
+  return out
+}
+
+interface Balanced { text: string; end: number }
+
+/** 从 start（'{' 或 '['）起做字符串感知的平衡括号扫描；不闭合返回 null。 */
+function balancedAt(s: string, start: number): Balanced | null {
+  const open = s[start]
+  if (open !== '{' && open !== '[') return null
+  let depth = 0
+  let inStr: string | null = null
+  let esc = false
+  for (let i = start; i < s.length; i++) {
+    const c = s[i]!
+    if (inStr !== null) {
+      if (esc) { esc = false; continue }
+      if (c === '\\') { esc = true; continue }
+      if (c === inStr) inStr = null
+      continue
+    }
+    if (c === '"') { inStr = '"'; continue }
+    if (c === '“') { inStr = '”'; continue }
+    if (c === '\'' && (i === start || /[{,\[:]\s*$/.test(s.slice(Math.max(0, i - 8), i)))) { inStr = '\''; continue }
+    if (c === '{' || c === '[') depth++
+    else if (c === '}' || c === ']') {
+      depth--
+      if (depth <= 0) return { text: s.slice(start, i + 1), end: i + 1 }
+    }
+  }
+  return null
+}
+
+/** 文本里所有平衡的 {...} / [...] 片段（按出现顺序）；不闭合的尾部片段也作为「截断候选」给出。 */
+function bracketsIn(s: string): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < s.length) {
+    const c = s[i]!
+    if (c === '{' || c === '[') {
+      const b = balancedAt(s, i)
+      if (b) { out.push(b.text); i = b.end; continue }
+      out.push(s.slice(i)) // 截断候选
+      break
+    }
+    i++
+  }
+  return out
+}
+
+/** 候选 JSON 子串（按「最可能」顺序：整段 → 围栏内 → 平衡括号片段 → 截断尾部）。去重。 */
+export function jsonCandidates(text: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const add = (raw: string): void => {
+    const t = raw.trim()
+    if (!t || seen.has(t)) return
+    seen.add(t)
+    out.push(t)
+  }
+  const clean = stripBom(text)
+  add(clean)
+  for (const f of stripFences(clean)) {
+    add(f)
+    for (const b of bracketsIn(f)) add(b)
+  }
+  for (const b of bracketsIn(clean)) add(b)
+  return out
+}
+
+/** 围栏抽取 / 前后废话剥离 → 严格解析。失败返回 null。 */
+export function extractJson(text: string): unknown | null {
+  if (typeof text !== 'string' || text.trim() === '') return null
+  for (const c of jsonCandidates(text)) {
+    try { return JSON.parse(c) as unknown } catch { /* next candidate */ }
+  }
+  return null
+}
+
+// ------------------------------------------------------------------ tolerant parser
+
+interface PState { s: string; i: number }
+
+function pSkipWs(st: PState): void {
+  const s = st.s
+  for (;;) {
+    while (st.i < s.length && isWs(s[st.i]!)) st.i++
+    if (s.startsWith('//', st.i)) {
+      const nl = s.indexOf('\n', st.i)
+      st.i = nl < 0 ? s.length : nl + 1
+      continue
+    }
+    if (s.startsWith('/*', st.i)) {
+      const e = s.indexOf('*/', st.i + 2)
+      st.i = e < 0 ? s.length : e + 2
+      continue
+    }
+    break
+  }
+}
+
+function pString(st: PState): string {
+  const s = st.s
+  const open = s[st.i]!
+  const close = open === '“' ? '”' : open === '‘' ? '’' : open
+  st.i++
+  let out = ''
+  while (st.i < s.length) {
+    const c = s[st.i]!
+    if (c === close) { st.i++; return out }
+    if (c === '\\') {
+      const n = s[st.i + 1]
+      if (n === undefined) { st.i = s.length; return out }
+      if (n === 'n') { out += '\n'; st.i += 2; continue }
+      if (n === 't') { out += '\t'; st.i += 2; continue }
+      if (n === 'r') { out += '\r'; st.i += 2; continue }
+      if (n === 'b') { out += '\b'; st.i += 2; continue }
+      if (n === 'f') { out += '\f'; st.i += 2; continue }
+      if (n === 'u') {
+        const hex = s.slice(st.i + 2, st.i + 6)
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) { out += String.fromCharCode(parseInt(hex, 16)); st.i += 6 }
+        else { out += 'u'; st.i += 2 }
+        continue
+      }
+      out += n
+      st.i += 2
+      continue
+    }
+    out += c
+    st.i++
+  }
+  return out
+}
+
+const NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/
+
+function pWord(st: PState): unknown {
+  const s = st.s
+  const start = st.i
+  while (st.i < s.length && !isWs(s[st.i]!) && !',:]}'.includes(s[st.i]!)) st.i++
+  const w = s.slice(start, st.i)
+  if (w === 'true' || w === 'True' || w === 'TRUE') return true
+  if (w === 'false' || w === 'False' || w === 'FALSE') return false
+  if (w === 'null' || w === 'None' || w === 'nil' || w === 'undefined' || w === 'NULL' || w === '') return null
+  if (NUM_RE.test(w)) return Number(w)
+  return w // 裸字符串（宽松）
+}
+
+function pValue(st: PState): unknown {
+  pSkipWs(st)
+  const s = st.s
+  if (st.i >= s.length) return null
+  const c = s[st.i]!
+  if (c === '{') return pObject(st)
+  if (c === '[') return pArray(st)
+  if (c === '"' || c === "'" || c === '“' || c === '‘') return pString(st)
+  if (c === '-' || c === '+' || (c >= '0' && c <= '9') || c === '.') {
+    const m = NUM_RE.exec(s.slice(st.i, st.i + 64))
+    if (m) {
+      const n = Number(m[0])
+      if (Number.isFinite(n)) { st.i += m[0].length; return n }
+    }
+  }
+  return pWord(st)
+}
+
+function pObject(st: PState): Record<string, unknown> {
+  const s = st.s
+  const obj: Record<string, unknown> = {}
+  st.i++ // '{'
+  while (st.i < s.length) {
+    const guard = st.i
+    pSkipWs(st)
+    if (st.i >= s.length) break
+    const c = s[st.i]!
+    if (c === '}') { st.i++; break }
+    if (c === ',') { st.i++; continue }
+    let key = ''
+    if (c === '"' || c === "'" || c === '“' || c === '‘') key = pString(st)
+    else {
+      const ks = st.i
+      while (st.i < s.length && !isWs(s[st.i]!) && s[st.i] !== ':' && s[st.i] !== '}' && s[st.i] !== ',') st.i++
+      key = s.slice(ks, st.i)
+    }
+    pSkipWs(st)
+    if (st.i < s.length && s[st.i] === ':') {
+      st.i++
+      pSkipWs(st)
+      if (st.i >= s.length) { obj[key] = null; break }
+      const nxt = s[st.i]!
+      obj[key] = nxt === '}' || nxt === ',' ? null : pValue(st)
+    }
+    if (st.i === guard) st.i++ // 保证前进（畸形输入）
+  }
+  return obj
+}
+
+function pArray(st: PState): unknown[] {
+  const s = st.s
+  const arr: unknown[] = []
+  st.i++ // '['
+  while (st.i < s.length) {
+    const guard = st.i
+    pSkipWs(st)
+    if (st.i >= s.length) break
+    const c = s[st.i]!
+    if (c === ']') { st.i++; break }
+    if (c === ',') { st.i++; continue }
+    arr.push(pValue(st))
+    if (st.i === guard) st.i++
+  }
+  return arr
+}
+
+function tolerantParse(src: string): unknown {
+  const st: PState = { s: src, i: 0 }
+  pSkipWs(st)
+  if (st.i >= src.length) return undefined
+  return pValue(st)
+}
+
+/**
+ * 常见 JSON 形态修复 → 返回可 JSON.parse 的字符串；不可修复返回 null。
+ * 修复范围：围栏/废话剥离、尾逗号、单引号串、未加引号的键、注释、Python 字面量、弯引号、截断补全。
+ */
+export function repairJson(text: string): string | null {
+  if (typeof text !== 'string' || text.trim() === '') return null
+  const cands = jsonCandidates(text)
+  // 1) 已经严格合法：原样返回（不重序列化，保住数字字面量 / 键序）
+  for (const c of cands) {
+    try { JSON.parse(c); return c } catch { /* next */ }
+  }
+  // 2) 容错解析 → 重序列化（未闭合的字符串/括号/半截成员被补全或丢弃）
+  let fallback: string | null = null
+  for (const c of cands) {
+    if (c[0] !== '{' && c[0] !== '[') continue
+    let v: unknown
+    try { v = tolerantParse(c) } catch { continue }
+    if (v === null || typeof v !== 'object') continue
+    const empty = Array.isArray(v) ? v.length === 0 : Object.keys(v as Record<string, unknown>).length === 0
+    let s: string
+    try { s = JSON.stringify(v) } catch { continue }
+    try { JSON.parse(s) } catch { continue }
+    if (empty) { if (fallback === null) fallback = s; continue }
+    return s
+  }
+  return fallback
+}
+
+/** 严格抽取失败后走 repairJson；仍失败返回 null。repaired=true 表示来自修复。 */
+export function parseJsonLoose(text: string): LooseParse | null {
+  if (typeof text !== 'string' || text.trim() === '') return null
+  for (const c of jsonCandidates(text)) {
+    try { return { value: JSON.parse(c) as unknown, repaired: false } } catch { /* next */ }
+  }
+  const r = repairJson(text)
+  if (r === null) return null
+  try { return { value: JSON.parse(r) as unknown, repaired: true } } catch { return null }
+}

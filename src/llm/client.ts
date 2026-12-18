@@ -1,0 +1,319 @@
+/**
+ * src/llm/client.ts —— OpenAI 兼容 LLM 客户端（零依赖；CONTRACTS §5）。
+ *
+ * 契约（docs/CONTRACTS.md §5）：
+ *   class LlmClient {
+ *     constructor(opts: LlmOptions)
+ *     chat(messages, o?: { temperature?, json?, maxTokens? }): Promise<ChatResult>
+ *     chatJson<T>(messages, o?: { temperature? }): Promise<{ value: T; result: ChatResult }>
+ *     readonly stats: { calls: number; retries: number; reruns: number }
+ *   }
+ *
+ * 行为口径：
+ *  - URL 白名单：只允许 http(s)，且主机（hostname:port）必须等于构造时 baseUrl 的主机；
+ *    其它 URL 一律抛 BrError('LLM_URL_REJECTED')。chat 的 o.url（可选，绝对 URL 或 / 开头路径）也过同一道校验。
+ *  - json 模式：body 带 `response_format: { type: 'json_object' }`；端点回 400 → 去掉 response_format 重试，
+ *    并在本 client 上记住「不支持 json 模式」（后续请求不再发），本次重试记 stats.retries。
+ *  - chatJson：先严格 extractJson（围栏 / 前后废话剥离）；失败走 repairJson；仍失败 → 同一请求重跑，
+ *    最多 2 次（共 3 次尝试），每次重跑记 stats.reruns（并发一条纠偏 user 消息）。
+ *  - finish_reason === 'length' → 续写拼接：把已产出内容作为 assistant 消息回传 + 带末尾 300 字的续写指令，
+ *    最多 4 次（continue.ts 的 CONTINUE_MAX），spliceContinue 做重合去重。续写计入 calls，不计 retries。
+ *  - 超时（AbortController）/ 网络错误 / 429 / 5xx → 重试 maxRetries 次（默认 2），指数退避（retryDelayMs 起）；
+ *    每次重试记 stats.retries。其它 4xx 直接抛 BrError('LLM_HTTP')。
+ *  - stats.calls 每次真实 HTTP 请求 +1（含重试、续写、json 降级）；stats.retries = HTTP 级重试；stats.reruns = json 重跑。
+ *  - 确定性：不带随机数；不写日志到 stdout（warn 走 logger → stderr）。
+ */
+import { BrError, errMsg } from '../util/errors.ts'
+import { logger } from '../util/logger.ts'
+import type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats } from './types.ts'
+import { CONTINUE_MAX, buildContinueMessages, spliceContinue } from './continue.ts'
+import { parseJsonLoose, extractJson, repairJson } from './json-repair.ts'
+
+export type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats }
+
+export const DEFAULT_TIMEOUT_MS = 180_000
+export const DEFAULT_MAX_RETRIES = 2
+export const DEFAULT_RETRY_DELAY_MS = 400
+
+export interface ChatOpts {
+  temperature?: number
+  json?: boolean
+  maxTokens?: number
+  /** 可选：绝对 URL 或 / 开头路径（仍受主机白名单约束）；缺省 = {baseUrl}/chat/completions */
+  url?: string
+}
+
+export interface ChatJsonOpts {
+  temperature?: number
+  maxTokens?: number
+  url?: string
+}
+
+function stripTrailingSlash(s: string): string {
+  return s.replace(/\/+$/, '')
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599)
+}
+
+interface RawReply { status: number; text: string }
+
+interface ChoiceResult {
+  content: string
+  reasoningContent?: string
+  finishReason?: string
+  usage?: ChatUsage
+}
+
+/** 从 /chat/completions 响应体里取 choices[0] 的消息。宽容兼容 OpenAI 变体（content 为分段数组等）。 */
+export function pickChoice(json: unknown): ChoiceResult | null {
+  if (!json || typeof json !== 'object') return null
+  const choices = (json as { choices?: unknown }).choices
+  if (!Array.isArray(choices) || choices.length === 0) return null
+  const c0 = choices[0] as Record<string, unknown>
+  const msg = (c0.message ?? {}) as Record<string, unknown>
+  let content = ''
+  const raw = msg.content
+  if (typeof raw === 'string') content = raw
+  else if (Array.isArray(raw)) {
+    for (const part of raw) {
+      if (typeof part === 'string') content += part
+      else if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') content += (part as { text: string }).text
+    }
+  }
+  const reasoningContent = typeof msg.reasoning_content === 'string' ? msg.reasoning_content
+    : typeof msg.reasoning === 'string' ? msg.reasoning : undefined
+  const finishReason = typeof c0.finish_reason === 'string' ? c0.finish_reason : undefined
+  const u = (json as { usage?: unknown }).usage
+  let usage: ChatUsage | undefined
+  if (u && typeof u === 'object') {
+    const ur = u as Record<string, unknown>
+    usage = {
+      promptTokens: typeof ur.prompt_tokens === 'number' ? ur.prompt_tokens : undefined,
+      completionTokens: typeof ur.completion_tokens === 'number' ? ur.completion_tokens : undefined,
+    }
+    if (usage.promptTokens === undefined && usage.completionTokens === undefined) usage = undefined
+  }
+  return { content, reasoningContent, finishReason, usage }
+}
+
+export class LlmClient {
+  readonly stats: LlmStats = { calls: 0, retries: 0, reruns: 0 }
+  /** 端点是否接受 response_format（json 模式）；收到一次 400 后置 false（本 client 粘性记忆）。 */
+  jsonModeSupported = true
+
+  private readonly base: URL
+  private readonly baseUrl: string
+  private readonly model: string
+  private readonly apiKey: string | undefined
+  private readonly timeoutMs: number
+  private readonly maxRetries: number
+  private readonly retryDelayMs: number
+  private readonly jsonReruns: number
+  private readonly fetchImpl: typeof fetch
+
+  constructor(opts: LlmOptions) {
+    if (!opts || typeof opts.baseUrl !== 'string' || opts.baseUrl.trim() === '') {
+      throw new BrError('LLM_BAD_BASE_URL', 'LlmClient: baseUrl 必填')
+    }
+    let u: URL
+    try { u = new URL(opts.baseUrl) } catch { throw new BrError('LLM_BAD_BASE_URL', `LlmClient: baseUrl 不是合法 URL：${opts.baseUrl}`) }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new BrError('LLM_BAD_BASE_URL', `LlmClient: baseUrl 只允许 http(s)：${opts.baseUrl}`)
+    }
+    this.base = u
+    this.baseUrl = stripTrailingSlash(opts.baseUrl)
+    this.model = opts.model
+    this.apiKey = opts.apiKey
+    this.timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS
+    this.maxRetries = typeof opts.maxRetries === 'number' && opts.maxRetries >= 0 ? Math.floor(opts.maxRetries) : DEFAULT_MAX_RETRIES
+    this.retryDelayMs = typeof opts.retryDelayMs === 'number' && opts.retryDelayMs >= 0 ? opts.retryDelayMs : DEFAULT_RETRY_DELAY_MS
+    this.jsonReruns = typeof opts.jsonReruns === 'number' && opts.jsonReruns >= 0 ? Math.floor(opts.jsonReruns) : 2
+    const f = opts.fetchImpl ?? globalThis.fetch
+    if (typeof f !== 'function') throw new BrError('LLM_NO_FETCH', 'LlmClient: 当前运行时不提供 fetch，且未注入 fetchImpl')
+    this.fetchImpl = f
+  }
+
+  /** 构造时的配置（只读副本，供 doctor / 调用方检查）。 */
+  get config(): { baseUrl: string; model: string; timeoutMs: number; maxRetries: number } {
+    return { baseUrl: this.baseUrl, model: this.model, timeoutMs: this.timeoutMs, maxRetries: this.maxRetries }
+  }
+
+  /**
+   * URL 白名单：只允许 http(s) 且主机（hostname:port）等于构造时 baseUrl 的主机。
+   * 相对路径（/ 开头）按 baseUrl 的 origin 解析。其它一律抛 BrError('LLM_URL_REJECTED')。
+   */
+  guardUrl(input: string | URL): URL {
+    const raw = typeof input === 'string' ? input : input.toString()
+    let u: URL
+    try { u = new URL(raw, this.base) } catch { throw new BrError('LLM_URL_REJECTED', `拒绝访问非法 URL：${raw}`) }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new BrError('LLM_URL_REJECTED', `拒绝访问非 http(s) URL：${raw}`)
+    }
+    if (u.host !== this.base.host) {
+      throw new BrError('LLM_URL_REJECTED', `拒绝访问非配置主机的 URL：${raw}（仅允许 ${this.base.host}）`)
+    }
+    return u
+  }
+
+  /** {baseUrl}/chat/completions 的完整 URL（过白名单）。 */
+  chatUrl(override?: string): URL {
+    if (override !== undefined && override !== '') return this.guardUrl(override)
+    return this.guardUrl(`${this.baseUrl}/chat/completions`)
+  }
+
+  /** 发起一次 HTTP 请求（带超时 + 计数）。不重试；重试逻辑在 requestChat。 */
+  private async postOnce(url: URL, body: unknown): Promise<RawReply> {
+    const ac = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; ac.abort() }, this.timeoutMs)
+    const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' }
+    if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`
+    this.stats.calls++
+    try {
+      const res = await this.fetchImpl(url.toString(), { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal })
+      const text = await res.text()
+      return { status: res.status, text }
+    } catch (e) {
+      if (timedOut) throw new BrError('LLM_TIMEOUT', `LLM 请求超时（${this.timeoutMs}ms）：${url.pathname}`, e)
+      throw new BrError('LLM_NETWORK', `LLM 网络错误：${errMsg(e)}`, e)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * 一次逻辑 chat 请求（含 HTTP 级重试与 json 模式 400 降级）。不含续写。
+   * 返回的 calls = 本次逻辑请求实际发出的 HTTP 数（已含在 stats.calls 里）。
+   */
+  private async requestChat(messages: ChatMessage[], opts: { temperature?: number; json: boolean; maxTokens?: number; url?: URL }): Promise<ChoiceResult & { calls: number }> {
+    const url = opts.url ?? this.chatUrl()
+    const body: Record<string, unknown> = { model: this.model, messages, stream: false }
+    if (typeof opts.temperature === 'number') body.temperature = opts.temperature
+    if (typeof opts.maxTokens === 'number') body.max_tokens = opts.maxTokens
+    if (opts.json && this.jsonModeSupported) body.response_format = { type: 'json_object' }
+    let attempt = 0
+    let calls = 0
+    for (;;) {
+      calls++
+      let reply: RawReply
+      try {
+        reply = await this.postOnce(url, body)
+      } catch (e) {
+        // 超时 / 网络错误：可重试
+        if (attempt < this.maxRetries) {
+          attempt++
+          this.stats.retries++
+          await sleep(this.retryDelayMs * 2 ** (attempt - 1))
+          continue
+        }
+        throw e
+      }
+      if (reply.status >= 200 && reply.status < 300) {
+        let parsed: unknown
+        try { parsed = JSON.parse(reply.text) } catch {
+          throw new BrError('LLM_BAD_RESPONSE', `LLM 响应不是合法 JSON（HTTP ${reply.status}）：${reply.text.slice(0, 200)}`)
+        }
+        const choice = pickChoice(parsed)
+        if (!choice) throw new BrError('LLM_BAD_RESPONSE', `LLM 响应缺少 choices[0]：${reply.text.slice(0, 200)}`)
+        return { ...choice, calls }
+      }
+      // 400 + 带了 response_format → 去 response_format 重试一次，并记住端点不支持 json 模式
+      if (reply.status === 400 && body.response_format !== undefined) {
+        delete body.response_format
+        this.jsonModeSupported = false
+        this.stats.retries++
+        logger.warn(`LLM 端点拒绝 response_format（HTTP 400），已降级为普通 JSON 文本模式重试：${reply.text.slice(0, 160)}`)
+        continue
+      }
+      if (isRetryableStatus(reply.status) && attempt < this.maxRetries) {
+        attempt++
+        this.stats.retries++
+        await sleep(this.retryDelayMs * 2 ** (attempt - 1))
+        continue
+      }
+      throw new BrError('LLM_HTTP', `LLM HTTP ${reply.status}：${reply.text.slice(0, 300)}`)
+    }
+  }
+
+  /**
+   * chat：一次逻辑对话（含 json 降级、HTTP 重试、length 续写拼接）。
+   * 返回 content = 拼接后的全文；calls = 本次发出的 HTTP 请求数；continued = 续写次数（0..4）。
+   */
+  async chat(messages: ChatMessage[], o: ChatOpts = {}): Promise<ChatResult> {
+    if (!Array.isArray(messages) || messages.length === 0) {
+      throw new BrError('LLM_BAD_INPUT', 'chat: messages 不能为空')
+    }
+    const url = this.chatUrl(o.url)
+    let msgs = messages
+    let accumulated = ''
+    let continued = 0
+    let calls = 0
+    let reasoning = ''
+    let finishReason: string | undefined
+    let promptTokens: number | undefined
+    let completionTokens: number | undefined
+    for (;;) {
+      const r = await this.requestChat(msgs, { temperature: o.temperature, json: o.json === true, maxTokens: o.maxTokens, url })
+      calls += r.calls
+      accumulated = continued === 0 ? r.content : spliceContinue(accumulated, r.content)
+      if (r.reasoningContent) reasoning += r.reasoningContent
+      finishReason = r.finishReason
+      if (r.usage) {
+        if (typeof r.usage.promptTokens === 'number') promptTokens = (promptTokens ?? 0) + r.usage.promptTokens
+        if (typeof r.usage.completionTokens === 'number') completionTokens = (completionTokens ?? 0) + r.usage.completionTokens
+      }
+      if (r.finishReason === 'length' && continued < CONTINUE_MAX) {
+        continued++
+        msgs = buildContinueMessages(messages, accumulated, { round: continued, json: o.json === true && this.jsonModeSupported })
+        logger.info(`LLM 输出被长度截断（finish_reason=length），续写第 ${continued}/${CONTINUE_MAX} 次`)
+        continue
+      }
+      break
+    }
+    const usage: ChatUsage | undefined = promptTokens === undefined && completionTokens === undefined
+      ? undefined
+      : { promptTokens, completionTokens }
+    const out: ChatResult = { content: accumulated, finishReason, usage, calls, continued }
+    if (reasoning !== '') out.reasoningContent = reasoning
+    return out
+  }
+
+  /**
+   * chatJson：要求模型输出 JSON。严格抽取（围栏 / 前后废话）→ 失败走 repairJson → 仍失败重跑，
+   * 最多重跑 jsonReruns 次（默认 2，共 3 次尝试）；重跑记 stats.reruns。耗尽后抛 BrError('LLM_JSON_INVALID')。
+   */
+  async chatJson<T = unknown>(messages: ChatMessage[], o: ChatJsonOpts = {}): Promise<{ value: T; result: ChatResult }> {
+    let reruns = 0
+    for (;;) {
+      const attemptMessages: ChatMessage[] = reruns === 0 ? messages : [
+        ...messages,
+        { role: 'user', content: '你上一次的输出无法解析为合法 JSON。请重新输出：只输出一个合法的 JSON 对象（或数组），不要输出 markdown 围栏，不要任何解释文字。' },
+      ]
+      const result = await this.chat(attemptMessages, { temperature: o.temperature, json: true, maxTokens: o.maxTokens, url: o.url })
+      const strict = extractJson(result.content)
+      if (strict !== null) return { value: strict as T, result }
+      const repaired = repairJson(result.content)
+      if (repaired !== null) {
+        try { return { value: JSON.parse(repaired) as T, result } } catch { /* fallthrough: rerun */ }
+      }
+      if (reruns >= this.jsonReruns) {
+        throw new BrError('LLM_JSON_INVALID', `模型输出无法解析为 JSON（已重跑 ${reruns} 次）：${result.content.slice(0, 200)}`)
+      }
+      reruns++
+      this.stats.reruns++
+      logger.warn(`LLM 输出不是合法 JSON，重跑第 ${reruns}/${this.jsonReruns} 次`)
+    }
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise<void>(resolve => setTimeout(resolve, ms))
+}
+
+/** 便捷函数：一次性 chat（不复用 client）。 */
+export async function chatOnce(opts: LlmOptions, messages: ChatMessage[], o: ChatOpts = {}): Promise<ChatResult> {
+  return new LlmClient(opts).chat(messages, o)
+}

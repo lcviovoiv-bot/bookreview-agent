@@ -9,3 +9,4 @@
 - **D-005** | 2026-12-18 | `out/`、`packs/`、`state/` 不入库；`fixtures/` 与 `eval/planted-book/`、`eval/probes/` 入库。 | 方案 §9.1 注明 out/packs/state 不入库；评测夹具必须可复现。 | .gitignore
 - **D-006** | 2026-12-18 | 开发期 devDependencies 安装 `typescript@5.9.3` + `@types/node@24`（仅类型检查，运行时仍零依赖）；门禁 typecheck = `./node_modules/.bin/tsc -p tsconfig.json --noEmit`，用自带 Node 运行 `./node_modules/.bin/tsc`。 | 让「无报错」包含静态类型零错误；不影响产品运行态零依赖。 | package.json、pnpm-lock.yaml、tools/typecheck.ts
 - **D-007** | 2026-12-18 | BookMap 的 bookStart/bookEnd = 全部块 text 按扁平顺序直接拼接（块间无分隔符）的 UTF-16 累积偏移；章标题为空时单章用「正文」、多章用「第N章」。 | 块级定位一律用 blockId + 块内偏移，全书偏移只用于排序/统计；最小可行且确定。 | src/structure/bookmap.ts
+- **D-008** | 2026-12-18 | 台账写盘目录语义：`saveLedger(dir, ledger)` 在 `<dir>` 末段非 `ledger` 时写 `<dir>/ledger/{terms,claims,crossRefs}.json`；`appendEntries(ledger, stage, {terms?, claims?, crossRefs?})` 返回新增数；`crossChapterMismatches` 每章取首个锚点为章代表（同章内不一致归 C2 语义通道）。 | 适配 out/<bookId>/ledger 布局，避免同章误报。 | src/structure/ledger.ts

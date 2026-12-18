@@ -1,0 +1,52 @@
+/**
+ * src/llm/types.ts —— llm 层共享类型（CONTRACTS §5 的 TS 类型真源）。
+ * 契约签名（CONTRACTS §5）：
+ *   LlmOptions, ChatMessage, ChatResult, LlmStats
+ * 追加（只增）：LlmStats = LlmClient['stats'] 的具名类型。
+ */
+
+export interface LlmOptions {
+  baseUrl: string
+  model: string
+  apiKey?: string
+  /** 单次 HTTP 请求超时（ms），默认 120_000 */
+  timeoutMs?: number
+  /** 超时 / 网络错误 / 429 / 5xx 的重试次数（不含首次请求），默认 2 */
+  maxRetries?: number
+  /** 可注入的 fetch（测试 / 代理用）；默认 globalThis.fetch */
+  fetchImpl?: typeof fetch
+  /** 追加可选：HTTP 级重试的退避基数（ms），第 n 次退避 = base * 2^(n-1)；默认 400 */
+  retryDelayMs?: number
+  /** 追加可选：chatJson 解析失败后的重跑次数（默认 2，共 3 次尝试） */
+  jsonReruns?: number
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatUsage {
+  promptTokens?: number
+  completionTokens?: number
+}
+
+export interface ChatResult {
+  content: string
+  reasoningContent?: string
+  finishReason?: string
+  usage?: ChatUsage
+  /** 本次 chat 实际发出的 HTTP 请求数（含重试 / 续写） */
+  calls: number
+  /** 本次 chat 的续写次数（0..4） */
+  continued: number
+}
+
+export interface LlmStats {
+  /** 每次真实 HTTP 请求计 1 次（含重试 / 续写 / 探测） */
+  calls: number
+  /** 重试次数（超时 / 网络错误 / 5xx / 429；不含 json 模式降级与续写） */
+  retries: number
+  /** 重跑次数（json 解析失败后的重试；不含续写） */
+  reruns: number
+}
