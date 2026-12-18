@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 810 / pass 810 / fail 0 / skipped 0`（31 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 819 / pass 819 / fail 0 / skipped 0`（32 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |

@@ -223,11 +223,28 @@ async function cmdServe(a: Args): Promise<number> {
   const outDir = await resolveOutDir(a)
   // viewer 由 B5-02 提供；用运行时路径动态导入（类型在本地声明，避免静态解析未落盘模块）
   const mod = await load<{
-    createViewerServer: (o: { outDir: string; host?: string; port?: number }) => Promise<{ url: string; port: number; close(): Promise<void> }>
+    createViewerServer: (o: {
+      outDir: string; host?: string; port?: number; allowEmpty?: boolean
+      baseUrl?: string; model?: string; apiKey?: string; packsDir?: string
+    }) => Promise<{ url: string; port: number; close(): Promise<void> }>
   }>(pathToFileURL(resolve('src/viewer/index.ts')).href)
   const port = num(a.flags.port)
-  const srv = await mod.createViewerServer({ outDir, host: str(a.flags.host) ?? '127.0.0.1', port })
-  process.stdout.write(`serve: ${srv.url}\n`)
+  const o = commonOpts(a)
+  // `--new`（或该 outDir 还没有 review.json）→ 空目录起服务，浏览器里「上传 → 审阅 → 工作台」。
+  // 不传 `--new` 且目录里已有审阅结果时行为与原来完全一致（直接进工作台）。
+  const { existsSync } = await import('node:fs')
+  const allowEmpty = bool(a.flags.new) || !existsSync(join(outDir, 'review.json'))
+  const srv = await mod.createViewerServer({
+    outDir,
+    host: str(a.flags.host) ?? '127.0.0.1',
+    port,
+    allowEmpty,
+    baseUrl: o.baseUrl,
+    model: o.model,
+    ...(o.apiKey ? { apiKey: o.apiKey } : {}),
+    packsDir: o.packsDir,
+  })
+  process.stdout.write(`serve: ${srv.url}${allowEmpty ? '（新建审阅：浏览器里上传书稿）' : ''}\n`)
   await new Promise<void>((done) => {
     const stop = () => { void srv.close().then(() => done()) }
     process.once('SIGINT', stop)

@@ -12,7 +12,8 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Socket } from 'node:net'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 
 import type { ActionRecord, BookMap, EffectiveDocument, ReviewComment, ReviewDocument, Severity } from '../contracts.ts'
 import { canOverrideSeverity, computeVerdict, defaultConfirmSeverity } from '../fuse/index.ts'
@@ -27,12 +28,34 @@ import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { renderWorkspaceHtml } from './render.ts'
+import { MAX_UPLOAD_BYTES, ReviewJobRunner, UPLOAD_EXTS, expectedCheckpoints, saveUpload } from './upload.ts'
 import type { ViewerState } from './state.ts'
 
-export interface ViewerServerOptions { outDir: string; host?: string; port?: number }
+export interface ViewerServerOptions {
+  outDir: string
+  host?: string
+  port?: number
+  /**
+   * 允许在**没有 review.json / bookmap.json** 的空目录上起服务（浏览器「上传 → 审阅」入口）。
+   * 缺省 false：行为与原来完全一致（缺文件即抛 NO_REVIEW / NO_BOOKMAP）。
+   */
+  allowEmpty?: boolean
+  /**
+   * 上传与审阅作业的工作区（缺省 `<outDir>/.workspace`）。
+   * 上传的原文件落 `<workspace>/uploads/`，审阅产物落 `<workspace>/runs/<bookId>/`。
+   */
+  workspaceDir?: string
+  /** 审阅用的 LLM 端点（缺省读环境变量，与 CLI 的 commonOpts 同口径） */
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+  packsDir?: string
+}
 export interface ViewerServer { url: string; port: number; close(): Promise<void> }
 
 const MAX_BODY = 1024 * 1024
+/** 上传体是 base64（膨胀 4/3）：上限 = MAX_UPLOAD_BYTES × 4/3 + 余量。 */
+const MAX_UPLOAD_BODY = Math.ceil(MAX_UPLOAD_BYTES * 4 / 3) + 64 * 1024
 
 interface FormatState { request?: unknown; plan?: unknown; decisions: unknown[] }
 
@@ -60,14 +83,14 @@ function send(res: ServerResponse, status: number, type: string, body: string): 
 const sendJson = (res: ServerResponse, status: number, v: unknown): void =>
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(v))
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
     req.on('data', (c: Buffer) => {
       size += c.length
-      if (size > MAX_BODY) {
-        reject(new BrError('BODY_TOO_LARGE', '请求体超过 1 MB 上限'))
+      if (size > max) {
+        reject(new BrError('BODY_TOO_LARGE', max === MAX_BODY ? '请求体超过 1 MB 上限' : `上传体超过 ${Math.round(max / 1024 / 1024)} MB 上限`))
         req.destroy()
         return
       }
@@ -78,8 +101,8 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
-async function parseBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const raw = await readBody(req)
+async function parseBody(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
+  const raw = await readBody(req, max)
   if (!raw.trim()) return {}
   let v: unknown
   try {
@@ -119,58 +142,93 @@ function bad(code: string, message: string): BrError {
 }
 
 export async function createViewerServer(opts: ViewerServerOptions): Promise<ViewerServer> {
-  const paths = runPaths(opts.outDir)
-  if (!existsSync(paths.review)) throw new BrError('NO_REVIEW', `缺少 ${OutLayout.review}：${paths.review}`)
-  if (!existsSync(paths.bookmap)) throw new BrError('NO_BOOKMAP', `缺少 ${OutLayout.bookmap}：${paths.bookmap}`)
+  // `paths` 可变：浏览器「上传 → 审阅」完成后要切到新书的产物目录（reloadInto）。
+  // 所有闭包都读这个变量本身（不是快照），故重新赋值对既有路由立即生效。
+  let paths = runPaths(opts.outDir)
+  /** 当前是否已载入一份审阅结果（allowEmpty 模式下起服务时为 false）。 */
+  let loaded = false
 
-  const reviewRaw = readFileSync(paths.review, 'utf8')
   const state: SrvState = {
-    bm: readJson<BookMap>(paths.bookmap),
-    snapshot: readJson<ReviewDocument>(paths.review),
+    bm: null as unknown as BookMap,
+    snapshot: null as unknown as ReviewDocument,
     actions: [],
     effective: null as unknown as EffectiveDocument,
     format: null,
-    reviewSha256: sha256(reviewRaw),
+    reviewSha256: '',
     warning: null,
   }
-  const lenient = readActionsLenient(paths.actions)
-  state.actions = lenient.actions
-  state.warning = lenient.warning // 调用方（run-review / serve）据此把告警记进 meta / audit.json
 
-  const fmt: FormatState = { decisions: [] }
-  let hasFormat = false
-  if (existsSync(paths.formatRequest)) { fmt.request = readJson(paths.formatRequest); hasFormat = true }
-  if (existsSync(paths.formatPlan)) { fmt.plan = readJson(paths.formatPlan); hasFormat = true }
-  if (existsSync(paths.formatDecisions)) { fmt.decisions = readJsonl(paths.formatDecisions); hasFormat = true }
-  state.format = hasFormat ? fmt : null
-  state.effective = replay(state.snapshot, state.actions, REPLAY_OPTS)
+  /**
+   * 从 `dir` 载入（或重新载入）一份审阅结果到 `state`。
+   * 失败时抛 NO_REVIEW / NO_BOOKMAP（与原行为一致），且**不改动**当前 state。
+   */
+  const loadInto = (dir: string): void => {
+    const p = runPaths(dir)
+    if (!existsSync(p.review)) throw new BrError('NO_REVIEW', `缺少 ${OutLayout.review}：${p.review}`)
+    if (!existsSync(p.bookmap)) throw new BrError('NO_BOOKMAP', `缺少 ${OutLayout.bookmap}：${p.bookmap}`)
+    const reviewRaw = readFileSync(p.review, 'utf8')
+    const bm = readJson<BookMap>(p.bookmap)
+    const snapshot = readJson<ReviewDocument>(p.review)
+    const lenient = readActionsLenient(p.actions)
+    const fmt: FormatState = { decisions: [] }
+    let hasFormat = false
+    if (existsSync(p.formatRequest)) { fmt.request = readJson(p.formatRequest); hasFormat = true }
+    if (existsSync(p.formatPlan)) { fmt.plan = readJson(p.formatPlan); hasFormat = true }
+    if (existsSync(p.formatDecisions)) { fmt.decisions = readJsonl(p.formatDecisions); hasFormat = true }
+    // 全部读成功后才切换（避免半载入）
+    paths = p
+    state.bm = bm
+    state.snapshot = snapshot
+    state.actions = lenient.actions
+    state.warning = lenient.warning // 调用方（run-review / serve）据此把告警记进 meta / audit.json
+    state.format = hasFormat ? fmt : null
+    state.reviewSha256 = sha256(reviewRaw)
+    state.effective = replay(state.snapshot, state.actions, REPLAY_OPTS)
+    loaded = true
+  }
+
+  if (opts.allowEmpty === true && !existsSync(paths.review)) {
+    // 空目录起服务：只建目录，等前端上传 + 审阅完成后 reloadInto
+    mkdirSync(opts.outDir, { recursive: true })
+  } else {
+    loadInto(opts.outDir)
+  }
+
+  /** 尚未载入审阅结果时，审校类路由一律 409（前端据此显示「请先上传书稿」）。 */
+  const requireLoaded = (): void => {
+    if (!loaded) throw new BrError('NO_REVIEW', '尚未载入审阅结果：请先上传书稿并发起审阅')
+  }
 
   const viewerState = (): ViewerState => ({
-    bm: state.bm,
-    effective: state.effective,
-    actions: state.actions,
-    bookTitle: state.snapshot.bookTitle ?? state.bm.title ?? '',
-    bookId: state.snapshot.bookId ?? state.bm.bookId ?? '',
-    sourcePath: state.bm.sourcePath,
-    outDir: opts.outDir,
-    format: state.format,
+    // 未载入时 snapshot / bm 是 null 桩：统一给空壳，渲染层据 `loaded` 只出「新建审阅」页签
+    bm: loaded ? state.bm : ({ chapters: [], blocks: [] } as unknown as BookMap),
+    effective: loaded ? state.effective : ({ comments: [] } as unknown as EffectiveDocument),
+    actions: loaded ? state.actions : [],
+    bookTitle: loaded ? (state.snapshot.bookTitle ?? state.bm.title ?? '') : '',
+    bookId: loaded ? (state.snapshot.bookId ?? state.bm.bookId ?? '') : '',
+    sourcePath: loaded ? state.bm.sourcePath : undefined,
+    outDir: paths.root,
+    format: loaded ? state.format : null,
+    loaded,
   })
 
   const meta = () => ({
-    bookId: state.snapshot.bookId,
-    bookTitle: state.snapshot.bookTitle,
-    asOf: state.snapshot.asOf,
-    actionsCount: state.actions.length,
+    loaded,
+    bookId: loaded ? state.snapshot.bookId : null,
+    bookTitle: loaded ? state.snapshot.bookTitle : null,
+    asOf: loaded ? state.snapshot.asOf : null,
+    actionsCount: loaded ? state.actions.length : 0,
     format: {
       hasRequest: state.format?.request != null,
       hasPlan: state.format?.plan != null,
       decisions: state.format?.decisions.length ?? 0,
     },
-    reviewSha256: state.reviewSha256,
+    reviewSha256: loaded ? state.reviewSha256 : null,
     ...(state.warning ? { actionsWarning: state.warning } : {}),
   })
 
   const findComment = (id: unknown): ReviewComment => {
+    requireLoaded()
     const c = state.snapshot.comments.find(x => x.commentId === id)
     if (!c) throw bad('COMMENT_NOT_FOUND', `不存在的 commentId=${String(id)}`)
     return c
@@ -178,6 +236,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
 
   /** 追加一条动作并重放；先干跑（不写盘）校验，通过才落盘。 */
   const applyInput = (input: Record<string, unknown>): { rec: ActionRecord; effective: EffectiveDocument } => {
+    requireLoaded()
     const seq = state.actions.length + 1
     const draft = {
       ...input,
@@ -210,6 +269,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   }
 
   const editInputFrom = (body: Record<string, unknown>): Record<string, unknown> => {
+    requireLoaded()
     const anchor = body.anchor as Record<string, unknown> | undefined
     if (!anchor || typeof anchor.blockId !== 'string' || !anchor.blockId) throw bad('ACTION_INVALID', 'edit 必带 anchor.blockId')
     const block = state.bm.blocks.find(b => b.blockId === anchor.blockId)
@@ -260,8 +320,98 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     return input
   }
 
+  // ---- 浏览器「上传 → 审阅」入口（方案 §8A 未定义，属新增；见 DECISIONS D-049）----
+  const workspaceDir = opts.workspaceDir ?? join(opts.outDir, '.workspace')
+  const jobs = new ReviewJobRunner()
+  const envOr = (name: string, fallback: string): string => {
+    const v = process.env[name]
+    return v && v.trim() ? v : fallback
+  }
+  const llmBaseUrl = opts.baseUrl ?? envOr('BOOKREVIEW_BASE_URL', 'http://127.0.0.1:8000/v1')
+  const llmModel = opts.model ?? envOr('BOOKREVIEW_MODEL', 'dsapi')
+  const llmApiKey = opts.apiKey ?? process.env.BOOKREVIEW_API_KEY
+  const packsDir = opts.packsDir ?? 'packs'
+
+  /** 上传落盘：返回文件元信息（不含路径之外的东西；apiKey 永不出现在响应里）。 */
+  const handleUpload = (body: Record<string, unknown>, res: ServerResponse): void => {
+    const saved = saveUpload(workspaceDir, body.fileName, body.contentBase64)
+    sendJson(res, 200, { ok: true, fileName: saved.fileName, bytes: saved.bytes, sha256: saved.sha256 })
+  }
+
+  /**
+   * 发起审阅：先 `parseDocument` 拿 N / W（算进度分母），再异步跑 `runReview`。
+   * 立刻返回 202 + jobId；前端轮询 `/api/review/status`。
+   */
+  const handleReviewStart = async (body: Record<string, unknown>, res: ServerResponse): Promise<void> => {
+    if (jobs.busy) throw new BrError('JOB_BUSY', '已有审阅在跑，请等它结束')
+    const fileName = typeof body.fileName === 'string' ? basename(body.fileName) : ''
+    if (!fileName) throw new BrError('UPLOAD_BAD_NAME', '缺少 fileName（先调 /api/upload）')
+    const docPath = join(workspaceDir, 'uploads', fileName)
+    if (!existsSync(docPath)) throw new BrError('UPLOAD_NOT_FOUND', `未找到已上传的文件：${fileName}（先调 /api/upload）`)
+    const arm = body.arm === 'A' || body.arm === 'A+' ? body.arm : 'B'
+    const precision = body.precision === 'recall' ? 'recall' : 'accurate'
+    const asOf = typeof body.asOf === 'string' && body.asOf.trim() ? body.asOf.trim() : new Date().toISOString().slice(0, 10)
+    // baseUrl / model 可由前端覆盖（真实 dsapi）；apiKey 只走环境变量，不接受前端传（避免经浏览器泄露）
+    const baseUrl = typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : llmBaseUrl
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : llmModel
+
+    const { parseDocument } = (await import('../doc/index.ts')) as unknown as {
+      parseDocument: (p: string) => Promise<{ blocks: unknown[]; chapters: unknown[] }>
+    }
+    const { buildBookmap } = (await import('../structure/bookmap.ts')) as unknown as {
+      buildBookmap: (d: unknown) => { bookId: string; chapters: unknown[] }
+    }
+    const { sliceWindows } = (await import('../agents/windows.ts')) as unknown as {
+      sliceWindows: (bm: unknown) => unknown[]
+    }
+    const parsed = await parseDocument(docPath)
+    const bm = buildBookmap(parsed)
+    const windows = sliceWindows(bm)
+    const bookId = bm.bookId
+    const outDir = join(workspaceDir, 'runs', bookId)
+    const total = expectedCheckpoints(arm, bm.chapters.length, windows.length)
+
+    const job = jobs.start({
+      docPath, fileName, outDir, bookId,
+      arm: arm as 'A' | 'A+' | 'B', precision: precision as 'accurate' | 'recall', asOf,
+      baseUrl, model,
+      ...(llmApiKey ? { apiKey: llmApiKey } : {}),
+      packsDir,
+      total,
+    })
+    sendJson(res, 202, { ok: true, job })
+  }
+
+  /** 轮询作业状态；`done` 时顺带把服务端切到新书的产物目录（前端刷新即进工作台）。 */
+  const handleReviewStatus = (_body: Record<string, unknown>, res: ServerResponse): void => {
+    const job = jobs.refresh()
+    if (!job) { sendJson(res, 200, { ok: true, job: null }); return }
+    if (job.status === 'done' && !loaded) {
+      try { loadInto(job.outDir) } catch (e) {
+        job.status = 'error'
+        job.error = `审阅完成但产物不可用：${e instanceof Error ? e.message : String(e)}`
+      }
+    } else if (job.status === 'done' && loaded && paths.root !== job.outDir) {
+      // 已有别的书在工作台里：切到刚审完的这本
+      try { loadInto(job.outDir) } catch { /* 保留当前书，前端会看到 job.outDir */ }
+    }
+    sendJson(res, 200, { ok: true, job, loaded, outDir: paths.root })
+  }
+
   const handlePost = async (path: string, body: Record<string, unknown>, res: ServerResponse): Promise<void> => {
     switch (path) {
+      case '/api/upload': {
+        handleUpload(body, res)
+        return
+      }
+      case '/api/review': {
+        await handleReviewStart(body, res)
+        return
+      }
+      case '/api/review/status': {
+        handleReviewStatus(body, res)
+        return
+      }
       case '/api/action': {
         if (typeof body.action !== 'string' || !body.action) throw bad('ACTION_INVALID', 'action 必填')
         // edit 动作必须走 /api/edit 的同一套校验（块原文比对 + 服务端补算 offsetsAfter），
@@ -359,12 +509,22 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       try {
         if (method === 'GET') {
           if (path === '/') { send(res, 200, 'text/html; charset=utf-8', renderWorkspaceHtml(viewerState())); return }
-          if (path === '/api/state') { sendJson(res, 200, { effective: state.effective, actions: state.actions, meta: meta() }); return }
+          if (path === '/api/state') {
+            sendJson(res, 200, {
+              loaded,
+              effective: loaded ? state.effective : null,
+              actions: loaded ? state.actions : [],
+              meta: meta(),
+              upload: { maxBytes: MAX_UPLOAD_BYTES, exts: UPLOAD_EXTS, job: jobs.refresh() },
+            })
+            return
+          }
           send(res, 404, 'application/json; charset=utf-8', errBody('NOT_FOUND'))
           return
         }
         if (method !== 'POST') { send(res, 405, 'application/json; charset=utf-8', errBody('METHOD_NOT_ALLOWED')); return }
-        const body = await parseBody(req)
+        // 上传体是 base64，放宽到 MAX_UPLOAD_BODY；其余端点仍是 1 MB
+        const body = await parseBody(req, path === '/api/upload' ? MAX_UPLOAD_BODY : MAX_BODY)
         await handlePost(path, body, res)
       } catch (e) {
         if (e instanceof BrError) {

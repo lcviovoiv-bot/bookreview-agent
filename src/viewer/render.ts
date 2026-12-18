@@ -123,6 +123,36 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
   ].join('')
 }
 
+/**
+ * 「新建审阅」页签（方案 §8A 未定义，属新增；见 DECISIONS D-049）。
+ *
+ * 只做三件事：选文件 → 选 arm / 精度 / 端点 → 发起。**不显示任何审校按钮**（本页无 severity /
+ * confirmState），唯一写入口是 `POST /api/upload` + `POST /api/review`。
+ * apiKey 只走服务端环境变量，**不提供输入框**（避免经浏览器泄露）。
+ */
+function newTabHtml(): string {
+  return [
+    '<div class="up">',
+    '<div class="up-title">新建审阅</div>',
+    '<div class="up-hint">支持 .docx / .epub / .pdf / .md / .txt，单文件 ≤ 32 MB。审阅在本机跑，不上传到任何外部服务。</div>',
+    '<div class="up-row"><label class="up-file"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt"> 选择书稿</label><span id="up-name" class="small">未选择文件</span></div>',
+    '<div class="up-row">',
+    '<label>臂<select id="up-arm"><option value="B">B 全量（4 路审读 + 辩论 + 9 通道 + 章级归并）</option><option value="A+">A+ 只长尾（PROOF，0 机械层）</option><option value="A">A 只机械层 + K 包（0 次 LLM 调用）</option></select></label>',
+    '<label>精度<select id="up-precision"><option value="accurate">accurate（默认）</option><option value="recall">recall（更全，易多报）</option></select></label>',
+    '<label>评审日<select id="up-asof"><option value="">今天</option><option value="2026-01-20">2026-01-20（评测夹具口径）</option></select></label>',
+    '</div>',
+    '<div class="up-row">',
+    '<label>端点<input type="text" id="up-baseurl" placeholder="缺省读 BOOKREVIEW_BASE_URL" size="28"></label>',
+    '<label>模型<input type="text" id="up-model" placeholder="缺省读 BOOKREVIEW_MODEL" size="16"></label>',
+    '</div>',
+    '<div class="up-row"><button id="up-go" disabled>上传并开始审阅</button><span id="up-msg" class="small"></span></div>',
+    '<div id="up-prog" class="up-prog" hidden><div class="up-bar"><div id="up-fill"></div></div><div id="up-phase" class="small"></div></div>',
+    '<div class="up-note small">API Key 只从服务端环境变量 <code>BOOKREVIEW_API_KEY</code> 读取，不在浏览器里输入。',
+    'B 类条目仍须逐条确认；未确认不会被 <code>fix</code> 执行。</div>',
+    '</div>',
+  ].join('')
+}
+
 function optionsHtml(label: string, key: string, values: string[], text: (v: string) => string): string {
   return `<label>${esc(label)}<select data-filter="${key}"><option value="">全部</option>${values.map(v => `<option value="${esc(v)}">${esc(text(v))}</option>`).join('')}</select></label>`
 }
@@ -186,7 +216,20 @@ const STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
  .empty{padding:var(--sp-4);color:var(--ink-3)}
  .fgroup{padding:6px;border-bottom:1px solid var(--line-2)}
  .fcount{margin:0 var(--sp-3);color:var(--ink-3)}
- #notice{position:fixed;bottom:var(--sp-2);left:var(--sp-2);background:var(--ink);color:var(--paper);padding:6px 10px;border-radius:var(--r-sm);display:none}`
+ #notice{position:fixed;bottom:var(--sp-2);left:var(--sp-2);background:var(--ink);color:var(--paper);padding:6px 10px;border-radius:var(--r-sm);display:none}
+ .up{padding:var(--sp-3);max-width:760px}
+ .up-title{font-size:var(--fs-18);font-weight:var(--fw-medium);margin-bottom:var(--sp-2)}
+ .up-hint{color:var(--ink-3);font-size:var(--fs-12);margin-bottom:var(--sp-3)}
+ .up-row{display:flex;gap:var(--sp-3);align-items:center;flex-wrap:wrap;margin:var(--sp-2) 0}
+ .up-row label{display:flex;gap:var(--sp-1);align-items:center;font-size:var(--fs-12)}
+ .up-row input[type=text]{font:inherit;padding:2px var(--sp-2);border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--paper);color:var(--ink)}
+ .up-file{border:1px dashed var(--border-strong);border-radius:var(--r-sm);padding:var(--sp-2) var(--sp-3);cursor:pointer;background:var(--paper-3)}
+ .up-file input{display:none}
+ .up-err{color:var(--sev-critical)}
+ .up-prog{margin:var(--sp-3) 0}
+ .up-bar{height:var(--sp-2);border:1px solid var(--line);border-radius:var(--r-pill);overflow:hidden;background:var(--paper-3)}
+ #up-fill{height:100%;width:0;background:var(--accent)}
+ .up-note{margin-top:var(--sp-3);color:var(--ink-3)}`
 
 const SCRIPT = `var DATA=JSON.parse(document.getElementById('cua-data').textContent);
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);location.reload()}).catch(function(e){notice(String(e))})}
@@ -201,6 +244,7 @@ document.addEventListener('click',function(e){var b=e.target.closest?e.target.cl
   var t=e.target.closest?e.target.closest('.tabs button'):null;if(t){show(t.dataset.tab);return}
   var m=e.target.closest?e.target.closest('mark'):null;if(m){var c=document.getElementById('card-'+m.dataset.cid);if(c)focusCard(c)}});
 function show(tab){document.getElementById('tab-review').hidden=tab!=='review';document.getElementById('tab-format').hidden=tab!=='format';
+  var tn=document.getElementById('tab-new');if(tn)tn.hidden=tab!=='new';
   [].forEach.call(document.querySelectorAll('.tabs button'),function(b){b.classList.toggle('on',b.dataset.tab===tab)})}
 [].forEach.call(document.querySelectorAll('select[data-filter]'),function(s){s.addEventListener('change',applyFilter)});
 function applyFilter(){var f={};[].forEach.call(document.querySelectorAll('select[data-filter]'),function(s){f[s.dataset.filter]=s.value});
@@ -216,6 +260,48 @@ document.addEventListener('keydown',function(e){var k=e.key;
   else if(k==='x'||k==='X'){var c2=cur();if(c2){var b2=c2.querySelector('button[data-act="dismiss"]');if(b2)send(c2.dataset.cid,'dismiss')}}
   else if(k==='u'||k==='U'){if(DATA.lastActionId)post('/api/undo',{action:'undo',targetActionId:DATA.lastActionId,source:'ui',actor:'editor'})}});
 function structural(){notice('结构级修改请用 Word');return false}
+/* ---- 新建审阅：选文件 → base64 上传 → 发起 → 轮询进度 → 完成后刷新进工作台 ---- */
+(function(){
+  var fi=document.getElementById('up-file'),nm=document.getElementById('up-name'),go=document.getElementById('up-go'),msg=document.getElementById('up-msg');
+  var prog=document.getElementById('up-prog'),fill=document.getElementById('up-fill'),phase=document.getElementById('up-phase');
+  if(!fi)return;
+  function say(t,isErr){msg.textContent=t;msg.className=isErr?'small up-err':'small'}
+  fi.addEventListener('change',function(){var f=fi.files&&fi.files[0];if(!f){nm.textContent='未选择文件';go.disabled=true;return}
+    nm.textContent=f.name+'（'+Math.round(f.size/1024)+' KB）';go.disabled=false;say('')});
+  function b64(f){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1]||'')};r.onerror=function(){rej(new Error('读取文件失败'))};r.readAsDataURL(f)})}
+  function jpost(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));return j})})}
+  go.addEventListener('click',function(){
+    var f=fi.files&&fi.files[0];if(!f)return;
+    go.disabled=true;say('读取文件…');
+    b64(f).then(function(data){
+      say('上传中…');
+      return jpost('/api/upload',{fileName:f.name,contentBase64:data});
+    }).then(function(up){
+      say('已上传 '+up.fileName+'（'+up.bytes+' 字节），发起审阅…');
+      return jpost('/api/review',{fileName:up.fileName,
+        arm:document.getElementById('up-arm').value,
+        precision:document.getElementById('up-precision').value,
+        asOf:document.getElementById('up-asof').value,
+        baseUrl:document.getElementById('up-baseurl').value,
+        model:document.getElementById('up-model').value});
+    }).then(function(r){
+      prog.hidden=false;say('');
+      var job=r.job,total=job.total||0;
+      function tick(){
+        fetch('/api/review/status',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(x){return x.json()}).then(function(s){
+          var j=s.job;if(!j){say('作业丢失',true);return}
+          var pct=total>0?Math.round(100*j.done/total):(j.status==='done'?100:0);
+          fill.style.width=pct+'%';
+          phase.textContent=j.phase+' · '+j.done+'/'+total+(total===0?'（本臂无 LLM 检查点）':'')+' · '+pct+'%';
+          if(j.status==='running'){setTimeout(tick,1200);return}
+          if(j.status==='done'){say('审阅完成，正在进入工作台…');setTimeout(function(){location.reload()},600);return}
+          say('审阅失败：'+(j.error||'未知错误'),true);go.disabled=false;
+        }).catch(function(e){say('轮询失败：'+e.message,true);go.disabled=false});
+      }
+      tick();
+    }).catch(function(e){say(String(e.message||e),true);go.disabled=false;prog.hidden=true});
+  });
+})();
 document.addEventListener('paste',function(e){var t=e.target.closest?e.target.closest('.blk'):null;if(!t)return;
   var txt=(e.clipboardData||window.clipboardData).getData('text');
   if(txt.indexOf('\\n')>=0||txt.indexOf('\\t')>=0||/<[a-z]/i.test(txt)){e.preventDefault();structural()}});
@@ -237,6 +323,8 @@ document.addEventListener('input',function(e){var t=e.target.closest?e.target.cl
 
 /** 渲染整页 HTML（单文件、离线可用）。 */
 export function renderWorkspaceHtml(state: ViewerState): string {
+  // 未载入（服务起在空目录上）：默认打开「新建审阅」页签，审校/格式页签内容为空
+  const loaded = state.loaded !== false
   const c = counts(state)
   const panes = paneBlocks(state)
   const unlocatable = panes.unlocatable
@@ -278,18 +366,21 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 </head>
 <body>
 <header>
-<span class="title">《${esc(state.bookTitle)}》</span>
-<span class="counts">已处理 ${c.handled} / 待处理 ${c.open} / 待核 ${c.risk}</span>
+<span class="title">${loaded ? `《${esc(state.bookTitle)}》` : 'bookreview · 新建审阅'}</span>
+<span class="counts">${loaded ? `已处理 ${c.handled} / 待处理 ${c.open} / 待核 ${c.risk}` : '尚未载入审阅结果'}</span>
 <span class="filters">${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>
-<span class="tabs"><button data-tab="review" class="on">审校</button><button data-tab="format">格式调整</button></span>
+<span class="tabs"><button data-tab="review"${loaded ? ' class="on"' : ''}>审校</button><button data-tab="format">格式调整</button><button data-tab="new"${loaded ? '' : ' class="on"'}>新建审阅</button></span>
 <button id="batch">批量修改 (${batchIds.length})</button>
-<span class="note">B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code>${unlocatable > 0 ? ` · <b>未定位 ${unlocatable} 条</b>（偏移不合法，右栏可见但无法标黄）` : ''}</span>
+<span class="note">${loaded
+    ? `B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code>${unlocatable > 0 ? ` · <b>未定位 ${unlocatable} 条</b>（偏移不合法，右栏可见但无法标黄）` : ''}`
+    : '上传书稿并发起审阅后，这里会显示审校双栏'}</span>
 </header>
 <main>
 <section id="left" aria-label="原稿">${left}</section>
 <section id="right" aria-label="问题">
-<div id="tab-review">${cards}</div>
+<div id="tab-review"${loaded ? '' : ' hidden'}>${cards}</div>
 <div id="tab-format" hidden>${formatTabHtml(state)}</div>
+<div id="tab-new"${loaded ? ' hidden' : ''}>${newTabHtml()}</div>
 </section>
 </main>
 <div id="notice"></div>

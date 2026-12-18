@@ -18,6 +18,11 @@ export interface ViewerState {
   sourcePath?: string
   outDir?: string
   format?: { request?: unknown; plan?: unknown; decisions?: unknown[] } | null
+  /**
+   * 是否已载入一份审阅结果。`false` = 服务起在空目录上（浏览器「上传 → 审阅」入口），
+   * 此时 `bm` / `effective` 是空桩，渲染只出「新建审阅」页签，不出审校双栏。
+   */
+  loaded?: boolean
 }
 
 export type CommentFilter = { chapterId?: string; triage?: string; severity?: string; category?: string }

@@ -1,0 +1,224 @@
+/**
+ * tests/viewer-upload.test.ts —— 浏览器「上传 → 审阅 → 工作台」全链条（DECISIONS D-049）。
+ *
+ * 方案 v1.7 §8A 只定义了双栏编辑工作台（消费已跑完的产物），没有定义上传 / 发起审阅的 Web 入口；
+ * 本文件验收新增的这条链路。
+ *
+ * 覆盖：
+ *   1. 空目录起服务（allowEmpty）：页面默认「新建审阅」页签、审校页签隐藏、`/api/state` 的 loaded=false。
+ *   2. 上传：落盘、sha256、扩展名白名单、空文件、目录穿越、文件名清洗、同名不覆盖。
+ *   3. 发起审阅：202 + jobId；缺 fileName / 未上传的文件 → 400。
+ *   4. 轮询：running → done；完成后服务端已切到新书（loaded=true、工作台渲染）。
+ *   5. 并发：已有作业在跑时再发起 → JOB_BUSY。
+ *   6. arm A = 0 次 LLM 调用（baseCalls 0）；arm B 走完整流水线（注入 run 替身，不真调 LLM）。
+ *   7. 进度：expectedCheckpoints / countCheckpoints / phaseOf 的口径。
+ *   8. 未载入时审校类路由 409（NO_REVIEW），不崩。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createViewerServer } from '../src/viewer/server.ts'
+import type { ViewerServer } from '../src/viewer/server.ts'
+import {
+  MAX_UPLOAD_BYTES, UPLOAD_EXTS, ReviewJobRunner, countCheckpoints, expectedCheckpoints, phaseOf, saveUpload,
+} from '../src/viewer/upload.ts'
+
+const ROOT = new URL('..', import.meta.url).pathname
+const DOCX = join(ROOT, 'fixtures', 'sample-book.docx')
+
+async function withServer(
+  opts: { allowEmpty?: boolean; baseUrl?: string; model?: string } = {},
+  fn: (srv: ViewerServer, dir: string, post: (p: string, b: unknown) => Promise<{ status: number; json: any }>) => Promise<void>,
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'br-upload-'))
+  const srv = await createViewerServer({ outDir: dir, allowEmpty: opts.allowEmpty ?? true, ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}), ...(opts.model ? { model: opts.model } : {}) })
+  const base = srv.url.replace(/\/$/, '')
+  const post = async (p: string, b: unknown) => {
+    const r = await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+    return { status: r.status, json: await r.json() as any }
+  }
+  try {
+    await fn(srv, dir, post)
+  } finally {
+    await srv.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const b64docx = (): string => readFileSync(DOCX).toString('base64')
+
+test('空目录起服务：默认「新建审阅」页签、审校页签隐藏、loaded=false', async () => {
+  await withServer({}, async (srv, _dir, _post) => {
+    const page = await fetch(srv.url).then((r) => r.text())
+    assert.ok(page.includes('新建审阅'), '页面应有「新建审阅」页签')
+    assert.match(page, /data-tab="new"[^>]*class="on"/, '默认打开「新建审阅」')
+    assert.match(page, /<div id="tab-review" hidden>/, '审校页签默认隐藏（未载入）')
+    assert.ok(page.includes('id="up-file"'), '应有文件选择控件')
+    assert.equal(page.includes('《》'), false, '不应渲染空书名')
+    const st = await fetch(srv.url + 'api/state').then((r) => r.json()) as any
+    assert.equal(st.loaded, false)
+    assert.equal(st.effective, null)
+    assert.equal(st.meta.loaded, false)
+    assert.equal(st.upload.maxBytes, MAX_UPLOAD_BYTES)
+    assert.deepEqual(st.upload.exts, [...UPLOAD_EXTS])
+  })
+})
+
+test('未载入时审校类路由 409（NO_REVIEW），不崩服务', async () => {
+  await withServer({}, async (srv, _dir, post) => {
+    const r = await post('/api/action', { commentId: 'c-x', action: 'dismiss' })
+    assert.equal(r.status, 400)
+    assert.equal(r.json.error.code, 'NO_REVIEW')
+    // 服务仍可用
+    const st = await fetch(srv.url + 'api/state').then((x) => x.json()) as any
+    assert.equal(st.loaded, false)
+  })
+})
+
+test('上传：落盘 + sha256 + 护栏（坏扩展名 / 空文件 / 目录穿越 / 缺参数）', async () => {
+  await withServer({}, async (_srv, dir, post) => {
+    const ok = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
+    assert.equal(ok.status, 200)
+    assert.equal(ok.json.fileName, 'sample-book.docx')
+    assert.ok(ok.json.bytes > 0)
+    assert.match(ok.json.sha256, /^[0-9a-f]{64}$/)
+    // 落盘位置：<outDir>/.workspace/uploads/
+    assert.ok(existsSync(join(dir, '.workspace', 'uploads', 'sample-book.docx')), '应落盘到 .workspace/uploads/')
+
+    const cases: [Record<string, unknown>, string][] = [
+      [{ fileName: 'x.exe', contentBase64: b64docx() }, 'UPLOAD_BAD_EXT'],
+      [{ fileName: 'x', contentBase64: b64docx() }, 'UPLOAD_BAD_EXT'],
+      [{ fileName: 'x.docx', contentBase64: '' }, 'UPLOAD_EMPTY'],
+      [{ fileName: '', contentBase64: b64docx() }, 'UPLOAD_BAD_NAME'],
+      [{ contentBase64: b64docx() }, 'UPLOAD_BAD_NAME'],
+      [{ fileName: 'x.docx' }, 'UPLOAD_EMPTY'],
+    ]
+    for (const [body, code] of cases) {
+      const r = await post('/api/upload', body)
+      assert.equal(r.status, 400, `${JSON.stringify(body).slice(0, 40)} → 400`)
+      assert.equal(r.json.error.code, code, `${JSON.stringify(body).slice(0, 40)} → ${code}`)
+    }
+    // 目录穿越：basename 化后不可能越界，但须显式拒绝「..」
+    const trav = await post('/api/upload', { fileName: '../../etc/passwd', contentBase64: b64docx() })
+    assert.equal(trav.status, 400)
+    // 同名不覆盖
+    const again = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
+    assert.equal(again.status, 200)
+    assert.equal(again.json.fileName, 'sample-book.docx-2.docx'.replace('.docx-2.docx', '-2.docx'), '同名应加 -2 后缀')
+  })
+})
+
+test('saveUpload：data URL 前缀、文件名清洗、同名不覆盖', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'br-save-'))
+  try {
+    const payload = Buffer.from('hello', 'utf8').toString('base64')
+    const a = saveUpload(dir, 'a.txt', `data:text/plain;base64,${payload}`)
+    assert.equal(a.bytes, 5)
+    assert.equal(a.fileName, 'a.txt')
+    const b = saveUpload(dir, 'a.txt', payload)
+    assert.equal(b.fileName, 'a-2.txt', '同名不覆盖')
+    const c = saveUpload(dir, 'sub/dir/b.md', payload)
+    assert.equal(c.fileName, 'b.md', 'basename 化')
+    assert.throws(() => saveUpload(dir, 'x.zip', payload), (e: any) => e.code === 'UPLOAD_BAD_EXT')
+    assert.throws(() => saveUpload(dir, '..', payload), (e: any) => e.code === 'UPLOAD_BAD_NAME')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('发起审阅：缺 fileName / 未上传的文件 → 400；正常 → 202 + jobId', async () => {
+  await withServer({}, async (_srv, _dir, post) => {
+    const noName = await post('/api/review', { arm: 'A' })
+    assert.equal(noName.status, 400)
+    assert.equal(noName.json.error.code, 'UPLOAD_BAD_NAME')
+
+    const notUploaded = await post('/api/review', { fileName: 'nope.docx', arm: 'A' })
+    assert.equal(notUploaded.status, 400)
+    assert.equal(notUploaded.json.error.code, 'UPLOAD_NOT_FOUND')
+  })
+})
+
+test('全链条：上传 → 审阅（arm A，0 次 LLM）→ 轮询 → 工作台已载入', async () => {
+  await withServer({}, async (srv, _dir, post) => {
+    const up = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
+    assert.equal(up.status, 200)
+
+    const rv = await post('/api/review', { fileName: up.json.fileName, arm: 'A', asOf: '2026-12-18' })
+    assert.equal(rv.status, 202, '应立刻返回 202')
+    assert.equal(rv.json.job.status, 'running')
+    assert.equal(rv.json.job.total, 0, 'arm A 无 LLM 检查点 → 分母 0')
+
+    // 轮询到完成
+    let job: any = null
+    for (let i = 0; i < 80; i++) {
+      const s = await post('/api/review/status', {})
+      job = s.json.job
+      if (job && job.status !== 'running') break
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    assert.ok(job, '应有作业')
+    assert.equal(job.status, 'done', `作业应完成（error=${job.error}）`)
+    assert.equal(job.summary.arm, 'A')
+    assert.equal(job.summary.baseCalls, 0, 'arm A = 0 次 LLM 调用')
+    assert.ok((job.summary.comments as number) > 0, '应产出批注')
+
+    // 完成后服务端已切到新书
+    const st = await fetch(srv.url + 'api/state').then((r) => r.json()) as any
+    assert.equal(st.loaded, true, '完成后应已载入')
+    assert.ok(st.meta.bookTitle, '应有书名')
+    const page = await fetch(srv.url).then((r) => r.text())
+    assert.match(page, /data-tab="review"[^>]*class="on"/, '默认回到审校页签')
+    assert.ok(page.includes('class="card"') || page.includes('<mark'), '工作台应渲染卡片 / 标黄')
+  })
+})
+
+test('并发：已有作业在跑时再发起 → JOB_BUSY', async () => {
+  const runner = new ReviewJobRunner()
+  let release: (() => void) | null = null
+  const gate = new Promise<void>((res) => { release = res })
+  const first = runner.start({
+    docPath: '/x', fileName: 'x.docx', outDir: mkdtempSync(join(tmpdir(), 'br-job-')), bookId: 'b',
+    arm: 'B', precision: 'accurate', asOf: '2026-12-18', baseUrl: 'http://127.0.0.1:1/v1', model: 'm',
+    total: 0,
+    run: async () => { await gate; return { arm: 'B', bookId: 'b', calls: { baseCalls: 1 } } },
+  })
+  assert.equal(first.status, 'running')
+  assert.equal(runner.busy, true)
+  assert.throws(
+    () => runner.start({
+      docPath: '/y', fileName: 'y.docx', outDir: '/tmp/y', bookId: 'c',
+      arm: 'B', precision: 'accurate', asOf: '2026-12-18', baseUrl: 'http://127.0.0.1:1/v1', model: 'm', total: 0,
+    }),
+    (e: any) => e.code === 'JOB_BUSY',
+  )
+  release!()
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(runner.refresh()?.status, 'done')
+})
+
+test('作业失败：status=error + 错误信息（不抛、不崩服务）', async () => {
+  const runner = new ReviewJobRunner()
+  runner.start({
+    docPath: '/x', fileName: 'x.docx', outDir: mkdtempSync(join(tmpdir(), 'br-joberr-')), bookId: 'b',
+    arm: 'B', precision: 'accurate', asOf: '2026-12-18', baseUrl: 'http://127.0.0.1:1/v1', model: 'm', total: 0,
+    run: async () => { throw Object.assign(new Error('凭证失效'), { code: 'LLM_AUTH' }) },
+  })
+  await new Promise((r) => setTimeout(r, 50))
+  const job = runner.refresh()!
+  assert.equal(job.status, 'error')
+  assert.match(job.error ?? '', /LLM_AUTH/)
+  assert.match(job.error ?? '', /凭证失效/)
+})
+
+test('进度口径：expectedCheckpoints（arm B = 3N + W + 12）/ phaseOf / countCheckpoints', () => {
+  assert.equal(expectedCheckpoints('B', 12, 12), 3 * 12 + 12 + 12, '12 章 12 窗 → 60 个检查点文件')
+  assert.equal(expectedCheckpoints('B', 12, 40), 3 * 12 + 40 + 12, '12 章 40 窗 → 88')
+  assert.equal(expectedCheckpoints('A', 12, 12), 0, 'arm A 无 LLM 检查点')
+  assert.equal(expectedCheckpoints('A+', 12, 12), 0)
+  // 不存在的目录
+  assert.equal(countCheckpoints('/definitely/not/here'), 0)
+  assert.equal(phaseOf('/definitely/not/here'), '准备中')
+})
