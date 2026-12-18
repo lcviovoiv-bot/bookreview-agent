@@ -156,6 +156,28 @@ Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS
 | R-3 | 轻 | 正常路径的 client 透明重试在账上不可见（注入 2 次 503 → 真实 122 / 账上 120） | `audit.json` 另记 `realHttpCalls` / `realHttpRetries`；`baseCalls` 保持 `2N+7W+12` 口径，两者并存 |
 | R-4 | 轻 | 区段全部为未覆盖块时仍写「其余为覆盖次数不足」（其余为 0） | 加「全部从未进入任何审读窗口」分支 |
 
+### 7.3 B0-01 LLM 层的补充验收（rev-b0-01c，PASS）
+
+Team 任务板 task-14（`[REVIEW B0-01]`）此前一直 pending，本轮派 rev-b0-01c 验收 → **PASS**（69 + 15 项断言全过）。
+B0-01 早在 `aa6ecb8` 实现并经三轮验收，但此后 `src/llm/client.ts` 被 **D-034** 改过（401/403 → `LLM_AUTH` 不重试 + 粘性 + 鸭子类型），
+而 `tests/llm.test.ts` 的 74 个用例里**零个 auth 相关**——llm 层门禁单独跑时看不到 auth 覆盖。
+
+**独立复现的关键结论**：401/403 → `LLM_AUTH`、`hits=1 / calls=1 / retries=0`（maxRetries=2 也不重试）；粘性后 `hits=0`；
+400/404 → `LLM_HTTP` 且 `authFailed=false`、500 → 照常重试 2 次；`isAuthError` 鸭子类型（纯对象 / null 原型对象认）；
+503 → 401 序列只发 2 次；并发 3 请求（1 个 401、2 个 200）已发出的不被误杀；`chatJson` 不重跑（reruns=0）；
+B0-01 原契约（URL 白名单 0 请求、400 降级粘性、JSON 修复、length 续写去重、3xx 不跟随、重试、stats 并发、doctor 不抛）全部逐条通过。
+
+处理（D-044）：
+
+| 编号 | 严重度 | 缺陷 | 处理 |
+| --- | --- | --- | --- |
+| 1 | 低 | `stats.calls++` 在 `fetchImpl` **之前**递增 → 连接被拒 / DNS 失败（根本没发出 HTTP）也记 1 次，`audit.json.realHttpCalls` 虚高 | 修三态记账：拿到 Response → `calls++`；超时 → `calls++`（已发出）；网络错误 → 不计 calls 记 `failed++`。`LlmStats` 加 `failed`、`audit.json` 加 `realHttpFailed`；2 个既有测试按新语义更新 |
+| 2 | 低 | `guardUrl` 只比 host 不比协议（`http://h.test` 时 `https://h.test/...` 放行） | 记为已知边界（契约原文只要求「http(s) 且主机一致」，不算违约；同主机协议升降级不构成外联风险） |
+| 3 | 观察 | `authFailed` 无复位 API（注入 `o.llm` 复用同一实例时一次 403 让整轮永久失效） | 记为已知边界（D-034 设计取舍；`cli.ts` / `run-review` 每轮 `new LlmClient`，`--resume` 不受影响） |
+
+**补的测试**：`tests/llm-auth.test.ts`（8 例，把 auth 覆盖补到 llm 层）：401/403 不重试 + 粘性、400/404/500/429 不误判、
+鸭子类型、503→401 序列、并发不误杀、`chatJson` 不重跑、D-044 记账口径、3xx 不跟随。
+
 ### 7.2 S5 章级归并的独立验收（rev-s5b，PASS）
 
 首轮 rev-s5 因 429 中断无结论；rev-s5b 重派后 **PASS**（无阻断级缺陷），留 2 条 MAJOR + 7 条 MINOR，

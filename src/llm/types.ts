@@ -49,10 +49,16 @@ export interface ChatResult {
 }
 
 export interface LlmStats {
-  /** 每次真实 HTTP 请求计 1 次（含重试 / 续写 / 探测） */
+  /** 真实发出的 HTTP 请求数——**拿到 Response 才 +1**（含重试 / 续写 / 探测）。连接被拒 / 超时 / DNS 失败不计。 */
   calls: number
   /** 重试次数（超时 / 网络错误 / 5xx / 429；不含 json 模式降级与续写） */
   retries: number
   /** 重跑次数（json 解析失败后的重试；不含续写） */
   reruns: number
+  /**
+   * 未发出 HTTP 的失败次数（连接被拒 / 超时 / DNS 失败 / abort）。
+   * 与 `calls` 分开记（rev-b0-01c 缺陷 1）：原先在 `fetchImpl` 之前就 `calls++`，
+   * 端点不可达也会让 `audit.json.realHttpCalls` 虚高。
+   */
+  failed: number
 }

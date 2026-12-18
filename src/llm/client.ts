@@ -136,7 +136,7 @@ export function pickChoice(json: unknown): ChoiceResult | null {
 }
 
 export class LlmClient {
-  readonly stats: LlmStats = { calls: 0, retries: 0, reruns: 0 }
+  readonly stats: LlmStats = { calls: 0, retries: 0, reruns: 0, failed: 0 }
   /** 端点是否接受 response_format（json 模式）；收到一次 400 后置 false（本 client 粘性记忆）。 */
   jsonModeSupported = true
   /**
@@ -216,17 +216,30 @@ export class LlmClient {
     const timer = setTimeout(() => { timedOut = true; ac.abort() }, this.timeoutMs)
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' }
     if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`
-    this.stats.calls++
+    // 记账口径（rev-b0-01c 缺陷 1）：
+    //   - 拿到 Response      → `calls++`（HTTP 往返完成）
+    //   - 超时（abort）      → `calls++`（请求**已发出**，只是没等到响应）
+    //   - 网络错误（连接被拒 / DNS 失败 / TLS 握手失败）→ **不计 calls**，记 `failed++`（根本没发出 HTTP）
+    // 原先一律在 fetchImpl 之前 `calls++`，端点不可达也会让 `audit.json.realHttpCalls` 虚高。
+    let counted = false
     try {
       // redirect:'manual'（rev-b0-01 #1）：不跟随重定向，避免 302/307 绕过主机白名单
       const res = await this.fetchImpl(url.toString(), { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal, redirect: 'manual' })
       const text = await res.text()
+      this.stats.calls++
+      counted = true
       return { status: res.status, text }
     } catch (e) {
-      if (timedOut) throw new BrError('LLM_TIMEOUT', `LLM 请求超时（${this.timeoutMs}ms）：${url.pathname}`, e)
+      if (timedOut) {
+        // 超时：请求已发出但未收到响应 → 仍算 1 次真实 HTTP
+        this.stats.calls++
+        counted = true
+        throw new BrError('LLM_TIMEOUT', `LLM 请求超时（${this.timeoutMs}ms）：${url.pathname}`, e)
+      }
       throw new BrError('LLM_NETWORK', `LLM 网络错误：${errMsg(e)}`, e)
     } finally {
       clearTimeout(timer)
+      if (!counted) this.stats.failed++
     }
   }
 

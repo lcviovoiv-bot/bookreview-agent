@@ -1146,6 +1146,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     // client 内部的透明重试（503 / 429 / 超时）不在其中——两者都记，便于核对（rev-dr2 R-3）。
     realHttpCalls: llm.stats.calls,
     realHttpRetries: llm.stats.retries,
+    // 未发出 HTTP 的失败次数（连接被拒 / DNS 失败 / TLS 握手失败）。超时**已发出** HTTP 故计 calls。
+    // 与 realHttpCalls 分开记（rev-b0-01c 缺陷 1）：原先 fetchImpl 之前就 calls++，端点不可达会虚高。
+    realHttpFailed: llm.stats.failed,
     refLlmComparisons,
     unfinishedChannels,
     unfinishedWindows,

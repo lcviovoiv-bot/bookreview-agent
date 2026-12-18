@@ -250,7 +250,9 @@ test('client：正常 chat（POST {baseUrl}/chat/completions、鉴权头、温�
     assert.equal(r.calls, 1)
     assert.equal(r.continued, 0)
     assert.deepEqual(r.usage, { promptTokens: 10, completionTokens: 10 })
-    assert.deepEqual(client.stats, { calls: 1, retries: 0, reruns: 0 })
+    // 口径（rev-b0-01c 缺陷 1）：calls = 真实发出的 HTTP（拿到 Response 或超时）；
+    // 连接被拒 / DNS 失败不发 HTTP → 记 failed，不计 calls。
+    assert.deepEqual(client.stats, { calls: 1, retries: 0, reruns: 0, failed: 0 })
 
     assert.equal(stub.requests.length, 1)
     const req = stub.requests[0]!
@@ -531,16 +533,20 @@ test('client：网络错误（fetch 抛 TypeError）重试 maxRetries 次后成�
     const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1, fetchImpl: flaky })
     const r = await client.chat(msgs)
     assert.equal(r.content, 'ok')
-    assert.equal(client.stats.calls, 3)
+    // ECONNREFUSED = 连接被拒，**没有发出 HTTP** → 不计 calls，记 failed（rev-b0-01c 缺陷 1）。
+    // 只有第 3 次（真正拿到 Response）计 1 次 calls。
+    assert.equal(client.stats.calls, 1, '只有真正发出的 HTTP 才计 calls')
+    assert.equal(client.stats.failed, 2, '连接被拒的 2 次记 failed')
     assert.equal(client.stats.retries, 2)
 
     let m = 0
     const dead: typeof fetch = async () => { m++; throw new TypeError('fetch failed: ECONNREFUSED') }
     const c2 = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 1, retryDelayMs: 1, fetchImpl: dead })
     await assertRejectsCode(c2.chat(msgs), 'LLM_NETWORK')
-    assert.equal(c2.stats.calls, 2)
+    assert.equal(c2.stats.calls, 0, '全部连接被拒 → 没有发出任何 HTTP')
+    assert.equal(c2.stats.failed, 2, '2 次尝试都记 failed')
     assert.equal(c2.stats.retries, 1)
-    assert.equal(m, 2)
+    assert.equal(m, 2, '实际尝试次数不变（仍重试 maxRetries 次）')
   })
 })
 
