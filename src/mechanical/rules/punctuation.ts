@@ -66,6 +66,26 @@ function isInchTail(ch: string | undefined): boolean {
   return '，。；：、！？）】》」』”’,.;:!?)]}×'.includes(ch)
 }
 
+/**
+ * Q3：判断 i 处的 `"` 是不是英寸符号（5" / 7"×…），而不是开引号。
+ * 只有「短数字（≤2 位）+ 右邻空白/标点/汉字/×」才算英寸；
+ *  - 4 位年份 / 更长数字（2016"十三五"、2020"十四五"、步骤 1"甲"）→ 不是英寸，走正常开引号状态机；
+ *  - 短数字但下一个 " 之前的内容不含数字（1"甲"、2"乙"）→ 是开引号，不是英寸；
+ *  - 短数字且两引号间含数字（5"和7"、5"×7"）→ 英寸。
+ */
+function looksLikeInch(text: string, i: number): boolean {
+  if (!isDigit(text[i - 1])) return false
+  if (!isInchTail(text[i + 1])) return false
+  let k = i - 1
+  while (k >= 0 && isDigit(text[k]!)) k--
+  const run = i - 1 - k
+  if (run > 2) return false
+  const nextQ = text.indexOf('"', i + 1)
+  if (nextQ < 0) return true
+  const between = text.slice(i + 1, nextQ)
+  return /\d/.test(between)
+}
+
 function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
   const spans = protectedSpans(text)
   const excludeEnglish = params?.excludeEnglishQuotes !== false
@@ -90,8 +110,8 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
       continue
     }
     if (open < 0) {
-      // 无开启引号：前为数字且右邻为空白 / 标点 / 行尾 / 汉字 / 乘号 → 英寸符号 5"，不开引号
-      if (isDigit(text[i - 1]) && isInchTail(text[i + 1])) continue
+      // 无开启引号：只有短数字后的英寸符号（5"、7"×）才跳过；2016"十三五"、1"甲" 按开引号走（Q3）
+      if (looksLikeInch(text, i)) continue
       open = i
       continue
     }
