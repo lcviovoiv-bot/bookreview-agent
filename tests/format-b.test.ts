@@ -251,6 +251,127 @@ test('outputPath === inputPath → BrError FORMAT_OVERWRITE', async () => {
   assert.equal(sha(src), srcSha)
 })
 
+test('同段同 run 多条命中：账本条数 == 成稿 ins/del 数；重跑 applied 0（rev-b5fc D1）', async () => {
+  // b1 = '他说"甲"。'：两条引号都在同一个 w:r 里 → 一趟只能切一条，其余必须在更新后的 XML 上重试
+  const outDir = join(tmp, 'same-run')
+  const fmtDir = join(outDir, 'format')
+  mkdirSync(fmtDir, { recursive: true })
+  const two = [
+    item({ fmtId: 'fmt-q1', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
+    item({ fmtId: 'fmt-q2', blockId: 'b1', charStart: 4, charEnd: 5, old: '"', new: '”' }),
+  ]
+  writeFileSync(join(fmtDir, 'plan.json'), JSON.stringify({ requestId: REQ, sourcePath: src, items: two }, null, 2))
+  writeFileSync(join(fmtDir, 'decisions.jsonl'), two.map((i) => JSON.stringify({ fmtId: i.fmtId, requestId: REQ, decision: 'apply', actor: 'editor', at: '2026-12-18T00:00:00.000Z' })).join('\n') + '\n')
+
+  const r1 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src })
+  assert.equal(r1.ok, true, r1.problems.join('; '))
+  assert.equal(r1.applied, 2)
+  const doc = partOf(r1.outputFile!, 'word/document.xml')
+  const ins = count(doc, '<w:ins ')
+  const del = count(doc, '<w:del ')
+  assert.equal(ins, 2)
+  assert.equal(del, 2)
+  // 账本 == 成稿
+  const ledger = changesOf(outDir)
+  assert.equal(ledger.length, 2)
+  assert.deepEqual(ledger.map((c) => c.fmtId).sort(), ['fmt-q1', 'fmt-q2'])
+  assert.deepEqual(docxParagraphTexts(r1.outputFile!), ['他说“甲”。', '见附录(甲)。'], 'b1 两条引号都已改；b2 未勾选保持原样')
+  for (const c of ledger) assert.equal(typeof c.batchAt, 'string', '每条 change 记 batchAt（供回滚按批标记）')
+  assert.equal(sha(src), srcSha, '原稿不得被改')
+
+  // 幂等：以第一次输出为输入重跑 → applied 0、账本不增
+  const r2 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, inputPath: r1.outputFile!, sourcePath: src })
+  assert.equal(r2.applied, 0)
+  assert.equal(changesOf(outDir).length, 2)
+  assert.match(r2.problems.join('; '), /不匹配/)
+})
+
+test('写回部分失败时账本只记实际写入的条目（账本 == 成稿）', async () => {
+  const outDir = join(tmp, 'partial')
+  const fmtDir = join(outDir, 'format')
+  mkdirSync(fmtDir, { recursive: true })
+  const items = [
+    item({ fmtId: 'fmt-ok', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
+    // docxParagraph 越界 → 写回模块必然跳过
+    item({ fmtId: 'fmt-bad', blockId: 'b2', charStart: 3, charEnd: 4, old: '(', new: '（', docxParagraph: 99 } as Partial<FormatPlanItem> & { fmtId: string; blockId: string }),
+  ]
+  writeFileSync(join(fmtDir, 'plan.json'), JSON.stringify({ requestId: REQ, sourcePath: src, items }, null, 2))
+  writeFileSync(join(fmtDir, 'decisions.jsonl'), items.map((i) => JSON.stringify({ fmtId: i.fmtId, requestId: REQ, decision: 'apply', actor: 'editor', at: '2026-12-18T00:00:00.000Z' })).join('\n') + '\n')
+
+  const r = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src })
+  assert.equal(r.ok, false, '有条目未写入 → ok:false')
+  assert.equal(r.applied, 1)
+  assert.equal(r.skipped, 1, '未写入的条目计入 skipped')
+  assert.match(r.problems.join('; '), /fmt-bad/)
+  const ledger = changesOf(outDir)
+  assert.deepEqual(ledger.map((c) => c.fmtId), ['fmt-ok'], '未写入成稿的条目不得进账本')
+  const doc = partOf(r.outputFile!, 'word/document.xml')
+  assert.equal(count(doc, '<w:ins '), 1)
+  assert.equal(count(doc, '<w:del '), 1)
+  assert.equal(recordsOf(outDir)[0]!.applied, 1)
+  assert.equal(recordsOf(outDir)[0]!.skipped, 1)
+})
+
+test('同 requestId 多批：回滚只标记最近一批（rev-b5fc D2）', async () => {
+  const outDir = join(tmp, 'batches')
+  const fmtDir = join(outDir, 'format')
+  mkdirSync(fmtDir, { recursive: true })
+  const items = [
+    item({ fmtId: 'fmt-b1a', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
+    item({ fmtId: 'fmt-b1b', blockId: 'b1', charStart: 4, charEnd: 5, old: '"', new: '”' }),
+    item({ fmtId: 'fmt-b2a', ruleId: 'F-BRACKET-HALF2FULL', blockId: 'b2', charStart: 3, charEnd: 4, old: '(', new: '（' }),
+  ]
+  writeFileSync(join(fmtDir, 'plan.json'), JSON.stringify({ requestId: REQ, sourcePath: src, items }, null, 2))
+  const dec = (ids: string[]) => ids.map((fmtId) => ({ fmtId, requestId: REQ, decision: 'apply' as const, actor: 'editor', at: '2026-12-18T00:00:00.000Z' }))
+
+  // 两批都从原稿出发（同 input，不构成链式），各勾不同条目
+  const b1 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src, decisions: dec(['fmt-b1a']), now: new Date('2026-12-18T01:00:00Z') })
+  const b2 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src, decisions: dec(['fmt-b1b', 'fmt-b2a']), now: new Date('2026-12-18T02:00:00Z') })
+  assert.equal(b1.applied, 1)
+  assert.equal(b2.applied, 2)
+
+  const rb = rollbackFormat(outDir, REQ)
+  assert.equal(rb.ok, true, rb.problems.join('; '))
+  assert.equal(rb.reverted, 2, '只回滚最近一批的 2 条')
+  const ledger = changesOf(outDir)
+  assert.equal(ledger.length, 3)
+  assert.deepEqual(ledger.filter((c) => c.revertedAt !== undefined).map((c) => c.fmtId).sort(), ['fmt-b1b', 'fmt-b2a'])
+  assert.deepEqual(ledger.filter((c) => c.revertedAt === undefined).map((c) => c.fmtId), ['fmt-b1a'], '更早一批仍有效')
+  assert.ok(existsSync(b1.outputFile!), '批1 输出仍在')
+  assert.ok(!existsSync(b2.outputFile!), '批2 输出已作废')
+  assert.ok(existsSync(`${b2.outputFile!}.reverted`))
+  const recs = recordsOf(outDir)
+  assert.equal(recs[0]!.revertedAt, undefined)
+  assert.equal(typeof recs[1]!.revertedAt, 'string')
+})
+
+test('输入链按模式过滤：errata 的 .xlsx 不得作 tracked 批次的输入（rev-b5fc D3）', async () => {
+  const outDir = makeOut('chain-mode')
+  const e1 = await applyFormat({ outDir, requestId: REQ, mode: 'errata', bm, sourcePath: src })
+  assert.equal(e1.ok, true, e1.problems.join('; '))
+  assert.match(e1.outputFile!, /\.xlsx$/)
+
+  // 不给 inputPath → 不得把上一批的 .xlsx 当输入，必须回退原稿并留 warning
+  const t1 = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src })
+  assert.match(t1.outputFile!, /\.docx$/)
+  assert.match(t1.problems.join('; '), /输入链回退/)
+  const recs = recordsOf(outDir)
+  assert.equal(recs[1]!.input, src, 'tracked 批次的输入是原稿而非 .xlsx')
+  assert.equal(recs[1]!.mode, 'tracked')
+})
+
+test('requestId 为空 → dryRun，不写任何文件（rev-b5fc D4）', async () => {
+  const outDir = makeOut('empty-req')
+  const r = await applyFormat({ outDir, requestId: '', mode: 'tracked', bm, sourcePath: src })
+  assert.equal(r.ok, false)
+  assert.equal(r.dryRun, true)
+  assert.equal(r.applied, 0)
+  assert.equal(r.outputFile, null)
+  assert.match(r.problems.join('; '), /requestId 为空/)
+  assert.equal(existsSync(join(outDir, 'format', 'run.json')), false)
+  assert.equal(existsSync(join(outDir, 'format', 'changes.jsonl')), false)
+})
+
 test('draft：非法 ruleId 进 unmatched；calls 累计；第 11 次 FORMAT_DRAFT_LIMIT；不写 runtime.json', async () => {
   const outDir = join(tmp, 'draft')
   mkdirSync(outDir, { recursive: true })

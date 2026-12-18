@@ -11,7 +11,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -25,6 +25,7 @@ import { exportFromActions } from '../src/edit/export-from-actions.ts'
 import { mineConfusionPairs, writeDiffMine } from '../src/tools/diff-mine.ts'
 import type { LlmClient } from '../src/llm/index.ts'
 import { BrError } from '../src/util/errors.ts'
+import { zipRead, zipWrite } from '../src/util/zip.ts'
 
 // ---------------------------------------------------------------- 夹具
 
@@ -269,6 +270,99 @@ test('exportFromActions：autoAdoptA 写 batch_adopt 到 actions.jsonl 且 A 类
     assert.equal(a.policy, 'auto')
     assert.equal(a.batchId, recs[0]!.batchId)
     assert.equal(a.new, '作为')
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------- tracked + docx：账本 == 成稿
+
+const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+/** 造一个 .docx：第 0 段是标题，第 1…n 段各放一个给定文本（BLOCK_ID 的 docxParagraph = 3）。 */
+function makeDocxFile(path: string, paragraphs: string[]): void {
+  const body = paragraphs.map((t) => `<w:p><w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p>`).join('')
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W_NS}><w:body>${body}</w:body></w:document>`
+  const parts: [string, string][] = [
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/document.xml', doc],
+  ]
+  writeFileSync(path, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
+}
+
+function docXmlOf(path: string): string {
+  const part = zipRead(readFileSync(path)).find((e) => e.name === 'word/document.xml')
+  assert.ok(part, '缺 word/document.xml')
+  return part.data.toString('utf8')
+}
+const countOf = (hay: string, needle: string): number => hay.split(needle).length - 1
+
+test('exportFromActions：tracked + docx → 账本条数 == 成稿 ins/del 数（A 类 + 已确认 B 类）', async () => {
+  const out = tmpOut('tracked-docx')
+  const srcPath = join(out, 'source.docx')
+  try {
+    // 段落索引 0/1/2/3 → 第 3 段是 BLOCK_ID 所在段
+    makeDocxFile(srcPath, ['第一章', '引言', '正文', BLOCK_TEXT])
+    // 两条互不重叠的改动：A 类「做为→作为」[1,3) + 已确认 B 类「学者→学人」[5,7)
+    const at = (commentId: string, start: number, end: number, exact: string, text: string, over: Partial<ReviewComment> = {}): ReviewComment =>
+      comment({
+        commentId,
+        location: { book: { chapterId: 'ch01', blockId: BLOCK_ID, charStart: start, charEnd: end, quoteSelector: { exact } } },
+        suggestedEdit: { kind: 'replace', text },
+        ...over,
+      } as Partial<ReviewComment> & { commentId: string })
+    const snap = makeSnapshot([
+      at('c-A', 1, 3, '做为', '作为', { actionPolicy: 'auto' }),
+      at('c-Bok', 5, 7, '学者', '学人', { actionPolicy: 'confirm', confirmState: 'pending' }),
+    ])
+    seqCounter = 0
+    const actions: ActionRecord[] = [act({ action: 'adopt', commentId: 'c-Bok' })]
+    const effective = replay(snap, actions)
+    const res = await exportFromActions({
+      effective, actions, bm: makeBookMap(), sourcePath: srcPath, outDir: out, mode: 'tracked',
+      now: new Date('2026-02-03T04:05:06.000Z'),
+    })
+    assert.equal(res.modeUsed, 'tracked')
+    assert.equal(res.ok, true, res.problems.join('; '))
+    const docx = res.outputFiles.find((f) => f.endsWith('.docx'))
+    assert.ok(docx, '应产出修订 docx')
+    const doc = docXmlOf(docx)
+    const ins = countOf(doc, '<w:ins ')
+    const del = countOf(doc, '<w:del ')
+    assert.equal(ins, 2, 'A 类 + 已确认 B 类各 1 个 ins')
+    assert.equal(del, 2)
+    const ledger = readFileSync(join(out, 'changes.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    assert.equal(ledger.length, ins, '账本条数 == 成稿 ins 数')
+    assert.equal(res.applied, 2)
+    assert.equal(res.changes, 2)
+    assert.deepEqual(ledger.map((c) => c.commentId).sort(), ['c-A', 'c-Bok'])
+    // 保真自检通过（delta == Σ(new-old)）
+    assert.equal(res.problems.filter((p) => p.includes('字数变化') || p.includes('段落数')).length, 0)
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test('exportFromActions：写回全部失败 → 账本为空（不记成稿里没有的改动）', async () => {
+  const out = tmpOut('tracked-fail')
+  const srcPath = join(out, 'source.docx')
+  try {
+    // 只有 1 段 → BLOCK_ID 的 docxParagraph=3 越界 → 写回模块一条都写不进
+    makeDocxFile(srcPath, ['只有一段'])
+    const { effective, actions } = buildFixture()
+    const res = await exportFromActions({
+      effective, actions, bm: makeBookMap(), sourcePath: srcPath, outDir: out, mode: 'tracked',
+      now: new Date('2026-02-03T04:05:06.000Z'),
+    })
+    assert.equal(res.ok, false, '写回失败 → ok:false')
+    assert.equal(res.applied, 0)
+    assert.equal(res.changes, 0)
+    const ledger = readFileSync(join(out, 'changes.jsonl'), 'utf8')
+    assert.equal(ledger, '', '账本不得出现成稿里没有的改动')
+    assert.ok(res.problems.length > 0)
+    // 未确认清单照常产出
+    assert.ok(existsSync(join(out, 'unconfirmed-list.md')))
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

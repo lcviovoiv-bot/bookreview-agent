@@ -10,7 +10,13 @@
  *    （以第一次输出为 input 重跑 → old 不再匹配 → applied 0）。
  *  - dedupOf 条目不应用、不写 changes.jsonl；conflicts.json 中未 forced 的条目跳过（dismissed 需 forceDismissed 并留痕）；
  *    needsReview 一律跳过；引文 / 古籍 / 代码块默认排除（includeQuotes 才打开）。
- *  - 写文件只经 src/edit/docx-track.ts / src/edit/errata.ts（动态 import；失败 → problems + ok:false，**不写任何账本**）。
+ *  - 写文件只经 src/edit/docx-track.ts / src/edit/errata.ts（动态 import；**导出抛错 / 没有产出文件 → 不写任何账本**）。
+ *  - **账本 == 成稿**（rev-b5fc D1）：tracked 分支只按 `exportTrackedDocx` 实际写入的条目（`appliedIndexes`）记
+ *    `changes.jsonl` 与 `run.json.applied`；有条目未能写入时 ok:false 且逐条进 problems，但账本与成稿仍一致。
+ *  - 输入链按模式过滤（rev-b5fc D3）：只接**同 mode 且输出是可再扫描文档**（tracked → `.docx`；errata 的 `.xlsx`
+ *    永不做输入）的最近未 reverted 记录；否则回退原稿并记 warning。
+ *  - `requestId` 为空 → 直接失败，不写任何文件（rev-b5fc D4）。
+ *  - 每条 change 记 `batchAt`（= run.json 该批的 `at`），回滚按批标记（rev-b5fc D2）。
  *  - 本文件不含任何字符级体例判定（判定全部来自 scan/plan 阶段，同源 mechanical 规则）。
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -50,6 +56,8 @@ export interface FormatApplyResult {
 export interface FormatChangeRecord {
   channel: 'format'; requestId: string; ruleId: string; fmtId: string
   blockId: string; charStart: number; charEnd: number; old: string; new: string; at: string
+  /** 所属批次（= format/run.json 该批记录的 `at`）；回滚按批标记，只作废这一批的条目 */
+  batchAt?: string
   dedupOf?: string
   forcedOverDismissed?: { commentId: string; reason: string }
 }
@@ -175,6 +183,13 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   }
 
   const requestId = input.requestId
+  if (typeof requestId !== 'string' || requestId.trim() === '') {
+    // 没有需求单 id 就无从谈「勾选」：直接失败，不写任何文件（与 compileRequest 的非空校验对齐）。
+    return {
+      ok: false, applied: 0, skipped: 0, outputFile: null, runFile, changesFile, dryRun: true,
+      problems: ['requestId 为空：format 必须指定需求单 id（--request-id），未指定时不做任何修改'],
+    }
+  }
   const now = input.now ?? new Date()
   const at = now.toISOString()
   const plan = readJson<PlanFile>(planPath)
@@ -192,7 +207,23 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   const records: FormatRunRecord[] = Array.isArray(run.records) ? run.records : []
 
   // ---- 输入输出链
-  const lastOut = [...records].reverse().find((r) => r && r.revertedAt === undefined && typeof r.output === 'string' && existsSync(r.output))
+  // 只接「同 mode + 输出是可再扫描文档」的最近未 reverted 记录：
+  //   · tracked 的输出是 .docx（可作下一批输入）；errata 的输出是 .xlsx（勘误表，不是文档，永不做输入）。
+  // 被过滤掉的最近记录要留 warning，避免「悄悄读错输入」。
+  const chainable = (r: FormatRunRecord): boolean => {
+    if (!r || r.revertedAt !== undefined || typeof r.output !== 'string' || !existsSync(r.output)) return false
+    if (r.mode !== input.mode) return false
+    const ext = extname(r.output).toLowerCase()
+    return input.mode === 'tracked' ? ext === '.docx' : ext !== '.xlsx'
+  }
+  const chainCandidates = records.filter(chainable)
+  const lastOut = chainCandidates.length > 0 ? chainCandidates[chainCandidates.length - 1]! : undefined
+  if (input.inputPath === undefined && lastOut === undefined) {
+    const foreign = [...records].reverse().find((r) => r && r.revertedAt === undefined && typeof r.output === 'string' && existsSync(r.output))
+    if (foreign) {
+      problems.push(`输入链回退：最近一次 apply 输出为 ${foreign.mode} 模式（${foreign.output}），与本次 mode=${input.mode} 不兼容 → 改用原稿`)
+    }
+  }
   const inputPath = input.inputPath ?? lastOut?.output ?? input.sourcePath ?? plan.sourcePath ?? input.bm?.sourcePath
   if (!inputPath) problems.push('找不到输入文档（未给 --input / sourcePath，run.json 也无历史输出）')
   if (!inputPath || !existsSync(inputPath)) return fail(problems.concat(inputPath ? [`输入文档不存在：${inputPath}`] : []), runFile, changesFile, 0)
@@ -277,9 +308,11 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   // 块内偏移从后往前（避免偏移漂移）
   toApply.sort((a, b) => (a.item.blockId < b.item.blockId ? -1 : a.item.blockId > b.item.blockId ? 1 : b.item.charStart - a.item.charStart || b.item.charEnd - a.item.charEnd))
 
-  // ---- 写文件（动态 import；失败即整体失败，不写账本）
+  // ---- 写文件（动态 import；导出抛错 / 无产出 → 整体失败，不写账本）
   let exportProblems: string[] = []
   let exported = false
+  /** 实际写入成稿的 toApply 下标（升序）；null = 全部写入（errata 分支） */
+  let appliedIdx: number[] | null = null
   try {
     if (input.mode === 'tracked' && isDocx) {
       const mod = await import('../edit/docx-track.ts')
@@ -294,7 +327,25 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
       })
       exported = true
       exportProblems = r.problems ?? []
-      if (r.applied !== toApply.length) exportProblems.push(`导出条数 ${r.applied} ≠ 计划应用条数 ${toApply.length}`)
+      // 账本 == 成稿：只记实际写入的条目。appliedIndexes 缺失（老实现）时退回「条数相等才全记」。
+      if (Array.isArray(r.appliedIndexes)) {
+        appliedIdx = r.appliedIndexes.filter((i) => Number.isInteger(i) && i >= 0 && i < toApply.length)
+      } else if (r.applied === toApply.length) {
+        appliedIdx = toApply.map((_, i) => i)
+      } else {
+        exportProblems.push(`导出条数 ${r.applied} ≠ 计划应用条数 ${toApply.length}（写回模块未返回 appliedIndexes，无法确定实际写入的条目）`)
+        appliedIdx = []
+      }
+      const written = appliedIdx.length
+      if (written !== toApply.length) {
+        const done = new Set(appliedIdx)
+        for (let i = 0; i < toApply.length; i++) {
+          if (done.has(i)) continue
+          const it = toApply[i]!.item
+          exportProblems.push(`${it.fmtId} ${it.ruleId} ${it.blockId}[${it.charStart},${it.charEnd})：未能写入成稿（见写回模块的 problems），本次不记账`)
+        }
+        exportProblems.push(`导出条数 ${written} ≠ 计划应用条数 ${toApply.length}`)
+      }
     } else {
       const mod = await import('../edit/errata.ts')
       mod.writeErrataXlsx(outputPath, toApply.map(({ item, forced }) => ({
@@ -315,19 +366,23 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   }
   problems.push(...exportProblems)
 
-  // ---- 记账
-  const applied = toApply.length
-  for (const { item, forced } of toApply) {
+  // ---- 记账（只记实际写入成稿的条目；batchAt 供回滚按批标记）
+  const appliedSet = new Set(appliedIdx ?? toApply.map((_, i) => i))
+  const appliedList = toApply.filter((_, i) => appliedSet.has(i))
+  const applied = appliedList.length
+  for (const { item, forced } of appliedList) {
     const rec: FormatChangeRecord = {
       channel: 'format', requestId, ruleId: item.ruleId, fmtId: item.fmtId,
       blockId: item.blockId, charStart: item.charStart, charEnd: item.charEnd, old: item.old, new: item.new, at,
+      batchAt: at,
       ...(forced ? { forcedOverDismissed: forced } : {}),
     }
     appendJsonl(changesFile, rec)
   }
+  const notWritten = toApply.length - applied
   records.push({
     requestId, mode: input.mode, input: inputPath, inputSha256: sha256File(inputPath) ?? '',
-    output: outputPath, outputSha256: sha256File(outputPath) ?? '', at, applied, skipped,
+    output: outputPath, outputSha256: sha256File(outputPath) ?? '', at, applied, skipped: skipped + notWritten,
   })
   writeJson(runFile, { records })
 
@@ -337,5 +392,5 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
     problems.push('review.json / review.effective.json 在本次运行中被改动（format 不得触碰审校快照）')
     ok = false
   }
-  return { ok, applied, skipped, outputFile: outputPath, runFile, changesFile, problems, dryRun: false }
+  return { ok, applied, skipped: skipped + notWritten, outputFile: outputPath, runFile, changesFile, problems, dryRun: false }
 }

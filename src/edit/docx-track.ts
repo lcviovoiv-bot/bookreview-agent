@@ -13,6 +13,9 @@
  *  - 实现是**字符串级**（带偏移的元素扫描），写回时保留原 XML 其余字节。
  *  - 写完自检：重读 outPath，`<w:ins ` / `<w:del ` 增量 == 预期（每条 applied：new 非空 → 1 个 ins；
  *    old 非空 → 1 个 del；纯删无 ins、纯插入无 del），w:p 起始标签总数不变。
+ *  - **同段同 run 的多条改动**：一趟里只能切分一条（span 会重叠），其余**不放弃**，而是在更新后的 XML 上
+ *    下一趟重试（偏移按同段已应用编辑的长度差累计平移）；每条改动恒 1 del + 1 ins。
+ *  - 返回 `appliedIndexes`（实际写入的 changes 下标）：调用方**必须按它逐条记账**，保证账本与成稿一致。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -31,7 +34,16 @@ export interface TrackedChange {
   docxParagraph?: number
 }
 
-export interface TrackedExportResult { ok: boolean; applied: number; problems: string[] }
+export interface TrackedExportResult {
+  ok: boolean
+  applied: number
+  problems: string[]
+  /**
+   * 实际写入成稿的 `input.changes` 下标（升序）。**账本必须按它逐条记**，否则 changes.jsonl 会出现
+   * 成稿里不存在的改动（rev-b5fc D1）。缺省（老调用方未读）时退化为 `applied` 计数。
+   */
+  appliedIndexes?: number[]
+}
 
 const AUTHOR = 'bookreview'
 const DOC_PART = 'word/document.xml'
@@ -258,76 +270,133 @@ export function exportTrackedDocx(input: {
   const entries = zipRead(buf)
   const docEntry = entries.find(e => e.name === DOC_PART)
   if (!docEntry) throw new BrError('EDIT_INVALID_DOCX', `包内缺少 ${DOC_PART}：${input.sourcePath}`)
-  const xml = docEntry.data.toString('utf8')
-  const els = scanElements(xml)
-  const paras = collectParagraphs(xml, els)
+  const xml0 = docEntry.data.toString('utf8')
+  const paras0 = collectParagraphs(xml0, scanElements(xml0))
 
   const blockPara = new Map<string, number>()
   for (const b of input.bm?.blocks ?? []) if (typeof b.docxParagraph === 'number') blockPara.set(b.blockId, b.docxParagraph)
-  const byPara = new Map<number, { c: TrackedChange; i: number }[]>()
+
+  // 段落索引只解析一次（w:p 的数量与顺序在各趟之间不变）
+  interface Work { c: TrackedChange; i: number; pi: number; delta: number }
+  let pending: Work[] = []
   input.changes.forEach((c, i) => {
     const pi = c.docxParagraph ?? blockPara.get(c.blockId)
-    if (pi === undefined || !Number.isInteger(pi) || pi < 0 || pi >= paras.length) {
+    if (pi === undefined || !Number.isInteger(pi) || pi < 0 || pi >= paras0.length) {
       problems.push(`${label(c, i)}：无法定位段落（docxParagraph 缺失或越界）`)
       return
     }
-    const list = byPara.get(pi)
-    if (list) list.push({ c, i })
-    else byPara.set(pi, [{ c, i }])
+    pending.push({ c, i, pi, delta: 0 })
   })
 
-  let nextId = maxRevisionId(xml) + 1
+  let curXml = xml0
+  let nextId = maxRevisionId(xml0) + 1
   const date = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
-  const spans: Span[] = []
-  const claimed = new Set<number>()
   let applied = 0
   let expIns = 0
   let expDel = 0
-  // 同段多条改动按 charStart 排序；重叠或落在同一 run 的后续改动 → problem 跳过（不重排、不丢内容）
+  const appliedIdx: number[] = []
+  /** 已应用编辑（原始偏移 + 长度差），用于给被推迟的改动重算偏移 */
+  const appliedEdits: { pi: number; cs: number; ce: number; delta: number }[] = []
 
-  for (const pi of [...byPara.keys()].sort((a, b) => a - b)) {
-    const para = paras[pi]!
-    const list = byPara.get(pi)!
-    list.sort((a, b) => a.c.charStart - b.c.charStart || a.c.charEnd - b.c.charEnd || a.i - b.i)
-    let prevEnd = -1
-    for (const { c, i } of list) {
-      const bad = (why: string): void => { problems.push(`${label(c, i)} 段${pi}：${why}`) }
-      if (!Number.isInteger(c.charStart) || !Number.isInteger(c.charEnd) || c.charStart < 0 || c.charEnd < c.charStart) { bad('偏移非法'); continue }
-      let cs = c.charStart
-      let ce = c.charEnd
-      if (para.text.slice(cs, ce) !== c.old) {
-        const lead = para.text.length - para.text.trimStart().length
-        if (lead > 0 && para.text.slice(cs + lead, ce + lead) === c.old) { cs += lead; ce += lead }
-        else { bad(`old 与段落文本不匹配（期望 "${c.old}"，实际 "${para.text.slice(cs, ce)}"）`); continue }
-      }
-      if (cs < prevEnd) { bad('与同段前一条改动重叠'); continue }
-      if (para.segs.some(s => claimed.has(s.rIdx) && s.pStart < ce && s.pEnd > cs)) { bad('与同段前一条改动落在同一 run'); continue }
-      const plan = planChange(xml, els, para, cs, ce, c.new, nextId, date)
-      if (plan.error) { bad(plan.error); continue }
-      for (const r of plan.runs) claimed.add(r)
-      spans.push(...plan.spans)
-      nextId += 2
-      applied++
-      expIns += plan.ins
-      expDel += plan.del
-      prevEnd = ce
+  // 同段同 run 的多条改动不能在同一趟里切分（span 会重叠）：先应用不冲突的，其余在**更新后的 XML** 上重试。
+  // 每趟至少应用 1 条；没有任何进展就停（剩余记 problem），因此趟数有界（MAX_PASSES 兜底）。
+  const MAX_PASSES = 16
+  for (let pass = 0; pass < MAX_PASSES && pending.length > 0; pass++) {
+    const els = scanElements(curXml)
+    const paras = collectParagraphs(curXml, els)
+    const byPara = new Map<number, Work[]>()
+    for (const w of pending) {
+      const list = byPara.get(w.pi)
+      if (list) list.push(w)
+      else byPara.set(w.pi, [w])
     }
-  }
+    const spans: Span[] = []
+    const next: Work[] = []
+    let progressed = false
+    const lastPass = pass === MAX_PASSES - 1
 
-  spans.sort((a, b) => a.start - b.start)
-  let outXml = ''
-  let pos = 0
-  for (const s of spans) {
-    if (s.start < pos) throw new BrError('EDIT_INTERNAL', '内部错误：替换区间重叠')
-    outXml += xml.slice(pos, s.start) + s.xml
-    pos = s.end
+    for (const pi of [...byPara.keys()].sort((a, b) => a - b)) {
+      const para = paras[pi]
+      const list = byPara.get(pi)!
+      if (!para) {
+        for (const w of list) {
+          if (lastPass) problems.push(`${label(w.c, w.i)}：无法定位段落（docxParagraph 缺失或越界）`)
+          else next.push(w)
+        }
+        continue
+      }
+      // 同段按原始 charStart 升序（delta 是整段平移量，不改变相对顺序）
+      list.sort((a, b) => a.c.charStart - b.c.charStart || a.c.charEnd - b.c.charEnd || a.i - b.i)
+      const claimed = new Set<number>()
+      let prevEnd = -1
+      for (const w of list) {
+        const c = w.c
+        const cs = c.charStart + w.delta
+        const ce = c.charEnd + w.delta
+        const bad = (why: string): void => { problems.push(`${label(c, w.i)} 段${pi}：${why}`) }
+        const defer = (): void => { next.push(w) }
+        if (!Number.isInteger(cs) || !Number.isInteger(ce) || cs < 0 || ce < cs) { bad('偏移非法'); continue }
+        let a = cs
+        let b = ce
+        if (para.text.slice(a, b) !== c.old) {
+          const lead = para.text.length - para.text.trimStart().length
+          if (lead > 0 && para.text.slice(a + lead, b + lead) === c.old) { a += lead; b += lead }
+          else { bad(`old 与段落文本不匹配（期望 "${c.old}"，实际 "${para.text.slice(a, b)}"）`); continue }
+        }
+        // 可恢复冲突（同段重叠 / 同一 run）：本趟让给已规划的改动，下一趟在切分后的 XML 上重试
+        if (a < prevEnd) { if (lastPass) bad('与同段前一条改动重叠'); else defer(); continue }
+        if (para.segs.some(s => claimed.has(s.rIdx) && s.pStart < b && s.pEnd > a)) {
+          if (lastPass) bad('与同段前一条改动落在同一 run')
+          else defer()
+          continue
+        }
+        const plan = planChange(curXml, els, para, a, b, c.new, nextId, date)
+        if (plan.error) { if (lastPass) bad(plan.error); else defer(); continue }
+        for (const r of plan.runs) claimed.add(r)
+        spans.push(...plan.spans)
+        nextId += 2
+        applied++
+        expIns += plan.ins
+        expDel += plan.del
+        appliedIdx.push(w.i)
+        appliedEdits.push({ pi, cs: c.charStart, ce: c.charEnd, delta: c.new.length - c.old.length })
+        prevEnd = b
+        progressed = true
+      }
+    }
+
+    spans.sort((a, b) => a.start - b.start)
+    let outXml = ''
+    let pos = 0
+    for (const s of spans) {
+      if (s.start < pos) throw new BrError('EDIT_INTERNAL', '内部错误：替换区间重叠')
+      outXml += curXml.slice(pos, s.start) + s.xml
+      pos = s.end
+    }
+    outXml += curXml.slice(pos)
+    curXml = outXml
+
+    if (!progressed) {
+      for (const w of next) problems.push(`${label(w.c, w.i)} 段${w.pi}：与同段前一条改动冲突（无法安全切分）`)
+      pending = []
+      break
+    }
+    // 被推迟的改动：按「同段中原始 ce ≤ 本条 cs 的已应用编辑」累计长度差
+    for (const w of next) {
+      let d = 0
+      for (const e of appliedEdits) if (e.pi === w.pi && e.ce <= w.c.charStart) d += e.delta
+      w.delta = d
+    }
+    pending = next
   }
-  outXml += xml.slice(pos)
+  if (pending.length > 0) {
+    for (const w of pending) problems.push(`${label(w.c, w.i)} 段${w.pi}：与同段前一条改动冲突（超过 ${MAX_PASSES} 趟仍无法安全切分）`)
+  }
 
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, zipWrite(entries.map(e => ({
     name: e.name,
-    data: e.name === DOC_PART ? Buffer.from(outXml, 'utf8') : e.data,
+    data: e.name === DOC_PART ? Buffer.from(curXml, 'utf8') : e.data,
     method: 'deflate' as const,
   }))))
 
@@ -336,18 +405,18 @@ export function exportTrackedDocx(input: {
     const part = zipRead(readFileSync(out)).find(e => e.name === DOC_PART)
     if (!part) throw new Error(`${DOC_PART} 缺失`)
     const doc = part.data.toString('utf8')
-    const insDelta = countOf(doc, '<w:ins ') - countOf(xml, '<w:ins ')
-    const delDelta = countOf(doc, '<w:del ') - countOf(xml, '<w:del ')
+    const insDelta = countOf(doc, '<w:ins ') - countOf(xml0, '<w:ins ')
+    const delDelta = countOf(doc, '<w:del ') - countOf(xml0, '<w:del ')
     if (insDelta !== expIns) problems.push(`自检失败：w:ins 增量 ${insDelta} ≠ 预期 ${expIns}`)
     if (delDelta !== expDel) problems.push(`自检失败：w:del 增量 ${delDelta} ≠ 预期 ${expDel}`)
-    const pBefore = countParagraphTags(xml)
+    const pBefore = countParagraphTags(xml0)
     const pAfter = countParagraphTags(doc)
     if (pBefore !== pAfter) problems.push(`自检失败：w:p 数 ${pBefore} → ${pAfter}`)
   } catch (e) {
     problems.push(`自检失败：${e instanceof Error ? e.message : String(e)}`)
   }
 
-  return { ok: problems.length === 0, applied, problems }
+  return { ok: problems.length === 0, applied, problems, appliedIndexes: appliedIdx.slice().sort((a, b) => a - b) }
 }
 
 // ------------------------------------------------------------------ 保真统计（供 fidelity.ts）

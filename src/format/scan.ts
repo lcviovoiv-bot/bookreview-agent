@@ -4,6 +4,7 @@
  * 口径（v1.7 §8C）：
  *  - 判定全部委托给 scanWithFormatRule（同源 mechanical 规则）；本文件只做区间重叠、块类型、范围过滤等非规则判定。
  *  - scope 之外的块计入 coverage.totalBlocks 但不进 plan；excluded 块一律列进 unprocessed。
+ *  - coverage.scannedBlocks = 实际进入规则扫描的块数（totalBlocks − unprocessed − scope 之外 − 空文本块）。
  *  - 与审校有效视图的冲突：open/stale/adopted 一致 → 去重（dedupOf），不一致 → 冲突跳过；
  *    dismissed 默认冲突跳过，opts.forceDismissed 非空时覆盖并留痕；edited 一律冲突跳过（不可 force）；
  *    rule_k + K 包覆盖 / ruleTag 'ref_llm' 覆盖 → needsReview（不可 force）。
@@ -50,7 +51,9 @@ export interface FormatNeedReview {
 }
 
 export interface FormatCoverage {
+  /** bookmap 块数（恒等于 bm.blocks.length） */
   totalBlocks: number
+  /** 实际进入规则扫描的块数（不含 unprocessed / scope 之外 / 空文本块） */
   scannedBlocks: number
   byRule: Record<string, number>
   unprocessed: { blockId: string; reason: string }[]
@@ -160,6 +163,8 @@ export function scanBook(
   const ordered: { item: FormatPlanItem; blockIndex: number }[] = []
   const blockOrder = new Map<string, number>()
   bm.blocks.forEach((b, i) => blockOrder.set(b.blockId, i))
+  /** 实际进入规则扫描的块数（排除 unprocessed / scope 之外 / 空文本块） */
+  let scanned = 0
 
   for (let blockIndex = 0; blockIndex < bm.blocks.length; blockIndex++) {
     const block = bm.blocks[blockIndex]!
@@ -170,6 +175,7 @@ export function scanBook(
     }
     if (!inScope(block, compiled.scope)) continue
     if (block.text.length === 0) continue
+    scanned++
 
     const blockComments = commentsByBlock.get(block.blockId) ?? []
 
@@ -271,8 +277,10 @@ export function scanBook(
   }
 
   const coverage: FormatCoverage = {
+    // totalBlocks 恒等于 bookmap 块数（§9.3「coverage 块数 == bookmap 块数」）；
+    // scannedBlocks 是**实际进入规则扫描**的块数（= totalBlocks − unprocessed − scope 之外 − 空文本块）。
     totalBlocks: bm.blocks.length,
-    scannedBlocks: bm.blocks.length,
+    scannedBlocks: scanned,
     byRule,
     unprocessed: unprocessed.map((u) => ({ ...u })),
     scopeHit,

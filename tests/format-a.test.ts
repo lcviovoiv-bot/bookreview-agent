@@ -230,15 +230,17 @@ test('scanBook：coverage.totalBlocks === bm.blocks.length；quote/code 进 unpr
   const bm = makeBookmap()
   const res = scanBook(bm, compiledFor(['F-QUOTE-CURLY']))
   assert.equal(res.coverage.totalBlocks, bm.blocks.length)
-  assert.equal(res.coverage.scannedBlocks, bm.blocks.length)
+  // scannedBlocks = 实际进入规则扫描的块数 = totalBlocks − unprocessed（rev-b5fc D5）
+  assert.equal(res.coverage.scannedBlocks, bm.blocks.length - 2)
   const unIds = res.unprocessed.map((u) => u.blockId).sort()
   assert.deepEqual(unIds, ['ch01.b002', 'ch01.b003'])
   assert.deepEqual(res.unprocessed.map((u) => u.reason).sort(), ['code', 'quote'])
   for (const item of res.plan) assert.ok(!unIds.includes(item.blockId))
   assert.ok(res.plan.length >= 4)
-  // includeQuotes 打开后 quote/code 块也进 plan
+  // includeQuotes 打开后 quote/code 块也进 plan，且全部块都被扫描
   const open = scanBook(bm, compiledFor(['F-QUOTE-CURLY']), { includeQuotes: true })
   assert.equal(open.unprocessed.length, 0)
+  assert.equal(open.coverage.scannedBlocks, bm.blocks.length)
   assert.ok(open.plan.length > res.plan.length)
 })
 
@@ -248,6 +250,8 @@ test('scanBook：scope=chapters 只命中该章', () => {
   assert.ok(res.plan.length > 0)
   for (const item of res.plan) assert.equal(item.blockId.split('.')[0], 'ch02')
   assert.equal(res.coverage.totalBlocks, bm.blocks.length)
+  // scope 之外的块不进入扫描：ch01 的 3 块里 2 块 unprocessed、1 块域外 → 只扫 ch02 的 1 块
+  assert.equal(res.coverage.scannedBlocks, 1)
 })
 
 test('scanBook：冲突四态（open 一致 dedupOf / open 不一致 / dismissed 默认 / forceDismissed / edited / adopted）', () => {

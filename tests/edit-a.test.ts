@@ -99,6 +99,68 @@ test('跨 run 替换：前段 / del / ins / 后段，rPr 原样保留，实体�
   assert.equal(delText, 'run的替')
 })
 
+test('同段同一 run 多条改动：全部应用（多趟切分），appliedIndexes 与成稿 ins/del 数一致', () => {
+  const out = outPath()
+  // 段 1 = '他做为一名编辑。'（单 run）：两处改动落在同一 run
+  const r = exportTrackedDocx({
+    sourcePath: src, outPath: out,
+    changes: [
+      { commentId: 'c1', blockId: 'b1', charStart: 1, charEnd: 3, old: '做为', new: '作为', docxParagraph: 1 },
+      { commentId: 'c2', blockId: 'b1', charStart: 3, charEnd: 5, old: '一名', new: '一位', docxParagraph: 1 },
+    ],
+  })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.applied, 2)
+  assert.deepEqual(r.appliedIndexes, [0, 1], '账本必须按 appliedIndexes 逐条记')
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 2)
+  assert.equal(count(doc, '<w:del '), 2)
+  const delText = [...doc.matchAll(/<w:delText[^>]*>([^<]*)<\/w:delText>/g)].map(m => m[1]).join('|')
+  assert.equal(delText, '做为|一名', '两条 del 各自保留原文')
+  // 段 1 改后的可见文本（w:t 拼接；本段两处改动都已生效）
+  const p1 = /<w:p><w:r><w:t[^>]*>他<\/w:t><\/w:r>[\s\S]*?<\/w:p>/.exec(doc)?.[0] ?? ''
+  const texts = [...p1.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map(m => m[1]).join('')
+  assert.equal(texts, '他作为一位编辑。')
+  assert.equal(createHash('sha256').update(readFileSync(src)).digest('hex'), srcSha)
+})
+
+test('跨 run 多条改动（同一段）：一趟内即可全部应用，appliedIndexes 升序', () => {
+  const out = outPath()
+  // 段 2 = '跨run的替换测试文本&结尾。'（3 个 run）：改 run1 与 run3
+  const r = exportTrackedDocx({
+    sourcePath: src, outPath: out,
+    changes: [
+      { commentId: 'c1', blockId: 'b2', charStart: 0, charEnd: 1, old: '跨', new: '越', docxParagraph: 2 },
+      { commentId: 'c2', blockId: 'b2', charStart: 7, charEnd: 9, old: '测试', new: '实测', docxParagraph: 2 },
+    ],
+  })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.equal(r.applied, 2)
+  assert.deepEqual(r.appliedIndexes, [0, 1])
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 2)
+  assert.equal(count(doc, '<w:del '), 2)
+  assert.equal(createHash('sha256').update(readFileSync(src)).digest('hex'), srcSha)
+})
+
+test('真正无法应用的条目：不进 appliedIndexes，账本不得记它', () => {
+  const out = outPath()
+  const r = exportTrackedDocx({
+    sourcePath: src, outPath: out,
+    changes: [
+      { commentId: 'ok', blockId: 'b1', charStart: 1, charEnd: 3, old: '做为', new: '作为', docxParagraph: 1 },
+      { commentId: 'bad', blockId: 'b1', charStart: 1, charEnd: 3, old: '他做', new: '她做', docxParagraph: 1 },   // 与前一条重叠
+      { commentId: 'nope', blockId: 'b-nope', charStart: 0, charEnd: 1, old: '他', new: '她' },                        // 无法定位
+    ],
+  })
+  assert.equal(r.ok, false)
+  assert.equal(r.applied, 1)
+  assert.deepEqual(r.appliedIndexes, [0], '只记实际写入的那条')
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 1)
+  assert.equal(count(doc, '<w:del '), 1)
+})
+
 test('new 为空串（纯删）：只有 del，没有 ins', () => {
   const out = outPath()
   const r = exportTrackedDocx({ sourcePath: src, outPath: out, changes: [{ blockId: 'b2', charStart: 5, charEnd: 7, old: '替换', new: '', docxParagraph: 2 }] })

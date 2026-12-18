@@ -5,6 +5,8 @@
  * 红线：`fix` 只执行 A 类（auto && suggestedEdit）与已确认 B 类（confirm && adopted && confirmed）；未确认 B 类逐条跳过
  * （skipped.jsonl + unconfirmed-list.md，**绝不进 changes.jsonl**）；编辑手改走 human 通道且**不改 confirmState**；
  * 不覆盖原稿；非 .docx 输入只出勘误表。eng-edit-a 的写回 / 勘误 / 保真模块用动态 import 加载，缺失时只记 problems（不抛）。
+ * **账本 == 成稿**：先写产物，再按写回模块实际写入的条目（`appliedIndexes`）落 `changes.jsonl`；
+ * 未能写入的条目只进 problems，不进账本（否则后续「以输出为输入」的重跑会把漏改条目再改一遍）。
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 内置模块。
  */
 import { existsSync, mkdirSync } from 'node:fs'
@@ -244,55 +246,63 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
     }
   }
 
-  // ---- 落盘 ----
-  mkdirSync(outDir, { recursive: true })
-  const outputFiles: string[] = []
-
-  const changesPath = join(outDir, OutLayout.changes)
-  writeText(changesPath, changes.map(c => JSON.stringify(c)).join('\n') + (changes.length ? '\n' : ''))
-  outputFiles.push(changesPath)
-
-  const skippedPath = join(outDir, OutLayout.skipped)
-  writeText(skippedPath, skipped.map(s => JSON.stringify(s)).join('\n') + (skipped.length ? '\n' : ''))
-  outputFiles.push(skippedPath)
-
-  const mdPath = join(outDir, OutLayout.unconfirmedList)
-  writeText(mdPath, renderUnconfirmedMd(skipped, doc.comments, appliedAt))
-  outputFiles.push(mdPath)
-
   // ---- 产物：tracked + .docx → 修订_<ts>.docx；否则勘误表_<ts>.xlsx ----
+  // 顺序：**先写产物，再按「实际写入的条目」落账本**（账本 == 成稿；rev-b5fc D1 同源缺陷）。
   const isDocx = /\.docx$/i.test(input.sourcePath ?? '')
   const modeUsed: ExportMode = input.mode === 'tracked' && isDocx ? 'tracked' : 'errata'
   if (input.mode === 'tracked' && !isDocx) {
     problems.push(`sourcePath 不是 .docx（${input.sourcePath}），按口径只出勘误表`)
   }
 
-  const trackedInputs: TrackedChangeInput[] = changes.map(c => ({
-    commentId: c.commentId, blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old: c.old, new: c.new,
-    ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
-  }))
+  mkdirSync(outDir, { recursive: true })
+  const outputFiles: string[] = []
+  /** 实际写入产物的改动（账本只记这些） */
+  let written: ChangeRecord[] = changes
 
   if (modeUsed === 'tracked') {
+    const trackedInputs: TrackedChangeInput[] = changes.map(c => ({
+      commentId: c.commentId, blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old: c.old, new: c.new,
+      ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
+    }))
     const mod = await tryImport<{
       exportTrackedDocx: (o: {
         sourcePath: string
         outPath: string
         changes: TrackedChangeInput[]
         bm?: BookMap
-      }) => Promise<{ ok: boolean; applied: number; problems: string[] }> | { ok: boolean; applied: number; problems: string[] }
+      }) => Promise<{ ok: boolean; applied: number; problems: string[]; appliedIndexes?: number[] }> | { ok: boolean; applied: number; problems: string[]; appliedIndexes?: number[] }
     }>('../edit/docx-track.ts')
     const outPath = join(outDir, `修订_${ts}.docx`)
     if (typeof mod?.exportTrackedDocx !== 'function') {
       problems.push('edit/docx-track.ts 不可用（缺失或未导出 exportTrackedDocx），未写出修订 docx')
+      written = []
     } else if (!existsSync(input.sourcePath)) {
       problems.push(`原稿不存在：${input.sourcePath}，未写出修订 docx`)
+      written = []
     } else {
       try {
         const r = await mod.exportTrackedDocx({ sourcePath: input.sourcePath, outPath, changes: trackedInputs, bm })
         if (Array.isArray(r?.problems)) problems.push(...r.problems)
-        if (r?.ok) outputFiles.push(outPath)
+        // 只记实际写入修订稿的条目；写回模块没给 appliedIndexes 时退回「条数相等才全记」。
+        const idx = Array.isArray(r?.appliedIndexes)
+          ? r.appliedIndexes
+          : (r?.applied === changes.length ? changes.map((_, i) => i) : null)
+        if (idx === null) {
+          problems.push(`exportTrackedDocx 实际写入 ${String(r?.applied)} 条 ≠ 计划 ${changes.length} 条，且未返回 appliedIndexes：本次不记账`)
+          written = []
+        } else {
+          const done = new Set(idx)
+          written = changes.filter((_, i) => done.has(i))
+          for (let i = 0; i < changes.length; i++) {
+            if (done.has(i)) continue
+            const c = changes[i]!
+            problems.push(`change#${i}（${c.commentId || c.changeId}，${c.blockId}[${c.charStart},${c.charEnd})）：未能写入修订稿，本次不记账`)
+          }
+        }
+        if (existsSync(outPath)) outputFiles.push(outPath)
       } catch (e) {
         problems.push(`exportTrackedDocx 失败：${e instanceof Error ? e.message : String(e)}`)
+        written = []
       }
     }
   } else {
@@ -303,18 +313,34 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
     const outPath = join(outDir, `勘误表_${ts}.xlsx`)
     if (typeof mod?.writeErrataXlsx !== 'function') {
       problems.push('edit/errata.ts 不可用（缺失或未导出 writeErrataXlsx），未写出勘误表')
+      written = []
     } else {
       try {
         const rows = typeof mod.errataRowsFromChanges === 'function'
           ? mod.errataRowsFromChanges(changes, { mode: modeUsed })
           : changes.map(c => ({ 位置: `${c.blockId} [${c.charStart}, ${c.charEnd})`, 原文: c.old, 建议: c.new, 依据: c.basis, 级别: c.severity ?? '' }))
         await mod.writeErrataXlsx(outPath, rows)
-        outputFiles.push(outPath)
+        if (existsSync(outPath)) outputFiles.push(outPath)
+        else { problems.push(`勘误表未生成：${outPath}`); written = [] }
       } catch (e) {
         problems.push(`writeErrataXlsx 失败：${e instanceof Error ? e.message : String(e)}`)
+        written = []
       }
     }
   }
+
+  // ---- 账本（只记实际写入产物的条目；skipped 与未确认清单照常全量） ----
+  const changesPath = join(outDir, OutLayout.changes)
+  writeText(changesPath, written.map(c => JSON.stringify(c)).join('\n') + (written.length ? '\n' : ''))
+  outputFiles.unshift(changesPath)
+
+  const skippedPath = join(outDir, OutLayout.skipped)
+  writeText(skippedPath, skipped.map(s => JSON.stringify(s)).join('\n') + (skipped.length ? '\n' : ''))
+  outputFiles.push(skippedPath)
+
+  const mdPath = join(outDir, OutLayout.unconfirmedList)
+  writeText(mdPath, renderUnconfirmedMd(skipped, doc.comments, appliedAt))
+  outputFiles.push(mdPath)
 
   // ---- 保真自检（edit/fidelity.ts 缺失或失败时只记 problem，不抛） ----
   const outDocx = outputFiles.find(f => f.endsWith('.docx'))
@@ -325,7 +351,7 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
     }>('../edit/fidelity.ts')
     if (typeof fid?.fidelityFromDocx === 'function') {
       try {
-        const r = await fid.fidelityFromDocx(input.sourcePath, outDocx, changes, skipped)
+        const r = await fid.fidelityFromDocx(input.sourcePath, outDocx, written, skipped)
         if (Array.isArray(r?.problems)) problems.push(...r.problems)
       } catch (e) {
         problems.push(`保真自检失败：${e instanceof Error ? e.message : String(e)}`)
@@ -335,13 +361,14 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
 
   const result: ExportResult = {
     ok: problems.length === 0,
-    applied: changes.length,
+    // applied / changes = **实际写入产物**的条数（账本与成稿一致）
+    applied: written.length,
     skipped: skipped.length,
-    changes: changes.length,
+    changes: written.length,
     outputFiles,
     problems,
     modeUsed,
-    changeRecords: changes,
+    changeRecords: written,
     skippedRecords: skipped,
   }
   return result
