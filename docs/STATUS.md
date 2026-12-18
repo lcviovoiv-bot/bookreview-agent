@@ -19,8 +19,8 @@
 | B2 确定性层 + packs | DONE | rules 6 轮、checkers 2 轮、kb 2 轮、pack 2 轮验收 |
 | B3 LLM 层 | DONE | prompts/windows/context/cards + verifier/proof/channels/run-review；rev-b3 PASS（3 条次要缺陷中「触顶未披露」已修，见 D-026） |
 | B4 裁决 + 报告 + 终检 | DONE | fuse（B4-01）+ report（B4-02）+ audit/replay-check（B4-03）；rev-b4 因 429 中断，rev-b4b 复验中 |
-| B5 改稿 + 工作台 | DONE | docx-track/errata/fidelity/export-from-actions/feedback/learn/diff-mine + viewer render/server/offsets；edit-a 12/12、edit-b 12/12、viewer 12/12、render 8/8 |
-| B5F format | DONE | rules/scan/plan（15/15）+ apply/rollback/draft（7/7）；CLI 实测 plan→apply→rollback 全通 |
+| B5 改稿 + 工作台 | DONE | docx-track（多趟切分，同段同 run 多条改动全部应用）/errata/fidelity/export-from-actions（账本 == 成稿）/feedback/learn/diff-mine + viewer render/server/offsets；edit-a 15/15、edit-b 14/14、viewer 12/12、render 8/8；rev-b5d 验收中 |
+| B5F format | DONE | rules/scan/plan（15/15）+ apply/rollback/draft（13/13）；rev-b5fc FAIL 的 D1–D6 全部修复（D-029）+ 实际模式降级（D-030）；rev-b5fd 复验中 |
 | B6 评测 + 门禁 + 交付 | DONE | ci-assert、gate、eval.ts（13/13 阈值）、168 项夹具、20 段探针、README、ACCEPTANCE |
 | CLI 集成（lead） | DONE | src/cli.ts 全部子命令接线并实测（见下） |
 
@@ -29,7 +29,7 @@
 | 步骤 | 结果 |
 | --- | --- |
 | typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
-| unit-tests | PASS（`tests 719 / pass 719 / fail 0`，23 个测试文件） |
+| unit-tests | PASS（`tests 730 / pass 730 / fail 0 / skipped 0`，24 个测试文件） |
 | ci-assert | PASS（8 项静态断言全 ok） |
 | fixtures | PASS（fixtures + mock packs 重建一致） |
 | e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |

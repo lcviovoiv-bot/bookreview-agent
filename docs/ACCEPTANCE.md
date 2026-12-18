@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 719 / pass 719 / fail 0 / skipped 0`（23 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 730 / pass 730 / fail 0 / skipped 0`（24 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 8 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
@@ -90,7 +90,7 @@ node eval/gate.ts
 | `cli review fixtures/sample-planted.md` arm A | exit 0，26 条批注 |
 | `cli audit-review` | 21/21 checks ok |
 | `cli fix --mode errata`（sample-planted） | applied 21 / skipped 3（未确认），勘误表 xlsx 生成，audit-fix 11/11 |
-| `cli format plan/apply/rollback/draft` | plan 16 项（含 dedup 4），apply 1 条 → 勘误表 xlsx；rollback → reverted 1 + `.reverted`；list-rules 13 条 |
+| `cli format plan/apply/rollback/draft` | plan 16 项（含 dedup 4）；apply 3 条 → 勘误表 xlsx（非 docx 输入自动降级，见 D-030）；rollback → reverted 1 + `.reverted`；list-rules 13 条 |
 | `cli serve` + HTTP | `GET /` 200（7 处 `<mark>`）；`GET /api/state` actions 0；`POST /api/action {seen}` → seq 1 写入 actions.jsonl |
 | `cli export` × 4 | review_letter / author_list / author_report / errata 全 ok |
 | `cli learn` | ok（无 llm 降级） |
