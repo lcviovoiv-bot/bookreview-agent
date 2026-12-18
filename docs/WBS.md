@@ -76,3 +76,10 @@ B0 底座   ──► B1 结构/存储 ──► B2 确定性层+packs ──►
 ## 运行时集成（lead 亲自）
 
 - `src/cli.ts` 全部子命令接线、`tools/typecheck.ts`、`docs/STATUS.md`、`docs/DECISIONS.md`、每批门禁 + git commit、最终冒烟与交付。
+
+## 收尾备注（2026-12-18，lead）
+
+- B6-01 的评测夹具生成器最终落在 **`tools/make-eval-fixtures.ts`**（不是 `tools/make-fixtures.ts`）：`tools/make-fixtures.ts` 保持原样（原 6 个 fixtures 逐字节不变），168 项植入 / 20 段探针 / mock 场景由新生成器产出，`tests/eval-fixtures.test.ts` 校验（9 个用例）。
+- B6-02 的 `eval/eval.ts` + `tests/eval.test.ts` 由 eng-b6-02 交付；`eval/gate.ts` 的 eval 步加 `--as-of 2026-01-20`（见 D-027）。
+- `README.md`、`docs/ACCEPTANCE.md`、`docs/STATUS.md`、`docs/DECISIONS.md` 由 lead 写。
+- 全部批次状态见 `docs/STATUS.md`；验收证据见 `docs/ACCEPTANCE.md`。
