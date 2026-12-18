@@ -66,16 +66,76 @@ function balancedAt(s: string, start: number): Balanced | null {
 }
 
 /** 文本里所有平衡的 {...} / [...] 片段（按出现顺序）；不闭合的尾部片段也作为「截断候选」给出。 */
-function bracketsIn(s: string): string[] {
+const SEP_BEFORE = new Set([':', '：', '=', ',', '，', ';', '；', '。', '、', '!', '！', '?', '？'])
+
+function wsChar(c: string): boolean { return c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\u3000' }
+
+/** 括号必须出现在「起头位置」：串首、空白之后或分隔符之后；句中（如 `见[1]`）不算。 */
+function admissibleStart(s: string, i: number, open: string): boolean {
+  if (i <= 0) return true
+  const p = s[i - 1]!
+  if (wsChar(p) || SEP_BEFORE.has(p) || p === '`' || p === '"' || p === '(' || p === '（') return true
+  // 「答案{...}」这类中文紧贴对象也算起头；数组 `[` 不行（避免 见[1] / 文献[3] 误抽）
+  return open === '{' && p.charCodeAt(0) > 0x2e7f
+}
+
+/** 内容像不像 JSON：'{' 后必须是 '"' / '\'' / '}' / 合法的裸键首字母；'[' 后必须是合法值的起始。 */
+function plausibleContent(s: string, i: number): boolean {
+  const open = s[i]!
+  let j = i + 1
+  while (j < s.length && wsChar(s[j]!)) j++
+  if (j >= s.length) return false
+  const n = s[j]!
+  if (open === '{') return n === '}' || n === '"' || n === "'" || n === '“' || n === '‘' || /[A-Za-z_$]/.test(n)
+  return n === ']' || n === '{' || n === '[' || n === '"' || n === "'" || n === '“' || n === '‘'
+    || (n >= '0' && n <= '9') || n === '-' || n === '+' || n === '.' || n === 't' || n === 'f' || n === 'n'
+}
+
+/**
+ * 顶层数组候选的严格校验（仅用于非围栏的原文扫描）：`[1]` / `[1-2]` 这类像引文标注的片段不算 JSON；
+ * 合法数组须为空数组、含顶层逗号（多元素）或首元素是对象 / 字符串 / 数组。
+ */
+function arrayLooksJson(text: string): boolean {
+  const t = text.trim()
+  if (t === '[]') return true
+  let depth = 0
+  let inStr: string | null = null
+  let esc = false
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]!
+    if (inStr !== null) {
+      if (esc) { esc = false; continue }
+      if (c === '\\') { esc = true; continue }
+      if (c === inStr) inStr = null
+      continue
+    }
+    if (c === '"') { inStr = '"'; continue }
+    if (c === '{' || c === '[') { depth++; if (depth === 2) return true; continue }
+    if (c === '}' || c === ']') { depth--; continue }
+    if (c === ',' && depth === 1) return true
+  }
+  let j = 1
+  while (j < t.length && wsChar(t[j]!)) j++
+  const first = t[j]
+  return first === '"' || first === '{' || first === '['
+}
+
+function bracketsIn(s: string, strictArrays: boolean): string[] {
   const out: string[] = []
   let i = 0
   while (i < s.length) {
     const c = s[i]!
     if (c === '{' || c === '[') {
-      const b = balancedAt(s, i)
-      if (b) { out.push(b.text); i = b.end; continue }
-      out.push(s.slice(i)) // 截断候选
-      break
+      if (admissibleStart(s, i, c) && plausibleContent(s, i)) {
+        const b = balancedAt(s, i)
+        if (b) {
+          if (strictArrays && c === '[' && !arrayLooksJson(b.text)) { i = b.end; continue }
+          out.push(b.text); i = b.end; continue
+        }
+        // 截断候选：只有 '[' 起头且「内容像数组」时才保留（避免把纯文本的 '[' 当截断 JSON）
+        if (!(strictArrays && c === '[') || /^\[\s*(?:\{|\{|"|\[|\d+\s*,)/.test(s.slice(i, i + 16))) out.push(s.slice(i))
+        break
+      }
     }
     i++
   }
@@ -96,9 +156,9 @@ export function jsonCandidates(text: string): string[] {
   add(clean)
   for (const f of stripFences(clean)) {
     add(f)
-    for (const b of bracketsIn(f)) add(b)
+    for (const b of bracketsIn(f, false)) add(b)
   }
-  for (const b of bracketsIn(clean)) add(b)
+  for (const b of bracketsIn(clean, true)) add(b)
   return out
 }
 

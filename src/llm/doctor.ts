@@ -34,6 +34,14 @@ const DEFAULT_TIMEOUT_MS = 20_000
 
 function stripSlash(s: string): string { return s.replace(/\/+$/, '') }
 
+/** 由 baseUrl + 子路径构造端点 URL（用 URL 对象拼 pathname，baseUrl 带查询串时也正确）。 */
+function endpointUrl(baseUrl: string, sub: string): string {
+  const u = new URL(baseUrl)
+  u.pathname = u.pathname.replace(/\/+$/, '') + sub
+  u.hash = ''
+  return u.toString()
+}
+
 /** 环回主机（本机 mock-dsapi）→ 'mock'；其它 → 'live'。 */
 export function detectSource(baseUrl: string): RuntimeSource {
   try {
@@ -67,6 +75,8 @@ async function req(
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       signal: ac.signal,
+      // 不跟随重定向（与 client.ts 同口径）：3xx 交由调用方当探测失败处理，避免跳到未配置的主机/端口
+      redirect: 'manual',
     })
     const text = await res.text()
     return { status: res.status, text, json: parseJsonSafe(text), ms: performance.now() - t0 }
@@ -106,7 +116,8 @@ function readModelMeta(json: unknown, model: string): ModelMeta {
   const list = Array.isArray(json) ? json : Array.isArray((json as { data?: unknown }).data) ? (json as { data: unknown[] }).data : []
   const items = list.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
   empty.rawCount = items.length
-  const hit = items.find(x => x.id === model || x.name === model || x.model === model) ?? (items.length === 1 ? items[0] : undefined)
+  // rev-b0-01 #5：只有 id / name 精确匹配才采信元数据（不再「只有一个就认」）
+  const hit = items.find(x => x.id === model || x.name === model || x.model === model)
   if (!hit) return empty
   const pick = (...keys: string[]): number | null => {
     for (const k of keys) {
@@ -157,13 +168,22 @@ export async function runDoctor(baseUrl: string, model: string, apiKey?: string,
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const base = stripSlash(baseUrl)
     if (!/^https?:\/\//i.test(base)) throw new BrError('DOCTOR_BAD_BASE_URL', `baseUrl 必须是 http(s)：${baseUrl}`)
+    let modelsUrl = ''
+    let chatUrl = ''
+    try {
+      modelsUrl = endpointUrl(baseUrl, '/models')
+      chatUrl = endpointUrl(baseUrl, '/chat/completions')
+    } catch {
+      modelsUrl = `${base}/models`
+      chatUrl = `${base}/chat/completions`
+    }
     const auth = apiKey
 
     // ---- 1) GET /models
     let meta: ModelMeta = { found: false, contextWindow: null, maxOutputTokens: null, rawCount: 0 }
     if (!dis.models) {
       try {
-        const r = await req(doFetch, `${base}/models`, { apiKey: auth, timeoutMs })
+        const r = await req(doFetch, modelsUrl, { apiKey: auth, timeoutMs })
         if (r.status >= 200 && r.status < 300) {
           meta = readModelMeta(r.json, model)
           if (!meta.found && meta.rawCount > 0) warnings.push(`/models 未列出模型 ${model}（共 ${meta.rawCount} 个），继续按该模型探测`)
@@ -181,7 +201,7 @@ export async function runDoctor(baseUrl: string, model: string, apiKey?: string,
 
     // 探针公共函数：发一条最小 chat。
     const probeChat = async (extra: Record<string, unknown>, content: string, maxTokens: number): Promise<RawRes> =>
-      req(doFetch, `${base}/chat/completions`, {
+      req(doFetch, chatUrl, {
         method: 'POST', apiKey: auth, timeoutMs,
         body: { model, messages: [{ role: 'user', content }], max_tokens: maxTokens, stream: false, ...extra },
       })

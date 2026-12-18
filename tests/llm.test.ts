@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LlmClient } from '../src/llm/client.ts'
+import { LlmClient, isResponseFormatError, DEFAULT_TIMEOUT_MS } from '../src/llm/client.ts'
 import { extractJson, repairJson, parseJsonLoose, stripFences } from '../src/llm/json-repair.ts'
 import {
   CONTINUE_MAX, CONTINUE_TAIL_CHARS, tailOf, overlapLength, spliceContinue, buildContinueMessages,
@@ -33,6 +33,7 @@ import { BrError } from '../src/util/errors.ts'
 
 interface StubRequest { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: any; text: string }
 interface StubReply { status?: number; json?: unknown; text?: string; delayMs?: number; destroy?: boolean }
+interface StubReplyHeaders { headers?: Record<string, string> }
 type Handler = (req: StubRequest) => StubReply | Promise<StubReply>
 interface StubHandle { origin: string; baseUrl: string; requests: StubRequest[]; close(): Promise<void> }
 
@@ -58,7 +59,7 @@ async function startStub(handler: Handler): Promise<StubHandle> {
           if (out.writableEnded || out.destroyed) return
           const status = reply.status ?? 200
           const payload = reply.text !== undefined ? reply.text : JSON.stringify(reply.json ?? {})
-          out.writeHead(status, { 'content-type': 'application/json' })
+          out.writeHead(status, { 'content-type': 'application/json', ...((reply as StubReplyHeaders).headers ?? {}) })
           out.end(payload)
         } catch { /* 客户端已中止：忽略 */ }
       })()
@@ -817,5 +818,346 @@ test('端到端（mock-dsapi）：noJsonMode 400 降级 + truncateOnce 截断续
     assert.equal(mock.log[1]!.jsonMode, false)
   } finally {
     await mock.close()
+  }
+})
+
+// ================================================================ rev-b0-01 复审缺陷修复（第二轮新增用例）
+
+// ---- #1 重定向不得绕过主机白名单
+
+test('rev#1 重定向：302 Location → 另一台桩（换端口）时必须抛 LLM_HTTP，不跟随、stats.calls 计 1、目标桩 0 请求', async () => {
+  const target = await startStub(() => ({ json: completion('{"from":"target"}') }))
+  try {
+    const redirector = await startStub(() => ({
+      status: 302,
+      text: '',
+      headers: { location: `${target.baseUrl}/chat/completions` },
+    } as StubReply & StubReplyHeaders))
+    try {
+      const client = new LlmClient({ baseUrl: redirector.baseUrl, model: 'stub-model', maxRetries: 2, retryDelayMs: 1 })
+      await assertRejectsCode(client.chat(MSG, { json: true }), 'LLM_HTTP')
+      assert.equal(client.stats.calls, 1) // 只发了 1 次请求（不跟随、不重试）
+      assert.equal(client.stats.retries, 0)
+      assert.equal(redirector.requests.length, 1)
+      assert.equal(target.requests.length, 0) // 目标桩 0 请求
+    } finally {
+      await redirector.close()
+    }
+  } finally {
+    await target.close()
+  }
+})
+
+test('rev#1 重定向：307 / 301 同样拒绝（不跟随）；正常 200 不受影响', async () => {
+  for (const code of [301, 307, 308]) {
+    const target = await startStub(() => ({ json: completion('{"from":"target"}') }))
+    try {
+      const redirector = await startStub(() => ({ status: code, text: '', headers: { location: `${target.baseUrl}/chat/completions` } } as StubReply & StubReplyHeaders))
+      try {
+        const client = new LlmClient({ baseUrl: redirector.baseUrl, model: 'stub-model', maxRetries: 1, retryDelayMs: 1 })
+        await assertRejectsCode(client.chatJson(MSG), 'LLM_HTTP')
+        assert.equal(client.stats.calls, 1)
+        assert.equal(target.requests.length, 0)
+      } finally {
+        await redirector.close()
+      }
+    } finally {
+      await target.close()
+    }
+  }
+  // 同主机 302 也不跟随（3xx 一律当错误）：只发 1 次、不重发、报 LLM_HTTP
+  await withStub((req) => req.url.includes('/followed') ? ({ json: completion('{"followed":true}') }) : ({
+    status: 302, text: '', headers: { location: '/v1/followed' },
+  } as StubReply & StubReplyHeaders), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chat(MSG, { json: true }), 'LLM_HTTP')
+    assert.equal(stub.requests.length, 1)
+    assert.equal(stub.requests[0]!.url, '/v1/chat/completions')
+  })
+  // 正常 200 不受影响
+  await withStub(() => ({ json: completion('{"ok":true}') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG, { json: true })
+    assert.equal(r.content, '{"ok":true}')
+  })
+})
+
+// ---- #2 续写拼接：重头重说 / 前缀对齐 / 截断不接受半截 JSON
+
+test('rev#2a spliceContinue：next 以 prev 开头（重头重说）→ 整段取 next；prev 以 next 开头 → 忽略 next', () => {
+  // 重头重说：模型重发了前半 + 继续写 → 以 next 为准，不能把 prev 再拼一遍
+  assert.equal(spliceContinue('第一段甲乙', '第一段甲乙丙丁'), '第一段甲乙丙丁')
+  assert.equal(spliceContinue('{"items":[1,2', '{"items":[1,2,3]}'), '{"items":[1,2,3]}')
+  // 只复述了已有内容的一截 → 忽略 next
+  assert.equal(spliceContinue('第一段甲乙丙丁', '第一段甲'), '第一段甲乙丙丁')
+  assert.equal(spliceContinue('abc', 'abc'), 'abc')
+  // suffix-prefix 对齐仍生效（既有行为）
+  assert.equal(spliceContinue('hello world', 'world peace'), 'hello world peace')
+  // 无重合 → concat（最后手段）
+  assert.equal(spliceContinue('abc', 'xyz'), 'abcxyz')
+  // 断点处被重头覆盖：拼接结果 = 完整 JSON（旧实现会 concat 出损坏串）
+  const full = '{"items":[1,2,3,4],"ok":true}'
+  const prev = full.slice(0, 12)
+  assert.equal(spliceContinue(prev, full), full)
+})
+
+test('rev#2a chatJson：第 1 次 length 截断（700 字）+ 第 2 次返回 full（重头重说）→ 得完整 20 条，calls=2、reruns=0', async () => {
+  const items = Array.from({ length: 20 }, (_, i) => ({
+    quote: `第${String(i + 1).padStart(2, '0')}处引文` + '甲乙丙丁戊己庚辛壬癸'.repeat(3),
+    type: 'typo', wrong: '做为', right: '作为', reason: '混淆对', confidence: 0.9,
+  }))
+  const full = JSON.stringify({ candidates: items })
+  assert.equal(items.length, 20)
+  assert.ok(full.length > 700, `full 应 > 700 字，实际 ${full.length}`)
+  const truncated = full.slice(0, 700)
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion(truncated, { finishReason: 'length' }) }
+    // 第 2 次：模型重头完整重说（不是前缀续写）→ 旧 spliceContinue 会 concat 出坏 JSON
+    return { json: completion(full, { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value, result } = await client.chatJson<{ candidates: unknown[] }>(MSG)
+    assert.equal(value.candidates.length, 20)
+    assert.equal(result.continued, 1)
+    assert.equal(result.content, full)
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.reruns, 0)
+    assert.equal(stub.requests.length, 2)
+  })
+})
+
+test('rev#2b chatJson：续写 4 次仍 length（半截 JSON）→ 不接受 repairJson 半截对象，重跑 2 次后抛 LLM_JSON_INVALID（calls=15、reruns=2）', async () => {
+  const full = JSON.stringify({ candidates: Array.from({ length: 20 }, (_, i) => ({ id: i, quote: '甲乙丙丁'.repeat(30) })) })
+  const half = full.slice(0, Math.floor(full.length / 2))
+  assert.ok(repairJson(half) !== null, '前提：半截 JSON 是「可修复」的（旧实现会静默接受）')
+  await withStub(() => ({ json: completion(half, { finishReason: 'length' }) }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chatJson<{ candidates: unknown[] }>(MSG), 'LLM_JSON_INVALID')
+    // 每次 chat：1 + 4 次续写 = 5 次 HTTP；共 3 次尝试（首次 + 2 次重跑）
+    assert.equal(client.stats.reruns, 2)
+    assert.equal(client.stats.calls, 15)
+    assert.equal(stub.requests.length, 15)
+    assert.equal(client.stats.retries, 0)
+  })
+})
+
+test('rev#2b chatJson：length 截断后重跑成功（第 2 次尝试返回完整 JSON）→ reruns=1，不静默接受半截', async () => {
+  const full = JSON.stringify({ candidates: Array.from({ length: 20 }, (_, i) => ({ id: i, quote: '甲乙丙丁'.repeat(30) })) })
+  const half = full.slice(0, Math.floor(full.length / 2))
+  let n = 0
+  await withStub(() => {
+    n++
+    // 第 1 次尝试：5 次请求（1+4 续写）全部 length 半截
+    if (n <= 5) return { json: completion(half, { finishReason: 'length' }) }
+    return { json: completion(full, { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value, result } = await client.chatJson<{ candidates: unknown[] }>(MSG)
+    assert.equal(value.candidates.length, 20)
+    assert.equal(result.finishReason, 'stop')
+    assert.equal(client.stats.reruns, 1)
+    assert.equal(client.stats.calls, 6)
+  })
+})
+
+// ---- #3 400 只有「像 response_format 相关」才降级
+
+test('rev#3 isResponseFormatError：只认 response_format / json_object / unknown parameter / unsupported 线索', () => {
+  assert.equal(isResponseFormatError('response_format is not supported by this model'), true)
+  assert.equal(isResponseFormatError('{"error":{"message":"unknown parameter: response_format"}}'), true)
+  assert.equal(isResponseFormatError('Invalid parameter: response_format'), true)
+  assert.equal(isResponseFormatError('json_object is not supported'), true)
+  assert.equal(isResponseFormatError('this endpoint does not support response_format'), true)
+  assert.equal(isResponseFormatError('maximum context length exceeded: context_length_exceeded'), false)
+  assert.equal(isResponseFormatError('invalid model id'), false)
+  assert.equal(isResponseFormatError(''), false)
+})
+
+test('rev#3 400（非 response_format 原因）→ 不降级抛 LLM_HTTP，jsonModeSupported 保持 true，下一次 json 请求仍带 response_format', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('{"first":true}') }
+    if (n === 2) return { status: 400, json: { error: { message: 'maximum context length exceeded', type: 'invalid_request_error', code: 'context_length_exceeded' } } }
+    return { json: completion('{"third":true}') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 2, retryDelayMs: 1 })
+    const r1 = await client.chatJson<{ first: boolean }>(MSG)
+    assert.equal(r1.value.first, true)
+    assert.equal(client.jsonModeSupported, true)
+    await assertRejectsCode(client.chatJson(MSG), 'LLM_HTTP')
+    assert.equal(client.jsonModeSupported, true) // 不被其它 400 置 false
+    assert.equal(client.stats.retries, 0) // 没有「降级重试」
+    assert.equal(client.stats.calls, 2)
+    // 下一次 json 请求仍带 response_format
+    const r3 = await client.chatJson<{ third: boolean }>(MSG)
+    assert.equal(r3.value.third, true)
+    assert.deepEqual(stub.requests[2]!.body.response_format, { type: 'json_object' })
+    assert.equal(client.stats.calls, 3)
+    assert.equal(client.stats.retries, 0)
+  })
+})
+
+// ---- #4 纯文本方括号不得当 JSON
+
+test('rev#4 extractJson / repairJson：纯文本里的方括号（[严重]、见[1]）不得被当 JSON', () => {
+  assert.equal(extractJson('1. [严重] 第3页第2行有错别字。'), null)
+  assert.equal(extractJson('这一问题见[1]。'), null)
+  assert.equal(extractJson('参见文献[3][4]与图[2-1]。'), null)
+  assert.equal(repairJson('1. [严重] 第3页第2行有错别字。'), null)
+  assert.equal(repairJson('这一问题见[1]。'), null)
+  // 合法 JSON 数组（围栏内 / 冒号后 / 独立成行）仍可抽
+  assert.deepEqual(extractJson('结果如下：[1, 2, 3]'), [1, 2, 3])
+  assert.deepEqual(extractJson('```json\n[{"id": 1}]\n```'), [{ id: 1 }])
+  assert.deepEqual(extractJson('结果=\n[{"id": 1},{"id": 2}]'), [{ id: 1 }, { id: 2 }])
+  // 字面替换对含方括号：数组里字符串内 [ ] 不受影响
+  assert.deepEqual(extractJson('{"pairs":[["[严重]","［严重］"]]}'), { pairs: [['[严重]', '［严重］']] })
+})
+
+test('rev#4 chatJson：模型输出纯文本（含 [严重] / 见[1]）不被当 JSON → 重跑后抛 LLM_JSON_INVALID', async () => {
+  await withStub(() => ({ json: completion('1. [严重] 第3页：这里有问题，见[1]。\n2. [一般] 第5页。') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chatJson(MSG), 'LLM_JSON_INVALID')
+    assert.equal(client.stats.reruns, 2)
+    assert.equal(client.stats.calls, 3)
+  })
+})
+
+test('rev#4 chatJson：顶层标量（数字 / 字符串）不算 JSON 结果；顶层数组可接受', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('42') }
+    return { json: completion('[{"a":1},{"a":2}]') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value } = await client.chatJson<{ a: number }[]>(MSG)
+    assert.deepEqual(value, [{ a: 1 }, { a: 2 }])
+    assert.equal(client.stats.reruns, 1)
+    assert.equal(extractJson('42'), 42) // extractJson 本身仍返回标量（纯函数口径不变）
+  })
+})
+
+// ---- #5 doctor：/models 只有 1 个但 id 不匹配 → 不采信其元数据
+
+test('rev#5 doctor：/models 只有 1 个但 id 不匹配 → 不采信元数据、记 warning、回退默认值', async () => {
+  await withStub((req) => {
+    if (isModelsPath(req.url)) return { json: { object: 'list', data: [{ id: 'other-model', context_window: 999999, max_output_tokens: 12345 }] } }
+    if (req.body && req.body.response_format !== undefined) return { json: completion('{"ok":true}') }
+    if (req.body && req.body.reasoning_effort !== undefined) return { status: 400, json: { error: { message: 'unknown parameter: reasoning_effort' } } }
+    return { json: completion('好', { promptTokens: 5, completionTokens: 2 }) }
+  }, async (stub) => {
+    const info = await runDoctor(stub.baseUrl, 'stub-model', undefined, { timeoutMs: 2000 })
+    assert.notEqual(info.contextWindow, 999999)
+    assert.notEqual(info.maxOutputTokens, 12345)
+    assert.equal(info.contextWindow, 32768)
+    assert.ok(info.warnings!.some(w => w.includes('未列出模型')))
+  })
+})
+
+test('rev#5 doctor：/models id 精确匹配才采信（name 字段匹配也可）', async () => {
+  await withStub((req) => {
+    if (isModelsPath(req.url)) return { json: { data: [{ id: 'other', context_window: 999999 }, { name: 'stub-model', context_window: 131072, max_output_tokens: 16384 }] } }
+    if (req.body && req.body.response_format !== undefined) return { json: completion('{"ok":true}') }
+    if (req.body && req.body.reasoning_effort !== undefined) return { status: 400, json: { error: { message: 'unknown parameter: reasoning_effort' } } }
+    return { json: completion('好', { promptTokens: 5, completionTokens: 2 }) }
+  }, async (stub) => {
+    const info = await runDoctor(stub.baseUrl, 'stub-model', undefined, { timeoutMs: 2000 })
+    assert.equal(info.contextWindow, 131072)
+    assert.equal(info.maxOutputTokens, 16384)
+  })
+})
+
+// ---- #6 baseUrl 带查询串 / 尾斜杠时的 URL 拼接
+
+test('rev#6 chatUrl：baseUrl 带查询串（/v1?key=1）或尾斜杠时仍拼出正确路径（不出现 ?key=1/chat/completions）', async () => {
+  await withStub(() => ({ json: completion('ok') }), async (stub) => {
+    const c1 = new LlmClient({ baseUrl: `${stub.origin}/v1?key=1`, model: 'stub-model', retryDelayMs: 1 })
+    assert.equal(c1.chatUrl().pathname, '/v1/chat/completions')
+    assert.equal(c1.chatUrl().search, '?key=1')
+    await c1.chat(MSG)
+    assert.equal(stub.requests[0]!.url, '/v1/chat/completions?key=1')
+
+    const c2 = new LlmClient({ baseUrl: `${stub.origin}/v1/`, model: 'stub-model', retryDelayMs: 1 })
+    assert.equal(c2.chatUrl().pathname, '/v1/chat/completions')
+    await c2.chat(MSG)
+    assert.equal(stub.requests[1]!.url, '/v1/chat/completions')
+
+    const c3 = new LlmClient({ baseUrl: `${stub.origin}`, model: 'stub-model', retryDelayMs: 1 })
+    assert.equal(c3.chatUrl().pathname, '/chat/completions')
+  })
+})
+
+test('rev#6 doctor：baseUrl 带查询串时 /models 与 /chat/completions 路径正确', async () => {
+  await withStub((req) => {
+    if (isModelsPath(req.url)) return { json: { data: [{ id: 'stub-model' }] } }
+    if (req.body && req.body.response_format !== undefined) return { json: completion('{"ok":true}') }
+    if (req.body && req.body.reasoning_effort !== undefined) return { status: 400, json: { error: { message: 'unknown parameter: reasoning_effort' } } }
+    return { json: completion('好', { promptTokens: 5, completionTokens: 2 }) }
+  }, async (stub) => {
+    const info = await runDoctor(`${stub.baseUrl}?key=1`, 'stub-model', undefined, { timeoutMs: 2000 })
+    assert.equal(info.contextWindow, 32768)
+    assert.ok(stub.requests.length > 0)
+    for (const r of stub.requests) assert.ok(!r.url.includes('?key=1/'), `URL 不应出现 ?key=1/ 形态：${r.url}`)
+    assert.ok(stub.requests.some(r => r.url === '/models?key=1' || r.url === '/v1/models?key=1'))
+    assert.ok(stub.requests.some(r => r.url.startsWith('/v1/chat/completions?key=1')))
+  })
+})
+
+// ---- #7 默认超时常量与文档一致
+
+test('rev#7 DEFAULT_TIMEOUT_MS === 180_000，且未传 timeoutMs 时 client.config.timeoutMs 取该默认值', () => {
+  assert.equal(DEFAULT_TIMEOUT_MS, 180_000)
+  const c = new LlmClient({ baseUrl: 'http://127.0.0.1:1/v1', model: 'm' })
+  assert.equal(c.config.timeoutMs, 180_000)
+  assert.equal(c.config.maxRetries, 2)
+})
+
+test('rev#3 400「unsupported model」等无关报错不触发 json 降级；只有 response_format / json 相关线索才降级', async () => {
+  assert.equal(isResponseFormatError('unsupported model: foo'), false)
+  assert.equal(isResponseFormatError('unsupported value for temperature'), false)
+  assert.equal(isResponseFormatError('"max_tokens" must be positive'), false)
+  await withStub(() => ({ status: 400, json: { error: { message: 'unsupported model: stub-model' } } }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chat(MSG, { json: true }), 'LLM_HTTP')
+    assert.equal(client.jsonModeSupported, true)
+    assert.equal(client.stats.calls, 1) // 没有降级重试
+    assert.equal(client.stats.retries, 0)
+  })
+})
+
+test('rev#2b chatJson（jsonReruns=0）：length 截断后直接抛 LLM_JSON_INVALID，不静默返回半截对象', async () => {
+  const full = JSON.stringify({ candidates: Array.from({ length: 20 }, (_, i) => ({ id: i, quote: '甲乙丙丁'.repeat(30) })) })
+  const half = full.slice(0, Math.floor(full.length / 2))
+  await withStub(() => ({ json: completion(half, { finishReason: 'length' }) }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1, jsonReruns: 0 })
+    await assertRejectsCode(client.chatJson(MSG), 'LLM_JSON_INVALID')
+    assert.equal(client.stats.calls, 5) // 1 + 4 次续写（每次都 length）
+    assert.equal(client.stats.reruns, 0)
+  })
+})
+
+test('rev#1 doctor：GET /models 302 重定向不跟随（不跳到目标桩）', async () => {
+  const target = await startStub(() => ({ json: { data: [{ id: 'stub-model', context_window: 999999 }] } }))
+  try {
+    const redirector = await startStub((req) => {
+      if (isModelsPath(req.url)) return { status: 302, text: '', headers: { location: `${target.origin}/v1/models` } } as StubReply & StubReplyHeaders
+      if (req.body && req.body.response_format !== undefined) return { json: completion('{"ok":true}') }
+      if (req.body && req.body.reasoning_effort !== undefined) return { status: 400, json: { error: { message: 'unknown parameter: reasoning_effort' } } }
+      return { json: completion('好', { promptTokens: 5, completionTokens: 2 }) }
+    })
+    try {
+      const info = await runDoctor(redirector.baseUrl, 'stub-model', undefined, { timeoutMs: 2000 })
+      assert.equal(target.requests.length, 0) // 不跟随到目标桩
+      assert.notEqual(info.contextWindow, 999999)
+      assert.equal(info.contextWindow, 32768)
+      assert.ok(info.warnings!.some(w => w.includes('/models')))
+    } finally {
+      await redirector.close()
+    }
+  } finally {
+    await target.close()
   }
 })

@@ -4,8 +4,9 @@
  * 口径（CONTRACTS §5 / v1.7 §10「输出上限走续写拼接」）：
  *   - 每次续写把「已产出内容」作为 assistant 消息回传，并附一条 user 指令要求「从断点继续」，指令里带
  *     已产出内容的末尾 300 字（CONTINUE_TAIL_CHARS）；最多续写 4 次（CONTINUE_MAX）。
- *   - 拼接时做去重对齐：模型常把断点前的一小段复述出来，spliceContinue 用「后缀 = 前缀」最长重合
- *     （上限 CONTINUE_TAIL_CHARS，最短 CONTINUE_MIN_OVERLAP）消重，而不是盲目 concat。
+ *   - 拼接时做去重对齐：模型常把断点前的一小段复述出来，spliceContinue 先看两种「重头重说」情形
+ *     （next 以 prev 开头 → 整段取 next；prev 以 next 开头 → 忽略 next），再用「后缀 = 前缀」最长重合
+ *     （上限 CONTINUE_TAIL_CHARS，最短 CONTINUE_MIN_OVERLAP）消重，最后才 concat。
  *   - 本文件只提供纯函数；循环与 HTTP 调用在 client.ts。
  */
 import type { ChatMessage } from './types.ts'
@@ -34,12 +35,22 @@ export function overlapLength(prev: string, next: string, maxOverlap: number = C
 }
 
 /**
- * 拼接一次续写：去掉 next 开头与 prev 结尾重合的部分（k ≥ CONTINUE_MIN_OVERLAP 才去重），返回合并串。
- * 若 next 完全被 prev 覆盖（overlap === next.length）→ 返回 prev（不重复计入）。
+ * 拼接一次续写（rev-b0-01 修订：断点不得静默损坏）。
+ *
+ * 判定顺序：
+ *  1) next 以 prev 开头（模型「重头重说」并已越过断点）→ 整段取 next（不拼、不去重，直接以 next 为准）；
+ *  2) prev 以 next 开头（模型只复述了已有内容的一截）→ 忽略 next，返回 prev；
+ *  3) next 开头与 prev 结尾有 ≥ minOverlap 字的 suffix-prefix 重合 → 去掉重合部分再拼；
+ *  4) 否则原样 concat（最后手段）。
+ * 若 next 完全等于 prev 或以 prev 开头且长度更短 → 视为 (2) 返回 prev。
  */
 export function spliceContinue(prev: string, next: string, minOverlap: number = CONTINUE_MIN_OVERLAP): string {
   if (next === '') return prev
   if (prev === '') return next
+  // 1) 重头重说：next 完整包含 prev 的前缀（含 next === prev）→ 以 next 为准
+  if (next.startsWith(prev)) return next
+  // 2) 只复述了已有内容的一截 → 忽略
+  if (prev.startsWith(next)) return prev
   const k = overlapLength(prev, next)
   if (k === next.length && k >= minOverlap) return prev
   if (k >= minOverlap) return prev + next.slice(k)

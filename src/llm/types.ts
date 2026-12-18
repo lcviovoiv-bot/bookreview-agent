@@ -9,7 +9,7 @@ export interface LlmOptions {
   baseUrl: string
   model: string
   apiKey?: string
-  /** 单次 HTTP 请求超时（ms），默认 120_000 */
+  /** 单次 HTTP 请求超时（ms），默认 180_000（client.ts 的 DEFAULT_TIMEOUT_MS） */
   timeoutMs?: number
   /** 超时 / 网络错误 / 429 / 5xx 的重试次数（不含首次请求），默认 2 */
   maxRetries?: number

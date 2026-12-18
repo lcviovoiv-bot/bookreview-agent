@@ -12,12 +12,16 @@
  * 行为口径：
  *  - URL 白名单：只允许 http(s)，且主机（hostname:port）必须等于构造时 baseUrl 的主机；
  *    其它 URL 一律抛 BrError('LLM_URL_REJECTED')。chat 的 o.url（可选，绝对 URL 或 / 开头路径）也过同一道校验。
- *  - json 模式：body 带 `response_format: { type: 'json_object' }`；端点回 400 → 去掉 response_format 重试，
- *    并在本 client 上记住「不支持 json 模式」（后续请求不再发），本次重试记 stats.retries。
+ *  - json 模式：body 带 `response_format: { type: 'json_object' }`；端点回 400 **且响应体像 response_format 相关**
+ *    （见 isResponseFormatError）→ 去掉 response_format 重试，并在本 client 上记住「不支持 json 模式」（后续请求不再发），
+ *    本次重试记 stats.retries。其它 400（如 context_length_exceeded）不降级，直接抛 LLM_HTTP。
  *  - chatJson：先严格 extractJson（围栏 / 前后废话剥离）；失败走 repairJson；仍失败 → 同一请求重跑，
  *    最多 2 次（共 3 次尝试），每次重跑记 stats.reruns（并发一条纠偏 user 消息）。
+ *    只接受顶层为对象或数组的解析结果（拒绝纯文本误抽）；finish_reason 仍为 'length'（续写已达上限 4 次）时
+ *    输出不完整，一律不接受（含 repairJson 的半截对象）→ 走重跑 / 最终抛 LLM_JSON_INVALID。
  *  - finish_reason === 'length' → 续写拼接：把已产出内容作为 assistant 消息回传 + 带末尾 300 字的续写指令，
- *    最多 4 次（continue.ts 的 CONTINUE_MAX），spliceContinue 做重合去重。续写计入 calls，不计 retries。
+ *    最多 4 次（continue.ts 的 CONTINUE_MAX），spliceContinue 做重合去重（含「重头重说」判定）。续写计入 calls，不计 retries。
+ *  - 重定向：fetch 一律 `redirect: 'manual'`，3xx 一律抛 BrError('LLM_HTTP')，不跟随、不对 Location 再发请求。
  *  - 超时（AbortController）/ 网络错误 / 429 / 5xx → 重试 maxRetries 次（默认 2），指数退避（retryDelayMs 起）；
  *    每次重试记 stats.retries。其它 4xx 直接抛 BrError('LLM_HTTP')。
  *  - stats.calls 每次真实 HTTP 请求 +1（含重试、续写、json 降级）；stats.retries = HTTP 级重试；stats.reruns = json 重跑。
@@ -27,7 +31,7 @@ import { BrError, errMsg } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
 import type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats } from './types.ts'
 import { CONTINUE_MAX, buildContinueMessages, spliceContinue } from './continue.ts'
-import { parseJsonLoose, extractJson, repairJson } from './json-repair.ts'
+import { extractJson, repairJson } from './json-repair.ts'
 
 export type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats }
 
@@ -55,6 +59,27 @@ function stripTrailingSlash(s: string): string {
 
 function isRetryableStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status <= 599)
+}
+
+/**
+ * 400 响应体是否「像 response_format / json 模式相关」的报错。
+ * 只有这类 400 才触发「去掉 response_format 重试 + 粘性关闭 json 模式」；其它 400（如 context_length_exceeded）不降级。
+ */
+export function isResponseFormatError(text: string): boolean {
+  const t = (text ?? '').toLowerCase()
+  if (t === '') return false
+  // 直接点到 response_format / json_object / json mode
+  if (/response[_\s-]?format|json[_\s-]?(?:object|mode|schema)/.test(t)) return true
+  // 「未知/多余参数」类报错（端点不认识 response_format 字段）
+  if (/(?:unknown|unrecognized|unexpected|extra|invalid)\s+(?:request\s+)?(?:parameter|argument|field)|unknown\s+field/.test(t)) return true
+  // 「不支持」类报错：须同时提到 json / format，避免把「unsupported model」等无关 400 误判
+  if (/(?:unsupported|not\s+supported|does\s+not\s+support|unsupport)/.test(t) && /json|format/.test(t)) return true
+  return false
+}
+
+/** 顶层须为对象或数组（JSON 容器），拒绝纯文本误抽出来的标量。 */
+function isJsonContainer(v: unknown): v is Record<string, unknown> | unknown[] {
+  return typeof v === 'object' && v !== null
 }
 
 interface RawReply { status: number; text: string }
@@ -160,7 +185,11 @@ export class LlmClient {
   /** {baseUrl}/chat/completions 的完整 URL（过白名单）。 */
   chatUrl(override?: string): URL {
     if (override !== undefined && override !== '') return this.guardUrl(override)
-    return this.guardUrl(`${this.baseUrl}/chat/completions`)
+    // 用 URL 对象拼 pathname（rev-b0-01 #6）：baseUrl 带查询串时不能字符串拼接
+    const u = new URL(this.base.href)
+    u.pathname = u.pathname.replace(/\/+$/, '') + '/chat/completions'
+    u.hash = ''
+    return this.guardUrl(u)
   }
 
   /** 发起一次 HTTP 请求（带超时 + 计数）。不重试；重试逻辑在 requestChat。 */
@@ -172,7 +201,8 @@ export class LlmClient {
     if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`
     this.stats.calls++
     try {
-      const res = await this.fetchImpl(url.toString(), { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal })
+      // redirect:'manual'（rev-b0-01 #1）：不跟随重定向，避免 302/307 绕过主机白名单
+      const res = await this.fetchImpl(url.toString(), { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal, redirect: 'manual' })
       const text = await res.text()
       return { status: res.status, text }
     } catch (e) {
@@ -219,8 +249,12 @@ export class LlmClient {
         if (!choice) throw new BrError('LLM_BAD_RESPONSE', `LLM 响应缺少 choices[0]：${reply.text.slice(0, 200)}`)
         return { ...choice, calls }
       }
-      // 400 + 带了 response_format → 去 response_format 重试一次，并记住端点不支持 json 模式
-      if (reply.status === 400 && body.response_format !== undefined) {
+      // 3xx（重定向）一律当错误：不跟随、不对 Location 再发请求、不重试
+      if (reply.status >= 300 && reply.status < 400) {
+        throw new BrError('LLM_HTTP', `LLM 端点返回重定向 HTTP ${reply.status}（不跟随；拒绝跳转到其它主机/端口）：${reply.text.slice(0, 160)}`)
+      }
+      // 400 + 带了 response_format + 报错文本像 response_format 相关 → 去 response_format 重试一次，并记住端点不支持 json 模式
+      if (reply.status === 400 && body.response_format !== undefined && isResponseFormatError(reply.text)) {
         delete body.response_format
         this.jsonModeSupported = false
         this.stats.retries++
@@ -283,6 +317,7 @@ export class LlmClient {
   /**
    * chatJson：要求模型输出 JSON。严格抽取（围栏 / 前后废话）→ 失败走 repairJson → 仍失败重跑，
    * 最多重跑 jsonReruns 次（默认 2，共 3 次尝试）；重跑记 stats.reruns。耗尽后抛 BrError('LLM_JSON_INVALID')。
+   * 校验：顶层须为对象或数组；finishReason 仍为 'length'（续写 4 次后仍被截断）的输出不可信，不接受。
    */
   async chatJson<T = unknown>(messages: ChatMessage[], o: ChatJsonOpts = {}): Promise<{ value: T; result: ChatResult }> {
     let reruns = 0
@@ -292,18 +327,32 @@ export class LlmClient {
         { role: 'user', content: '你上一次的输出无法解析为合法 JSON。请重新输出：只输出一个合法的 JSON 对象（或数组），不要输出 markdown 围栏，不要任何解释文字。' },
       ]
       const result = await this.chat(attemptMessages, { temperature: o.temperature, json: true, maxTokens: o.maxTokens, url: o.url })
+      // 续写已达上限仍 length → 输出可能被截断（半截 JSON）：只认严格 parse 通过的完整 JSON，
+      // 绝不接受 repairJson 补出来的「半截对象」（rev-b0-01 #2b）
+      const truncated = result.finishReason === 'length'
+      let value: unknown = undefined
+      let accepted = false
       const strict = extractJson(result.content)
-      if (strict !== null) return { value: strict as T, result }
-      const repaired = repairJson(result.content)
-      if (repaired !== null) {
-        try { return { value: JSON.parse(repaired) as T, result } } catch { /* fallthrough: rerun */ }
+      if (strict !== null) { value = strict; accepted = true }
+      else if (!truncated) {
+        const repaired = repairJson(result.content)
+        if (repaired !== null) {
+          try { value = JSON.parse(repaired) as unknown; accepted = true } catch { accepted = false }
+        }
       }
+      // 顶层须为对象或数组：纯文本里误抽出来的标量（数字 / 字符串）不算 JSON 结果
+      if (accepted && !isJsonContainer(value)) accepted = false
+      if (accepted) return { value: value as T, result }
       if (reruns >= this.jsonReruns) {
-        throw new BrError('LLM_JSON_INVALID', `模型输出无法解析为 JSON（已重跑 ${reruns} 次）：${result.content.slice(0, 200)}`)
+        throw new BrError('LLM_JSON_INVALID', truncated
+          ? `续写已达上限（${CONTINUE_MAX} 次）仍被长度截断，输出不完整无法作为 JSON 接受（已重跑 ${reruns} 次）：${result.content.slice(0, 200)}`
+          : `模型输出无法解析为 JSON（已重跑 ${reruns} 次）：${result.content.slice(0, 200)}`)
       }
       reruns++
       this.stats.reruns++
-      logger.warn(`LLM 输出不是合法 JSON，重跑第 ${reruns}/${this.jsonReruns} 次`)
+      logger.warn(truncated
+        ? `LLM 输出续写 ${CONTINUE_MAX} 次后仍被长度截断（输出不完整），重跑第 ${reruns}/${this.jsonReruns} 次`
+        : `LLM 输出不是合法 JSON，重跑第 ${reruns}/${this.jsonReruns} 次`)
     }
   }
 }
