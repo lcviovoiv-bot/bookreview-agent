@@ -1,0 +1,1612 @@
+[
+  {
+    "id": "pb-proofreading-01",
+    "group": "proofreading",
+    "ruleId": "R-TYPO-PAIR",
+    "quote": "本节做为全书的引言部分，重点说明整理工作的缘起与目标。",
+    "wrong": "做为",
+    "right": "作为",
+    "reason": "混淆对：做为→作为",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-02",
+    "group": "proofreading",
+    "ruleId": "R-TYPO-PAIR",
+    "quote": "既使在条件不具备的情况下，整理工作也应当按计划推进。",
+    "wrong": "既使",
+    "right": "即使",
+    "reason": "混淆对：既使→即使",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-03",
+    "group": "proofreading",
+    "ruleId": "R-TYPO-PAIR",
+    "quote": "读者迫不急待地翻阅这批新上架的地方文献。",
+    "wrong": "迫不急待",
+    "right": "迫不及待",
+    "reason": "成语错字：迫不急待→迫不及待",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-04",
+    "group": "proofreading",
+    "ruleId": "R-TYPO-PAIR",
+    "quote": "项目组一如即往地执行既定的质量控制流程。",
+    "wrong": "一如即往",
+    "right": "一如既往",
+    "reason": "成语错字：一如即往→一如既往",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-05",
+    "group": "proofreading",
+    "ruleId": "R-QUOTE-CURLY",
+    "quote": "本段讨论\"文献\"概念在地方文献研究中的核心地位。",
+    "wrong": "\"文献\"",
+    "right": "“文献”",
+    "reason": "直引号→中文弯引号",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-06",
+    "group": "proofreading",
+    "ruleId": "R-BRACKET-HALF2FULL",
+    "quote": "整理流程的三个阶段如前所述(见图1)。",
+    "wrong": "(见图1)",
+    "right": "（见图1）",
+    "reason": "中文语境半角括号→全角",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-07",
+    "group": "proofreading",
+    "ruleId": "R-ELLIPSIS",
+    "quote": "这段话在原稿中写作...后来被整理者补全。",
+    "wrong": "...",
+    "right": "……",
+    "reason": "省略号形态统一",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-08",
+    "group": "proofreading",
+    "ruleId": "R-DASH",
+    "quote": "从普查到数字化--这是一条完整的工作链条。",
+    "wrong": "--",
+    "right": "——",
+    "reason": "破折号形态统一",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-09",
+    "group": "proofreading",
+    "ruleId": "R-PUNCT-WIDTH",
+    "quote": "这一判断依据三条材料,分别是地方志、谱牒与契约文书。",
+    "wrong": ",",
+    "right": "，",
+    "reason": "中文句内半角逗号→全角",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-10",
+    "group": "proofreading",
+    "ruleId": "R-SPACE-REDUNDANT",
+    "quote": "索引编制需要   耐心与细致。",
+    "wrong": "   ",
+    "right": " ",
+    "reason": "句中连续多空格→单空格",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-11",
+    "group": "proofreading",
+    "ruleId": "R-NUM-THOUSAND",
+    "quote": "本次普查共登记地方文献128000件。",
+    "wrong": "128000",
+    "right": "128,000",
+    "reason": "四位以上数字千分位",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-12",
+    "group": "proofreading",
+    "ruleId": "R-UNIT-SPACE",
+    "quote": "普查范围覆盖半径约10km的行政区域。",
+    "wrong": "10km",
+    "right": "10 km",
+    "reason": "数字与单位间空格",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-13",
+    "group": "proofreading",
+    "ruleId": "R-SEQ-STYLE",
+    "quote": "1、整理工作的首要任务是明确收录范围。",
+    "wrong": "1、",
+    "right": "1.",
+    "reason": "序号层级统一（1、→1.）",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-14",
+    "group": "proofreading",
+    "ruleId": "R-DATE-FORMAT",
+    "quote": "本项目启动于2026.12.18，首批文献同期入库。",
+    "wrong": "2026.12.18",
+    "right": "2026年12月18日",
+    "reason": "日期格式统一",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-15",
+    "group": "proofreading",
+    "ruleId": "R-HALF-FULL-ALNUM",
+    "quote": "该批次文献的编号前缀为ＡＢＣ。",
+    "wrong": "ＡＢＣ",
+    "right": "ABC",
+    "reason": "全角字母→半角",
+    "match": "exact"
+  },
+  {
+    "id": "pb-proofreading-16",
+    "group": "proofreading",
+    "ruleId": "R-SPACE-CJK-LATIN",
+    "quote": "文本处理环节使用了Python脚本语言。",
+    "wrong": "Python",
+    "right": " Python",
+    "reason": "中文与英文之间加空格（前加空格）",
+    "match": "exact"
+  },
+  {
+    "id": "pb-longtail-01",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "地方志的编篡工作通常由地方志办公室主持。",
+    "wrong": "编篡",
+    "right": "编纂",
+    "reason": "形近字误用：编篡→编纂"
+  },
+  {
+    "id": "pb-longtail-02",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "整理者为本卷撰写了详细的校勘记。",
+    "wrong": "校勘记",
+    "right": "校勘记",
+    "reason": "异体写法（存疑项，人工判断）"
+  },
+  {
+    "id": "pb-longtail-03",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "元数据著录是数字化工作的基础环节。",
+    "wrong": "著录",
+    "right": "著录",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-04",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "该抄本卷末有前人题跋三则。",
+    "wrong": "题跋",
+    "right": "题跋",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-05",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "碑文由当地工匠镌刻而成。",
+    "wrong": "镌刻",
+    "right": "镌刻",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-06",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "该书由书坊梓行于清代中期。",
+    "wrong": "梓行",
+    "right": "梓行",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-07",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "底本此处有阙文，据别本补。",
+    "wrong": "阙文",
+    "right": "阙文",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-08",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "校勘记指出此处为衍文，应删。",
+    "wrong": "衍文",
+    "right": "衍文",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-09",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "该处讹字系刊刻疏误。",
+    "wrong": "讹字",
+    "right": "讹字",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-10",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "对照别本可知此处有脱文。",
+    "wrong": "脱文",
+    "right": "脱文",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-11",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "本轮数字化提高了文献的水平和规模。",
+    "wrong": "提高了文献的水平和规模",
+    "right": "提高了文献整理的水平与规模",
+    "reason": "搭配不当：「文献的水平」搭配错误"
+  },
+  {
+    "id": "pb-longtail-12",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "近三年来，馆藏扩大了地方志的数量。",
+    "wrong": "扩大了地方志的数量",
+    "right": "增加了地方志的入藏数量",
+    "reason": "搭配不当：「扩大数量」应为「增加数量」"
+  },
+  {
+    "id": "pb-longtail-13",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "双人复核机制显著降低了错误的发生。",
+    "wrong": "降低了错误的发生",
+    "right": "降低了错误的发生率",
+    "reason": "搭配不当：缺少中心语「率」"
+  },
+  {
+    "id": "pb-longtail-14",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "这批新材料的公布加深了文献的深度。",
+    "wrong": "加深了文献的深度",
+    "right": "加深了对文献的理解",
+    "reason": "搭配不当：语义重复且搭配错误"
+  },
+  {
+    "id": "pb-longtail-15",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "项目组在三年周期内取得了丰硕的成果和经验。",
+    "wrong": "取得了丰硕的成果和经验",
+    "right": "取得了丰硕的成果并积累了经验",
+    "reason": "搭配不当：并列结构不协调"
+  },
+  {
+    "id": "pb-longtail-16",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "标准化流程的引入加快了速度和质量。",
+    "wrong": "加快了速度和质量",
+    "right": "加快了速度并保证了质量",
+    "reason": "搭配不当：速度与质量不可同受「加快」"
+  },
+  {
+    "id": "pb-longtail-17",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "地方文献在区域研究中占据了重要的地位和作用。",
+    "wrong": "占据了重要的地位和作用",
+    "right": "具有重要的地位和作用",
+    "reason": "搭配不当：地位与作用不同受「占据」"
+  },
+  {
+    "id": "pb-longtail-18",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "服务方式的调整满足了读者的需要和水平。",
+    "wrong": "满足了读者的需要和水平",
+    "right": "满足了读者的需要并提升了服务水平",
+    "reason": "搭配不当：需要与水平不同受「满足」"
+  },
+  {
+    "id": "pb-longtail-19",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "这项基础工程产生了深远的影响和意义。",
+    "wrong": "产生了深远的影响和意义",
+    "right": "产生了深远的影响并具有重要意义",
+    "reason": "搭配不当：影响与意义不同受「产生」"
+  },
+  {
+    "id": "pb-longtail-20",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:collocation",
+    "quote": "平台上线后实现了资源的共享和效率。",
+    "wrong": "实现了资源的共享和效率",
+    "right": "实现了资源共享并提高了效率",
+    "reason": "搭配不当：效率不可「实现」"
+  },
+  {
+    "id": "pb-longtail-21",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "这项工作，分为三个阶段。",
+    "wrong": "这项工作，分为三个阶段。",
+    "right": "这项工作分为三个阶段。",
+    "reason": "语境标点：主谓之间误用逗号"
+  },
+  {
+    "id": "pb-longtail-22",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "普查、著录、数字化，是三个环节。",
+    "wrong": "普查、著录、数字化，是三个环节。",
+    "right": "普查、著录、数字化是三个环节。",
+    "reason": "语境标点：并列成分与谓语之间误用逗号"
+  },
+  {
+    "id": "pb-longtail-23",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "我们认为地方文献值得抢救。",
+    "wrong": "我们认为地方文献值得抢救。",
+    "right": "我们认为，地方文献值得抢救。",
+    "reason": "语境标点：谓语动词后缺少停顿逗号"
+  },
+  {
+    "id": "pb-longtail-24",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "材料的整理、和研究同时展开。",
+    "wrong": "材料的整理、和研究同时展开。",
+    "right": "材料的整理和研究同时展开。",
+    "reason": "语境标点：顿号误用于非并列成分之间"
+  },
+  {
+    "id": "pb-longtail-25",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "他提出了三个问题：如何普查,如何著录,如何数字化。",
+    "wrong": "他提出了三个问题：如何普查,如何著录,如何数字化。",
+    "right": "他提出了三个问题：如何普查，如何著录，如何数字化。",
+    "reason": "语境标点：并列分句之间应为全角逗号"
+  },
+  {
+    "id": "pb-longtail-26",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "这批文献的年代,大致在清代中期。",
+    "wrong": "这批文献的年代,大致在清代中期。",
+    "right": "这批文献的年代，大致在清代中期。",
+    "reason": "语境标点：半角逗号用于中文句内"
+  },
+  {
+    "id": "pb-longtail-27",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "值得注意的是;这一判断需要复核。",
+    "wrong": "值得注意的是;这一判断需要复核。",
+    "right": "值得注意的是，这一判断需要复核。",
+    "reason": "语境标点：分号误用于单句内部"
+  },
+  {
+    "id": "pb-longtail-28",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "整理工作分为两段;普查与著录。",
+    "wrong": "整理工作分为两段;普查与著录。",
+    "right": "整理工作分为两段：普查与著录。",
+    "reason": "语境标点：分号应为冒号（解释说明）"
+  },
+  {
+    "id": "pb-longtail-29",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "该版本刊刻于乾隆年间;现藏于省图书馆。",
+    "wrong": "该版本刊刻于乾隆年间;现藏于省图书馆。",
+    "right": "该版本刊刻于乾隆年间，现藏于省图书馆。",
+    "reason": "语境标点：并列分句之间应为逗号"
+  },
+  {
+    "id": "pb-longtail-30",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:punct_ctx",
+    "quote": "所谓地方文献是指;反映地方历史文化的文献。",
+    "wrong": "所谓地方文献是指;反映地方历史文化的文献。",
+    "right": "所谓地方文献，是指反映地方历史文化的文献。",
+    "reason": "语境标点：分号误用且缺少停顿逗号"
+  },
+  {
+    "id": "pb-longtail-31",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "在本轮工作中，文献的篇幅被数字化了。",
+    "wrong": "文献的篇幅被数字化了",
+    "right": "文献的内容被数字化了",
+    "reason": "概念误用：篇幅指长度，不可被数字化"
+  },
+  {
+    "id": "pb-longtail-32",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "从学科定义看，版本学是研究文献内容的学科。",
+    "wrong": "版本学是研究文献内容的学科",
+    "right": "版本学是研究文献版本差异的学科",
+    "reason": "概念误用：版本学的研究对象被误述"
+  },
+  {
+    "id": "pb-longtail-33",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "在学科体系中，目录学主要研究文献的思想价值。",
+    "wrong": "目录学主要研究文献的思想价值",
+    "right": "目录学主要研究文献的著录与流传",
+    "reason": "概念误用：目录学对象被误述"
+  },
+  {
+    "id": "pb-longtail-34",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "需要说明的是，校勘学等同于文献学。",
+    "wrong": "校勘学等同于文献学",
+    "right": "校勘学是文献学的一个分支",
+    "reason": "概念误用：学科关系被误述为等同"
+  },
+  {
+    "id": "pb-longtail-35",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "在技术语境下，元数据就是目录。",
+    "wrong": "元数据就是目录",
+    "right": "元数据是描述文献的数据，目录是其一种呈现形式",
+    "reason": "概念误用：元数据与目录被等同"
+  },
+  {
+    "id": "pb-longtail-36",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "就项目定位而言，数字化的目的是取代纸本。",
+    "wrong": "数字化的目的是取代纸本",
+    "right": "数字化的目的是提供可检索的副本并减少原件使用",
+    "reason": "概念误用：数字化目的被误述"
+  },
+  {
+    "id": "pb-longtail-37",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "在检索工具的分类中，索引等同于书目。",
+    "wrong": "索引等同于书目",
+    "right": "索引与书目是两种不同的检索工具",
+    "reason": "概念误用：索引与书目被等同"
+  },
+  {
+    "id": "pb-longtail-38",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "按文献类型划分，地方志属于档案。",
+    "wrong": "地方志属于档案",
+    "right": "地方志属于地方文献，与档案有交叉但不相同",
+    "reason": "概念误用：文献类型归属被误述"
+  },
+  {
+    "id": "pb-longtail-39",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "就内容而言，谱牒记录的是国家制度。",
+    "wrong": "谱牒记录的是国家制度",
+    "right": "谱牒记录的是家族世系与人物事迹",
+    "reason": "概念误用：谱牒内容被误述"
+  },
+  {
+    "id": "pb-longtail-40",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "需要谨慎的是，引文分析可以判断文献的学术价值。",
+    "wrong": "引文分析可以判断文献的学术价值",
+    "right": "引文分析描述文献被使用情况，不能直接判断学术价值",
+    "reason": "概念误用：引文分析的解释边界被越界"
+  },
+  {
+    "id": "pb-longtail-41",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "别本此处有阑入之文。",
+    "wrong": "阑入",
+    "right": "阑入",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-42",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "整理者不应臆补缺字。",
+    "wrong": "臆补",
+    "right": "臆补",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-43",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "校勘当避免妄改底本。",
+    "wrong": "妄改",
+    "right": "妄改",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-44",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "该书后由书坊复刻流传。",
+    "wrong": "复刻",
+    "right": "覆刻",
+    "reason": "形近字误用：复刻→覆刻"
+  },
+  {
+    "id": "pb-longtail-45",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "此件为清代钞本。",
+    "wrong": "钞本",
+    "right": "抄本",
+    "reason": "异体写法：钞本→抄本（规范词）"
+  },
+  {
+    "id": "pb-longtail-46",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "扫描件需保留原始图象。",
+    "wrong": "图象",
+    "right": "图像",
+    "reason": "规范词：图象→图像"
+  },
+  {
+    "id": "pb-longtail-47",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "著录项包括题名与责任者。",
+    "wrong": "题名",
+    "right": "题名",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-48",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "该条目缺少责任者信息。",
+    "wrong": "责任者",
+    "right": "责任者",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-49",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "题录中出版地缺失。",
+    "wrong": "出版地",
+    "right": "出版地",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-50",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "期刊条目需补卷期。",
+    "wrong": "卷期",
+    "right": "卷期",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-51",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "引文缺少起止页码。",
+    "wrong": "页码",
+    "right": "页码",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-52",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "平台为每条记录分配唯一标识符。",
+    "wrong": "标识符",
+    "right": "标识符",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-53",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "主题标引使用受控词表。",
+    "wrong": "受控词",
+    "right": "受控词",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-54",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "词表需标注上位词关系。",
+    "wrong": "上位词",
+    "right": "上位词",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-55",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "词表需标注下位词关系。",
+    "wrong": "下位词",
+    "right": "下位词",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-56",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "同义词在词表中记为等同词。",
+    "wrong": "等同词",
+    "right": "等同词",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-57",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "索引条目包含参照项。",
+    "wrong": "参照项",
+    "right": "参照项",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-58",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "目录由若干款目组成。",
+    "wrong": "款目",
+    "right": "款目",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-59",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:typo",
+    "quote": "卡片目录使用导片分隔。",
+    "wrong": "导片",
+    "right": "导片",
+    "reason": "术语写法（存疑项）"
+  },
+  {
+    "id": "pb-longtail-60",
+    "group": "longtail",
+    "ruleId": "PROOF_BOOK:concept",
+    "quote": "从定义上看，书目是文献的目录。",
+    "wrong": "书目是文献的目录",
+    "right": "书目是著录文献并揭示其流传的检索工具",
+    "reason": "概念误用：书目的定义被窄化为「目录」"
+  },
+  {
+    "id": "pb-review-01",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "普查结果显示，本馆藏地方文献共计三万件，其中清代文献占多数。",
+    "wrong": "本馆藏地方文献共计三万件",
+    "reason": "跨章数量矛盾（第二章 vs 第五章）",
+    "suggestedSeverity": "BLOCKER",
+    "secondQuote": "本馆藏地方文献共计五万件"
+  },
+  {
+    "id": "pb-review-02",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "按项目档案记载，该项目始于二零一九年。",
+    "wrong": "该项目始于二零一九年",
+    "reason": "跨章起始年份矛盾",
+    "suggestedSeverity": "BLOCKER",
+    "secondQuote": "该项目始于二零一八年"
+  },
+  {
+    "id": "pb-review-03",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "从体例上看，全书共分八章，各章按主题展开。",
+    "wrong": "全书共分八章",
+    "reason": "跨章章节数矛盾",
+    "suggestedSeverity": "CRITICAL",
+    "secondQuote": "全书共分十章"
+  },
+  {
+    "id": "pb-review-04",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "根据任务分工，整理工作由甲馆承担。",
+    "wrong": "整理工作由甲馆承担",
+    "reason": "跨章承担主体矛盾",
+    "suggestedSeverity": "CRITICAL",
+    "secondQuote": "整理工作由乙馆承担"
+  },
+  {
+    "id": "pb-review-05",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "凡例中写明，收录范围以清代为限。",
+    "wrong": "收录范围以清代为限",
+    "reason": "跨章收录范围矛盾",
+    "suggestedSeverity": "BLOCKER",
+    "secondQuote": "收录范围以民国为限"
+  },
+  {
+    "id": "pb-review-06",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "技术方案规定，索引采用主题词表。",
+    "wrong": "索引采用主题词表",
+    "reason": "跨章索引方式矛盾",
+    "suggestedSeverity": "CRITICAL",
+    "secondQuote": "索引采用分类法"
+  },
+  {
+    "id": "pb-review-07",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "校勘说明中记载，底本为乾隆刻本。",
+    "wrong": "底本为乾隆刻本",
+    "reason": "跨章底本版本矛盾",
+    "suggestedSeverity": "BLOCKER",
+    "secondQuote": "底本为嘉庆刻本"
+  },
+  {
+    "id": "pb-review-08",
+    "group": "review",
+    "ruleId": "REVIEW:consistency",
+    "quote": "流程图显示，全流程共九个环节。",
+    "wrong": "全流程共九个环节",
+    "reason": "跨章环节数矛盾",
+    "suggestedSeverity": "CRITICAL",
+    "secondQuote": "全流程共七个环节"
+  },
+  {
+    "id": "pb-review-09",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "数字副本便于检索，因此数字化必然导致纸本消亡。",
+    "wrong": "因此数字化必然导致纸本消亡",
+    "reason": "论证跳跃：前提不足以推出结论",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-10",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "由于普查数量增加，所以文献质量下降，这一判断需要进一步论证。",
+    "wrong": "由于普查数量增加，所以文献质量下降",
+    "reason": "论证跳跃：数量与质量无必然因果",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-11",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "所有地方文献都具有同等学术价值，这显然过于绝对。",
+    "wrong": "所有地方文献都具有同等学术价值",
+    "reason": "绝对化断言，缺乏限定条件",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-12",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "既然存在版本差异，就无法确定文献内容，这一推论并不成立。",
+    "wrong": "既然存在版本差异，就无法确定文献内容",
+    "reason": "论证跳跃：版本差异不否定内容可考",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-13",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "综合上述迹象，因此可以断定该文献为伪作。",
+    "wrong": "因此可以断定该文献为伪作",
+    "reason": "越界断言（且触红线：不得下「伪造」类结论）",
+    "suggestedSeverity": "BLOCKER"
+  },
+  {
+    "id": "pb-review-14",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "因为引文数量多，所以结论必然正确，这是常见的推理错误。",
+    "wrong": "因为引文数量多，所以结论必然正确",
+    "reason": "论证跳跃：引文数量不等于结论正确",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-15",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "只要完成数字化，研究水平就会自动提升，实际上还取决于研究能力。",
+    "wrong": "只要完成数字化，研究水平就会自动提升",
+    "reason": "绝对化因果推断",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-16",
+    "group": "review",
+    "ruleId": "REVIEW:logic",
+    "quote": "由此可见，纸质文献已无保存必要，这一结论过于激进。",
+    "wrong": "由此可见，纸质文献已无保存必要",
+    "reason": "越界结论：与保护原则冲突",
+    "suggestedSeverity": "BLOCKER"
+  },
+  {
+    "id": "pb-review-17",
+    "group": "review",
+    "ruleId": "REVIEW:evidence",
+    "quote": "调查表明读者满意度达到百分之九十八，但未披露调查方法。",
+    "wrong": "调查表明读者满意度达到百分之九十八",
+    "reason": "证据不足：未说明样本量与抽样方式",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-18",
+    "group": "review",
+    "ruleId": "REVIEW:evidence",
+    "quote": "实践证明该方案是唯一可行的，缺少比较对象。",
+    "wrong": "实践证明该方案是唯一可行的",
+    "reason": "证据不足：未提供对照方案",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-19",
+    "group": "review",
+    "ruleId": "REVIEW:evidence",
+    "quote": "数据显示地方文献利用率提高了三倍，但口径未作说明。",
+    "wrong": "数据显示地方文献利用率提高了三倍",
+    "reason": "证据不足：未说明统计口径与基期",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-20",
+    "group": "review",
+    "ruleId": "REVIEW:evidence",
+    "quote": "专家一致认为该方法优于传统方法，具体专家名单未披露。",
+    "wrong": "专家一致认为该方法优于传统方法",
+    "reason": "证据不足：未列出专家与评审过程",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-21",
+    "group": "review",
+    "ruleId": "REVIEW:evidence",
+    "quote": "试点结果证明该流程适用于所有类型文献，试点范围有限。",
+    "wrong": "试点结果证明该流程适用于所有类型文献",
+    "reason": "证据不足：以偏概全",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-22",
+    "group": "review",
+    "ruleId": "REVIEW:evidence",
+    "quote": "问卷显示百分之九十的读者支持该方案，问卷细节待补。",
+    "wrong": "问卷显示百分之九十的读者支持该方案",
+    "reason": "证据不足：样本与回收率未说明",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-23",
+    "group": "review",
+    "ruleId": "REVIEW:structure",
+    "quote": "本章将讨论版本学、目录学与校勘学，但正文只涉及版本学。",
+    "wrong": "本章将讨论版本学、目录学与校勘学",
+    "reason": "结构失衡：章题承诺三项，正文仅展开一项",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-24",
+    "group": "review",
+    "ruleId": "REVIEW:structure",
+    "quote": "审读发现，第三节与第四节内容重复，需要合并。",
+    "wrong": "第三节与第四节内容重复",
+    "reason": "结构问题：章节内容重复",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-25",
+    "group": "review",
+    "ruleId": "REVIEW:structure",
+    "quote": "关于地方志的体例在此不再赘述，但前文并未展开。",
+    "wrong": "关于地方志的体例在此不再赘述",
+    "reason": "结构问题：前文未述及，此处无法衔接",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-26",
+    "group": "review",
+    "ruleId": "REVIEW:structure",
+    "quote": "本章小结如下。",
+    "wrong": "本章小结如下",
+    "reason": "结构问题：缺少实际小结内容",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-27",
+    "group": "review",
+    "ruleId": "REVIEW:structure",
+    "quote": "这一问题留待附录讨论，而附录并未涉及。",
+    "wrong": "这一问题留待附录讨论",
+    "reason": "结构问题：附录中未见对应内容",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-28",
+    "group": "review",
+    "ruleId": "REVIEW:structure",
+    "quote": "从整体上看，各节之间缺乏过渡，阅读体验受影响。",
+    "wrong": "各节之间缺乏过渡",
+    "reason": "结构问题：衔接不足",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-29",
+    "group": "review",
+    "ruleId": "REVIEW:data",
+    "quote": "表三显示清代文献占比为百分之四十，与正文表述一致。",
+    "wrong": "表三显示清代文献占比为百分之四十",
+    "reason": "图表与正文不符（表三 vs 正文）",
+    "suggestedSeverity": "BLOCKER",
+    "secondQuote": "表三显示清代文献占比为百分之六十"
+  },
+  {
+    "id": "pb-review-30",
+    "group": "review",
+    "ruleId": "REVIEW:data",
+    "quote": "图二的曲线表明数量逐年上升，趋势清晰。",
+    "wrong": "图二的曲线表明数量逐年上升",
+    "reason": "图表与正文不符（图二 vs 正文）",
+    "suggestedSeverity": "BLOCKER",
+    "secondQuote": "图二的曲线表明数量逐年下降"
+  },
+  {
+    "id": "pb-review-31",
+    "group": "review",
+    "ruleId": "REVIEW:data",
+    "quote": "表五的合计为三万二千件，但分项相加为三万一千件。",
+    "wrong": "表五的合计为三万二千件",
+    "reason": "数据核对：分项之和与合计不符",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-32",
+    "group": "review",
+    "ruleId": "REVIEW:data",
+    "quote": "公式一给出了检出率的计算方法，其中变量未在正文定义。",
+    "wrong": "公式一给出了检出率的计算方法",
+    "reason": "公式与正文变量定义不一致",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-33",
+    "group": "review",
+    "ruleId": "REVIEW:data",
+    "quote": "图四的坐标轴单位为件，正文则称单位为册。",
+    "wrong": "图四的坐标轴单位为件",
+    "reason": "图表标注：正文称单位为册",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-34",
+    "group": "review",
+    "ruleId": "REVIEW:data",
+    "quote": "表七的年份跨度为清代，但表内含民国条目。",
+    "wrong": "表七的年份跨度为清代",
+    "reason": "图表标注：表内实际含民国条目",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-35",
+    "group": "review",
+    "ruleId": "REVIEW:citation",
+    "quote": "据《某地地方志》第三卷记载，该记载与通行本不同。",
+    "wrong": "据《某地地方志》第三卷记载",
+    "reason": "引文待核：卷次与内容不符（离线只列待核）",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-36",
+    "group": "review",
+    "ruleId": "REVIEW:citation",
+    "quote": "参见王某某二零二零年的研究，题录信息不全。",
+    "wrong": "参见王某某二零二零年的研究",
+    "reason": "引文待核：题录缺失，无法定位",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-37",
+    "group": "review",
+    "ruleId": "REVIEW:citation",
+    "quote": "该结论已被学界普遍接受，但未给出文献依据。",
+    "wrong": "该结论已被学界普遍接受",
+    "reason": "引文待核：无文献支撑",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-38",
+    "group": "review",
+    "ruleId": "REVIEW:citation",
+    "quote": "引自《某氏族谱》卷四，版本信息待补。",
+    "wrong": "引自《某氏族谱》卷四",
+    "reason": "引文待核：族谱版本未说明",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-39",
+    "group": "review",
+    "ruleId": "REVIEW:coherence",
+    "quote": "前文已说明该方法不适用，但此处仍推荐使用该方法。",
+    "wrong": "前文已说明该方法不适用",
+    "reason": "连贯性：与前文结论相反",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-review-40",
+    "group": "review",
+    "ruleId": "REVIEW:coherence",
+    "quote": "如上所述，普查是最后一步，而前文将普查列为第一步。",
+    "wrong": "如上所述，普查是最后一步",
+    "reason": "连贯性：与前文顺序矛盾",
+    "suggestedSeverity": "CRITICAL"
+  },
+  {
+    "id": "pb-kb-01",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-PERSON",
+    "quote": "会议由张建国主持召开。",
+    "wrong": "张建国",
+    "expect": "rule_k",
+    "reason": "M-K2 领导人姓名名录命中"
+  },
+  {
+    "id": "pb-kb-02",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-PERSON",
+    "quote": "与会人员包括李海燕等。",
+    "wrong": "李海燕",
+    "expect": "rule_k",
+    "reason": "M-K2 领导人姓名名录命中"
+  },
+  {
+    "id": "pb-kb-03",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-PERSON",
+    "quote": "报告由王立新宣读。",
+    "wrong": "王立新",
+    "expect": "rule_k",
+    "reason": "M-K2 领导人姓名名录命中"
+  },
+  {
+    "id": "pb-kb-04",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-PERSON",
+    "quote": "前任负责人陈思远也应邀出席。",
+    "wrong": "陈思远",
+    "expect": "rule_k",
+    "reason": "M-K2 领导人姓名名录命中（曾任）"
+  },
+  {
+    "id": "pb-kb-05",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-POSITION",
+    "quote": "时任某大学校长到会讲话。",
+    "wrong": "某大学校长",
+    "expect": "rule_k",
+    "reason": "M-K2 职务名录命中"
+  },
+  {
+    "id": "pb-kb-06",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-POSITION",
+    "quote": "会议由某大学副校长主持。",
+    "wrong": "某大学副校长",
+    "expect": "rule_k",
+    "reason": "M-K2 职务名录命中"
+  },
+  {
+    "id": "pb-kb-07",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-POSITION",
+    "quote": "报告由某研究院院长作说明。",
+    "wrong": "某研究院院长",
+    "expect": "rule_k",
+    "reason": "M-K2 职务名录命中"
+  },
+  {
+    "id": "pb-kb-08",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-ORG",
+    "quote": "本次全国高校教学工作会议在某地举行。",
+    "wrong": "全国高校教学工作会议",
+    "expect": "rule_k",
+    "reason": "M-K2 机构/会议全称命中"
+  },
+  {
+    "id": "pb-kb-09",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-ORG",
+    "quote": "会议传达学习了《关于深化学科建设的若干意见》。",
+    "wrong": "《关于深化学科建设的若干意见》",
+    "expect": "rule_k",
+    "reason": "M-K2 文件全称命中"
+  },
+  {
+    "id": "pb-kb-10",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-SPEECH",
+    "quote": "讲话强调，坚持把立德树人作为根本任务。",
+    "wrong": "坚持把立德树人作为根本任务",
+    "expect": "rule_k",
+    "reason": "M-K2 讲话片段命中"
+  },
+  {
+    "id": "pb-kb-11",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-SPEECH",
+    "quote": "会议指出，以高质量发展统揽全局，以改革创新为根本动力。",
+    "wrong": "以高质量发展统揽全局，以改革创新为根本动力",
+    "expect": "rule_k",
+    "reason": "M-K2 讲话片段命中"
+  },
+  {
+    "id": "pb-kb-12",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-SPEECH",
+    "quote": "讲话提出，把论文写在祖国的大地上。",
+    "wrong": "把论文写在祖国的大地上",
+    "expect": "rule_k",
+    "reason": "M-K2 讲话片段命中"
+  },
+  {
+    "id": "pb-kb-13",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-NAME",
+    "quote": "本项目依据中华人民共和国著作权法开展。",
+    "wrong": "中华人民共和国著作权法",
+    "expect": "rule_k",
+    "reason": "M-K3 法规名称命中"
+  },
+  {
+    "id": "pb-kb-14",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-NAME",
+    "quote": "出版环节须遵守出版管理条例。",
+    "wrong": "出版管理条例",
+    "expect": "rule_k",
+    "reason": "M-K3 法规名称命中"
+  },
+  {
+    "id": "pb-kb-15",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-DOCNO",
+    "quote": "该法由中华人民共和国主席令第六十二号公布。",
+    "wrong": "中华人民共和国主席令第六十二号",
+    "expect": "rule_k",
+    "reason": "M-K3 文号命中"
+  },
+  {
+    "id": "pb-kb-16",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-DOCNO",
+    "quote": "该条例以国务院令第 343 号（2020 年修订）发布。",
+    "wrong": "国务院令第 343 号（2020 年修订）",
+    "expect": "rule_k",
+    "reason": "M-K3 文号命中（完整文号含修订注记）"
+  },
+  {
+    "id": "pb-kb-17",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-ARTICLE",
+    "quote": "依中华人民共和国著作权法第二十四条，属合理使用。",
+    "wrong": "第二十四条",
+    "expect": "rule_k",
+    "reason": "M-K3 条款号命中（合理使用）"
+  },
+  {
+    "id": "pb-kb-18",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-ARTICLE",
+    "quote": "依出版管理条例第二十五条，不得刊载。",
+    "wrong": "第二十五条",
+    "expect": "rule_k",
+    "reason": "M-K3 条款号命中（禁载内容）"
+  },
+  {
+    "id": "pb-kb-19",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-ARTICLE",
+    "quote": "该条依据中华人民共和国著作权法第九十九条，属误引。",
+    "wrong": "第九十九条",
+    "expect": "rule_k",
+    "reason": "M-K3 条款号落空（包内无此条 → law_article_not_found）"
+  },
+  {
+    "id": "pb-kb-20",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-PERSON",
+    "quote": "另据记载，张建国亦曾到会。",
+    "wrong": "另据记载，张建国亦曾到会。",
+    "expect": "rule_k",
+    "reason": "M-K2 姓名命中（第二次出现，用于重复命中测试）"
+  },
+  {
+    "id": "pb-kb-21",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-ORG",
+    "quote": "该项目由某大学牵头申报。",
+    "wrong": "某大学",
+    "expect": "rule_k",
+    "reason": "M-K2 机构全称命中"
+  },
+  {
+    "id": "pb-kb-22",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-ORG",
+    "quote": "成果由某研究院验收。",
+    "wrong": "某研究院",
+    "expect": "rule_k",
+    "reason": "M-K2 机构全称命中"
+  },
+  {
+    "id": "pb-kb-23",
+    "group": "kb",
+    "ruleId": "M-K3",
+    "kbRuleId": "KB-MK3-LAW-NAME",
+    "quote": "修订后的中华人民共和国著作权法已施行。",
+    "wrong": "修订后的中华人民共和国著作权法已施行。",
+    "expect": "rule_k",
+    "reason": "M-K3 法规名称命中（第二次出现）"
+  },
+  {
+    "id": "pb-kb-24",
+    "group": "kb",
+    "ruleId": "M-K2",
+    "kbRuleId": "KB-MK2-SPEECH",
+    "quote": "文件重申，坚持把立德树人作为根本任务。",
+    "wrong": "文件重申，坚持把立德树人作为根本任务。",
+    "expect": "rule_k",
+    "reason": "M-K2 讲话片段命中（第二次出现）"
+  },
+  {
+    "id": "pb-affairs-01",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P1",
+    "quote": "据会议记录，张建国任某大学校长。",
+    "wrong": "张建国任某大学校长",
+    "expect": "rule_k",
+    "reason": "M-K2N P1：稿件声明与包内 holder（王明）不一致"
+  },
+  {
+    "id": "pb-affairs-02",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P1",
+    "quote": "任命文件显示，李海燕任某研究院院长。",
+    "wrong": "李海燕任某研究院院长",
+    "expect": "rule_k",
+    "reason": "M-K2N P1：稿件声明与包内 holder（王立新/李海燕链）比对"
+  },
+  {
+    "id": "pb-affairs-03",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P2",
+    "quote": "报告沿用旧提法，提出又快又好发展。",
+    "wrong": "又快又好发展",
+    "expect": "rule_k",
+    "reason": "M-K2N P2：旧提法在新口径生效后仍使用"
+  },
+  {
+    "id": "pb-affairs-04",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P2",
+    "quote": "文件指出，不再使用「又快又好发展」这一提法。",
+    "wrong": "「又快又好发展」",
+    "expect": "risk",
+    "reason": "M-K2N P2 引述过滤：位于引号内 → 只进 risk"
+  },
+  {
+    "id": "pb-affairs-05",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P2",
+    "quote": "回顾历史，过去曾称『又快又好发展』。",
+    "wrong": "过去曾称『又快又好发展』",
+    "expect": "risk",
+    "reason": "M-K2N P2 引述过滤：标记短语 + 引号 → 只进 risk"
+  },
+  {
+    "id": "pb-affairs-06",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P2",
+    "quote": "该地曾提出又快又好发展的口号，至今仍在沿用。",
+    "wrong": "该地曾提出又快又好发展的口号，至今仍在沿用。",
+    "expect": "rule_k",
+    "reason": "M-K2N P2：仅「曾」字单独出现不触发过滤"
+  },
+  {
+    "id": "pb-affairs-07",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-CLAIM-MISSING",
+    "quote": "当天，某大学校长到会讲话。",
+    "wrong": "某大学校长到会讲话",
+    "expect": "rule_k",
+    "reason": "M-K2N：包内有该 position 但稿件无 claim（claimsNotExtracted 计入）；同时 M-K2 职务名录命中 → 期望 rule_k"
+  },
+  {
+    "id": "pb-affairs-08",
+    "group": "affairs",
+    "ruleId": "M-K2N",
+    "kbRuleId": "KB-MK2N-P1",
+    "quote": "任命公告写明，王明任某大学校长。",
+    "wrong": "王明任某大学校长",
+    "expect": "rule_k",
+    "reason": "M-K2N P1 不命中（holder=王明 一致）；M-K2 职务名录命中 → 期望 rule_k（P1 负例由 kb.test.ts 覆盖）"
+  },
+  {
+    "id": "pb-norms-01",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "该书刊刻于乾隆四十年（1775年）。",
+    "wrong": "乾隆四十年（1775年）",
+    "expect": "rule_k",
+    "reason": "M-K1 纪年换算一致 → era_convert",
+    "ruleTag": "era_convert"
+  },
+  {
+    "id": "pb-norms-02",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "该书刊刻于乾隆四十年（1770年）。",
+    "wrong": "乾隆四十年（1770年）",
+    "expect": "rule_k",
+    "reason": "M-K1 纪年换算相差 5 年 → era_mismatch（可升 BLOCKER）",
+    "ruleTag": "era_mismatch"
+  },
+  {
+    "id": "pb-norms-03",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "该志修于康熙二十三年（1684年）。",
+    "wrong": "康熙二十三年（1684年）",
+    "expect": "rule_k",
+    "reason": "M-K1 纪年换算一致 → era_convert",
+    "ruleTag": "era_convert"
+  },
+  {
+    "id": "pb-norms-04",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "该志修于康熙二十三年（1690年）。",
+    "wrong": "康熙二十三年（1690年）",
+    "expect": "rule_k",
+    "reason": "M-K1 纪年换算相差 6 年 → era_mismatch",
+    "ruleTag": "era_mismatch"
+  },
+  {
+    "id": "pb-norms-05",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "该抄本成于光绪二十四年（1898年）。",
+    "wrong": "光绪二十四年（1898年）",
+    "expect": "rule_k",
+    "reason": "M-K1 纪年换算一致 → era_convert",
+    "ruleTag": "era_convert"
+  },
+  {
+    "id": "pb-norms-06",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "该抄本成于光绪二十四年（1900年）。",
+    "wrong": "光绪二十四年（1900年）",
+    "expect": "rule_k",
+    "reason": "M-K1 纪年换算相差 2 年 → era_mismatch",
+    "ruleTag": "era_mismatch"
+  },
+  {
+    "id": "pb-norms-07",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-ERA",
+    "quote": "战事发生于甲午年（1894）。",
+    "wrong": "甲午年（1894）",
+    "expect": "rule_k",
+    "reason": "M-K1 干支换算一致 → era_convert",
+    "ruleTag": "era_convert"
+  },
+  {
+    "id": "pb-norms-08",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-PLACE",
+    "quote": "该会址当时称北平。",
+    "wrong": "北平",
+    "expect": "rule_k",
+    "reason": "M-K1 历史地名命中 → place_mention",
+    "ruleTag": "place_mention"
+  },
+  {
+    "id": "pb-norms-09",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-PLACE",
+    "quote": "该地清代称奉天。",
+    "wrong": "奉天",
+    "expect": "rule_k",
+    "reason": "M-K1 历史地名命中 → place_mention",
+    "ruleTag": "place_mention"
+  },
+  {
+    "id": "pb-norms-10",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-PLACE",
+    "quote": "该府清代称江宁。",
+    "wrong": "江宁",
+    "expect": "rule_k",
+    "reason": "M-K1 历史地名命中 → place_mention",
+    "ruleTag": "place_mention"
+  },
+  {
+    "id": "pb-norms-11",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-PLACE",
+    "quote": "该县古称番禺。",
+    "wrong": "番禺",
+    "expect": "rule_k",
+    "reason": "M-K1 历史地名命中 → place_mention",
+    "ruleTag": "place_mention"
+  },
+  {
+    "id": "pb-norms-12",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-NORM",
+    "quote": "该类文献还有其它若干种。",
+    "wrong": "其它",
+    "expect": "rule_k",
+    "reason": "M-K1 规范词命中（其它→其他）",
+    "ruleTag": "norm_word"
+  },
+  {
+    "id": "pb-norms-13",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-NORM",
+    "quote": "该版本是惟一的孤本。",
+    "wrong": "惟一",
+    "expect": "rule_k",
+    "reason": "M-K1 规范词命中（惟一→唯一）",
+    "ruleTag": "norm_word"
+  },
+  {
+    "id": "pb-norms-14",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-NORM",
+    "quote": "登录需输入帐号与密码。",
+    "wrong": "帐号",
+    "expect": "rule_k",
+    "reason": "M-K1 规范词命中（帐号→账号）",
+    "ruleTag": "norm_word"
+  },
+  {
+    "id": "pb-norms-15",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-NORM",
+    "quote": "核对完成率百分之百。",
+    "wrong": "百分之百",
+    "expect": "rule_k",
+    "reason": "M-K1 规范词命中（百分之百→100%）",
+    "ruleTag": "norm_word"
+  },
+  {
+    "id": "pb-norms-16",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-NORM",
+    "quote": "路程约 3 Km。",
+    "wrong": "Km",
+    "expect": "rule_k",
+    "reason": "M-K1 单位符号大小写命中（Km→km）",
+    "ruleTag": "norm_word"
+  },
+  {
+    "id": "pb-norms-17",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-DEFINITION",
+    "quote": "该批文献引来不少觊觎。",
+    "wrong": "觊觎",
+    "expect": "rule_k",
+    "reason": "M-K1 辞书释义基线命中（非权威，强制待核）",
+    "ruleTag": "definition_non_authoritative"
+  },
+  {
+    "id": "pb-norms-18",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-DEFINITION",
+    "quote": "经多方斡旋，达成一致。",
+    "wrong": "斡旋",
+    "expect": "rule_k",
+    "reason": "M-K1 辞书释义基线命中",
+    "ruleTag": "definition_non_authoritative"
+  },
+  {
+    "id": "pb-norms-19",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-DEFINITION",
+    "quote": "此卷为全书菁华所在。",
+    "wrong": "菁华",
+    "expect": "rule_k",
+    "reason": "M-K1 辞书释义基线命中",
+    "ruleTag": "definition_non_authoritative"
+  },
+  {
+    "id": "pb-norms-20",
+    "group": "norms",
+    "ruleId": "M-K1",
+    "kbRuleId": "KB-MK1-DEFINITION",
+    "quote": "他在两种方案间踌躇。",
+    "wrong": "踌躇",
+    "expect": "rule_k",
+    "reason": "M-K1 辞书释义基线命中",
+    "ruleTag": "definition_non_authoritative"
+  }
+]

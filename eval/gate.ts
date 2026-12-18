@@ -149,7 +149,9 @@ if (!argv.has('--skip-e2e')) {
 if (!argv.has('--skip-eval')) {
   step('eval', () => {
     if (!existsSync(join(ROOT, 'eval', 'eval.ts'))) return { status: 'SKIP', detail: 'eval/eval.ts 未落盘' }
-    const r = run([join(ROOT, 'eval', 'eval.ts'), '--mock'], { timeoutMs: 900_000 })
+    // --as-of 2026-01-20：mock 知识包的 builtAt/dataAsOf = 2026-01-15；按 today 跑会因「asOf > 90 天 → 包过期」
+    // 被设计性地降为 risk（正确行为，非缺陷），使 K 组召回不可测。用包的数据日期跑，K 组才有意义。
+    const r = run([join(ROOT, 'eval', 'eval.ts'), '--mock', '--as-of', '2026-01-20'], { timeoutMs: 900_000 })
     return { status: r.ok ? 'PASS' : 'FAIL', detail: r.ok ? tail(r.out, 200) : tail(r.out + r.err) }
   })
 }

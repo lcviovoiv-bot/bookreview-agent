@@ -1,0 +1,2280 @@
+{
+  "schema": "bookreview/mock-scenario/1",
+  "meta": {
+    "note": "B6-01 评测场景：审读 40 + 长尾 60 的候选回放（quote 必须逐字出现在 planted-book.md）"
+  },
+  "candidates": [
+    {
+      "quote": "地方志的编篡工作通常由地方志办公室主持。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "编篡",
+      "right": "编纂",
+      "reason": "形近字误用：编篡→编纂",
+      "confidence": 0.9,
+      "summary": "长尾候选：形近字误用：编篡→编纂",
+      "bodyMarkdown": "形近字误用：编篡→编纂。建议改为「编纂」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "形近字误用：编篡→编纂",
+          "support": "地方志的编篡工作通常由地方志办公室主持。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "编纂"
+      },
+      "authorNote": "建议将「编篡」改为「编纂」。"
+    },
+    {
+      "quote": "整理者为本卷撰写了详细的校勘记。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "校勘记",
+      "right": "校勘记",
+      "reason": "异体写法（存疑项，人工判断）",
+      "confidence": 0.9,
+      "summary": "长尾候选：异体写法（存疑项，人工判断）",
+      "bodyMarkdown": "异体写法（存疑项，人工判断）。建议改为「校勘记」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "异体写法（存疑项，人工判断）",
+          "support": "整理者为本卷撰写了详细的校勘记。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "校勘记"
+      },
+      "authorNote": "建议将「校勘记」改为「校勘记」。"
+    },
+    {
+      "quote": "元数据著录是数字化工作的基础环节。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "著录",
+      "right": "著录",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「著录」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "元数据著录是数字化工作的基础环节。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "著录"
+      },
+      "authorNote": "建议将「著录」改为「著录」。"
+    },
+    {
+      "quote": "该抄本卷末有前人题跋三则。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "题跋",
+      "right": "题跋",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「题跋」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "该抄本卷末有前人题跋三则。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "题跋"
+      },
+      "authorNote": "建议将「题跋」改为「题跋」。"
+    },
+    {
+      "quote": "碑文由当地工匠镌刻而成。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "镌刻",
+      "right": "镌刻",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「镌刻」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "碑文由当地工匠镌刻而成。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "镌刻"
+      },
+      "authorNote": "建议将「镌刻」改为「镌刻」。"
+    },
+    {
+      "quote": "该书由书坊梓行于清代中期。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "梓行",
+      "right": "梓行",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「梓行」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "该书由书坊梓行于清代中期。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "梓行"
+      },
+      "authorNote": "建议将「梓行」改为「梓行」。"
+    },
+    {
+      "quote": "底本此处有阙文，据别本补。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "阙文",
+      "right": "阙文",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「阙文」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "底本此处有阙文，据别本补。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "阙文"
+      },
+      "authorNote": "建议将「阙文」改为「阙文」。"
+    },
+    {
+      "quote": "校勘记指出此处为衍文，应删。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "衍文",
+      "right": "衍文",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「衍文」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "校勘记指出此处为衍文，应删。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "衍文"
+      },
+      "authorNote": "建议将「衍文」改为「衍文」。"
+    },
+    {
+      "quote": "该处讹字系刊刻疏误。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "讹字",
+      "right": "讹字",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「讹字」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "该处讹字系刊刻疏误。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "讹字"
+      },
+      "authorNote": "建议将「讹字」改为「讹字」。"
+    },
+    {
+      "quote": "对照别本可知此处有脱文。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "脱文",
+      "right": "脱文",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「脱文」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "对照别本可知此处有脱文。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "脱文"
+      },
+      "authorNote": "建议将「脱文」改为「脱文」。"
+    },
+    {
+      "quote": "本轮数字化提高了文献的水平和规模。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "提高了文献的水平和规模",
+      "right": "提高了文献整理的水平与规模",
+      "reason": "搭配不当：「文献的水平」搭配错误",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：「文献的水平」搭配错误",
+      "bodyMarkdown": "搭配不当：「文献的水平」搭配错误。建议改为「提高了文献整理的水平与规模」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：「文献的水平」搭配错误",
+          "support": "本轮数字化提高了文献的水平和规模。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "提高了文献整理的水平与规模"
+      },
+      "authorNote": "建议将「提高了文献的水平和规模」改为「提高了文献整理的水平与规模」。"
+    },
+    {
+      "quote": "近三年来，馆藏扩大了地方志的数量。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "扩大了地方志的数量",
+      "right": "增加了地方志的入藏数量",
+      "reason": "搭配不当：「扩大数量」应为「增加数量」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：「扩大数量」应为「增加数量」",
+      "bodyMarkdown": "搭配不当：「扩大数量」应为「增加数量」。建议改为「增加了地方志的入藏数量」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：「扩大数量」应为「增加数量」",
+          "support": "近三年来，馆藏扩大了地方志的数量。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "增加了地方志的入藏数量"
+      },
+      "authorNote": "建议将「扩大了地方志的数量」改为「增加了地方志的入藏数量」。"
+    },
+    {
+      "quote": "双人复核机制显著降低了错误的发生。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "降低了错误的发生",
+      "right": "降低了错误的发生率",
+      "reason": "搭配不当：缺少中心语「率」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：缺少中心语「率」",
+      "bodyMarkdown": "搭配不当：缺少中心语「率」。建议改为「降低了错误的发生率」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：缺少中心语「率」",
+          "support": "双人复核机制显著降低了错误的发生。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "降低了错误的发生率"
+      },
+      "authorNote": "建议将「降低了错误的发生」改为「降低了错误的发生率」。"
+    },
+    {
+      "quote": "这批新材料的公布加深了文献的深度。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "加深了文献的深度",
+      "right": "加深了对文献的理解",
+      "reason": "搭配不当：语义重复且搭配错误",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：语义重复且搭配错误",
+      "bodyMarkdown": "搭配不当：语义重复且搭配错误。建议改为「加深了对文献的理解」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：语义重复且搭配错误",
+          "support": "这批新材料的公布加深了文献的深度。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "加深了对文献的理解"
+      },
+      "authorNote": "建议将「加深了文献的深度」改为「加深了对文献的理解」。"
+    },
+    {
+      "quote": "项目组在三年周期内取得了丰硕的成果和经验。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "取得了丰硕的成果和经验",
+      "right": "取得了丰硕的成果并积累了经验",
+      "reason": "搭配不当：并列结构不协调",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：并列结构不协调",
+      "bodyMarkdown": "搭配不当：并列结构不协调。建议改为「取得了丰硕的成果并积累了经验」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：并列结构不协调",
+          "support": "项目组在三年周期内取得了丰硕的成果和经验。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "取得了丰硕的成果并积累了经验"
+      },
+      "authorNote": "建议将「取得了丰硕的成果和经验」改为「取得了丰硕的成果并积累了经验」。"
+    },
+    {
+      "quote": "标准化流程的引入加快了速度和质量。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "加快了速度和质量",
+      "right": "加快了速度并保证了质量",
+      "reason": "搭配不当：速度与质量不可同受「加快」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：速度与质量不可同受「加快」",
+      "bodyMarkdown": "搭配不当：速度与质量不可同受「加快」。建议改为「加快了速度并保证了质量」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：速度与质量不可同受「加快」",
+          "support": "标准化流程的引入加快了速度和质量。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "加快了速度并保证了质量"
+      },
+      "authorNote": "建议将「加快了速度和质量」改为「加快了速度并保证了质量」。"
+    },
+    {
+      "quote": "地方文献在区域研究中占据了重要的地位和作用。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "占据了重要的地位和作用",
+      "right": "具有重要的地位和作用",
+      "reason": "搭配不当：地位与作用不同受「占据」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：地位与作用不同受「占据」",
+      "bodyMarkdown": "搭配不当：地位与作用不同受「占据」。建议改为「具有重要的地位和作用」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：地位与作用不同受「占据」",
+          "support": "地方文献在区域研究中占据了重要的地位和作用。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "具有重要的地位和作用"
+      },
+      "authorNote": "建议将「占据了重要的地位和作用」改为「具有重要的地位和作用」。"
+    },
+    {
+      "quote": "服务方式的调整满足了读者的需要和水平。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "满足了读者的需要和水平",
+      "right": "满足了读者的需要并提升了服务水平",
+      "reason": "搭配不当：需要与水平不同受「满足」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：需要与水平不同受「满足」",
+      "bodyMarkdown": "搭配不当：需要与水平不同受「满足」。建议改为「满足了读者的需要并提升了服务水平」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：需要与水平不同受「满足」",
+          "support": "服务方式的调整满足了读者的需要和水平。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "满足了读者的需要并提升了服务水平"
+      },
+      "authorNote": "建议将「满足了读者的需要和水平」改为「满足了读者的需要并提升了服务水平」。"
+    },
+    {
+      "quote": "这项基础工程产生了深远的影响和意义。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "产生了深远的影响和意义",
+      "right": "产生了深远的影响并具有重要意义",
+      "reason": "搭配不当：影响与意义不同受「产生」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：影响与意义不同受「产生」",
+      "bodyMarkdown": "搭配不当：影响与意义不同受「产生」。建议改为「产生了深远的影响并具有重要意义」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：影响与意义不同受「产生」",
+          "support": "这项基础工程产生了深远的影响和意义。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "产生了深远的影响并具有重要意义"
+      },
+      "authorNote": "建议将「产生了深远的影响和意义」改为「产生了深远的影响并具有重要意义」。"
+    },
+    {
+      "quote": "平台上线后实现了资源的共享和效率。",
+      "task": "PROOF",
+      "candidateType": "collocation",
+      "wrong": "实现了资源的共享和效率",
+      "right": "实现了资源共享并提高了效率",
+      "reason": "搭配不当：效率不可「实现」",
+      "confidence": 0.9,
+      "summary": "长尾候选：搭配不当：效率不可「实现」",
+      "bodyMarkdown": "搭配不当：效率不可「实现」。建议改为「实现了资源共享并提高了效率」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "搭配不当：效率不可「实现」",
+          "support": "平台上线后实现了资源的共享和效率。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "实现了资源共享并提高了效率"
+      },
+      "authorNote": "建议将「实现了资源的共享和效率」改为「实现了资源共享并提高了效率」。"
+    },
+    {
+      "quote": "这项工作，分为三个阶段。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "这项工作，分为三个阶段。",
+      "right": "这项工作分为三个阶段。",
+      "reason": "语境标点：主谓之间误用逗号",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：主谓之间误用逗号",
+      "bodyMarkdown": "语境标点：主谓之间误用逗号。建议改为「这项工作分为三个阶段。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：主谓之间误用逗号",
+          "support": "这项工作，分为三个阶段。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "这项工作分为三个阶段。"
+      },
+      "authorNote": "建议将「这项工作，分为三个阶段。」改为「这项工作分为三个阶段。」。"
+    },
+    {
+      "quote": "普查、著录、数字化，是三个环节。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "普查、著录、数字化，是三个环节。",
+      "right": "普查、著录、数字化是三个环节。",
+      "reason": "语境标点：并列成分与谓语之间误用逗号",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：并列成分与谓语之间误用逗号",
+      "bodyMarkdown": "语境标点：并列成分与谓语之间误用逗号。建议改为「普查、著录、数字化是三个环节。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：并列成分与谓语之间误用逗号",
+          "support": "普查、著录、数字化，是三个环节。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "普查、著录、数字化是三个环节。"
+      },
+      "authorNote": "建议将「普查、著录、数字化，是三个环节。」改为「普查、著录、数字化是三个环节。」。"
+    },
+    {
+      "quote": "我们认为地方文献值得抢救。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "我们认为地方文献值得抢救。",
+      "right": "我们认为，地方文献值得抢救。",
+      "reason": "语境标点：谓语动词后缺少停顿逗号",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：谓语动词后缺少停顿逗号",
+      "bodyMarkdown": "语境标点：谓语动词后缺少停顿逗号。建议改为「我们认为，地方文献值得抢救。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：谓语动词后缺少停顿逗号",
+          "support": "我们认为地方文献值得抢救。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "我们认为，地方文献值得抢救。"
+      },
+      "authorNote": "建议将「我们认为地方文献值得抢救。」改为「我们认为，地方文献值得抢救。」。"
+    },
+    {
+      "quote": "材料的整理、和研究同时展开。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "材料的整理、和研究同时展开。",
+      "right": "材料的整理和研究同时展开。",
+      "reason": "语境标点：顿号误用于非并列成分之间",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：顿号误用于非并列成分之间",
+      "bodyMarkdown": "语境标点：顿号误用于非并列成分之间。建议改为「材料的整理和研究同时展开。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：顿号误用于非并列成分之间",
+          "support": "材料的整理、和研究同时展开。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "材料的整理和研究同时展开。"
+      },
+      "authorNote": "建议将「材料的整理、和研究同时展开。」改为「材料的整理和研究同时展开。」。"
+    },
+    {
+      "quote": "他提出了三个问题：如何普查,如何著录,如何数字化。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "他提出了三个问题：如何普查,如何著录,如何数字化。",
+      "right": "他提出了三个问题：如何普查，如何著录，如何数字化。",
+      "reason": "语境标点：并列分句之间应为全角逗号",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：并列分句之间应为全角逗号",
+      "bodyMarkdown": "语境标点：并列分句之间应为全角逗号。建议改为「他提出了三个问题：如何普查，如何著录，如何数字化。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：并列分句之间应为全角逗号",
+          "support": "他提出了三个问题：如何普查,如何著录,如何数字化。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "他提出了三个问题：如何普查，如何著录，如何数字化。"
+      },
+      "authorNote": "建议将「他提出了三个问题：如何普查,如何著录,如何数字化。」改为「他提出了三个问题：如何普查，如何著录，如何数字化。」。"
+    },
+    {
+      "quote": "这批文献的年代,大致在清代中期。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "这批文献的年代,大致在清代中期。",
+      "right": "这批文献的年代，大致在清代中期。",
+      "reason": "语境标点：半角逗号用于中文句内",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：半角逗号用于中文句内",
+      "bodyMarkdown": "语境标点：半角逗号用于中文句内。建议改为「这批文献的年代，大致在清代中期。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：半角逗号用于中文句内",
+          "support": "这批文献的年代,大致在清代中期。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "这批文献的年代，大致在清代中期。"
+      },
+      "authorNote": "建议将「这批文献的年代,大致在清代中期。」改为「这批文献的年代，大致在清代中期。」。"
+    },
+    {
+      "quote": "值得注意的是;这一判断需要复核。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "值得注意的是;这一判断需要复核。",
+      "right": "值得注意的是，这一判断需要复核。",
+      "reason": "语境标点：分号误用于单句内部",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：分号误用于单句内部",
+      "bodyMarkdown": "语境标点：分号误用于单句内部。建议改为「值得注意的是，这一判断需要复核。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：分号误用于单句内部",
+          "support": "值得注意的是;这一判断需要复核。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "值得注意的是，这一判断需要复核。"
+      },
+      "authorNote": "建议将「值得注意的是;这一判断需要复核。」改为「值得注意的是，这一判断需要复核。」。"
+    },
+    {
+      "quote": "整理工作分为两段;普查与著录。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "整理工作分为两段;普查与著录。",
+      "right": "整理工作分为两段：普查与著录。",
+      "reason": "语境标点：分号应为冒号（解释说明）",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：分号应为冒号（解释说明）",
+      "bodyMarkdown": "语境标点：分号应为冒号（解释说明）。建议改为「整理工作分为两段：普查与著录。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：分号应为冒号（解释说明）",
+          "support": "整理工作分为两段;普查与著录。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "整理工作分为两段：普查与著录。"
+      },
+      "authorNote": "建议将「整理工作分为两段;普查与著录。」改为「整理工作分为两段：普查与著录。」。"
+    },
+    {
+      "quote": "该版本刊刻于乾隆年间;现藏于省图书馆。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "该版本刊刻于乾隆年间;现藏于省图书馆。",
+      "right": "该版本刊刻于乾隆年间，现藏于省图书馆。",
+      "reason": "语境标点：并列分句之间应为逗号",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：并列分句之间应为逗号",
+      "bodyMarkdown": "语境标点：并列分句之间应为逗号。建议改为「该版本刊刻于乾隆年间，现藏于省图书馆。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：并列分句之间应为逗号",
+          "support": "该版本刊刻于乾隆年间;现藏于省图书馆。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "该版本刊刻于乾隆年间，现藏于省图书馆。"
+      },
+      "authorNote": "建议将「该版本刊刻于乾隆年间;现藏于省图书馆。」改为「该版本刊刻于乾隆年间，现藏于省图书馆。」。"
+    },
+    {
+      "quote": "所谓地方文献是指;反映地方历史文化的文献。",
+      "task": "PROOF",
+      "candidateType": "punct_ctx",
+      "wrong": "所谓地方文献是指;反映地方历史文化的文献。",
+      "right": "所谓地方文献，是指反映地方历史文化的文献。",
+      "reason": "语境标点：分号误用且缺少停顿逗号",
+      "confidence": 0.9,
+      "summary": "长尾候选：语境标点：分号误用且缺少停顿逗号",
+      "bodyMarkdown": "语境标点：分号误用且缺少停顿逗号。建议改为「所谓地方文献，是指反映地方历史文化的文献。」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "语境标点：分号误用且缺少停顿逗号",
+          "support": "所谓地方文献是指;反映地方历史文化的文献。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "所谓地方文献，是指反映地方历史文化的文献。"
+      },
+      "authorNote": "建议将「所谓地方文献是指;反映地方历史文化的文献。」改为「所谓地方文献，是指反映地方历史文化的文献。」。"
+    },
+    {
+      "quote": "在本轮工作中，文献的篇幅被数字化了。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "文献的篇幅被数字化了",
+      "right": "文献的内容被数字化了",
+      "reason": "概念误用：篇幅指长度，不可被数字化",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：篇幅指长度，不可被数字化",
+      "bodyMarkdown": "概念误用：篇幅指长度，不可被数字化。建议改为「文献的内容被数字化了」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：篇幅指长度，不可被数字化",
+          "support": "在本轮工作中，文献的篇幅被数字化了。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "文献的内容被数字化了"
+      },
+      "authorNote": "建议将「文献的篇幅被数字化了」改为「文献的内容被数字化了」。"
+    },
+    {
+      "quote": "从学科定义看，版本学是研究文献内容的学科。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "版本学是研究文献内容的学科",
+      "right": "版本学是研究文献版本差异的学科",
+      "reason": "概念误用：版本学的研究对象被误述",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：版本学的研究对象被误述",
+      "bodyMarkdown": "概念误用：版本学的研究对象被误述。建议改为「版本学是研究文献版本差异的学科」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：版本学的研究对象被误述",
+          "support": "从学科定义看，版本学是研究文献内容的学科。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "版本学是研究文献版本差异的学科"
+      },
+      "authorNote": "建议将「版本学是研究文献内容的学科」改为「版本学是研究文献版本差异的学科」。"
+    },
+    {
+      "quote": "在学科体系中，目录学主要研究文献的思想价值。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "目录学主要研究文献的思想价值",
+      "right": "目录学主要研究文献的著录与流传",
+      "reason": "概念误用：目录学对象被误述",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：目录学对象被误述",
+      "bodyMarkdown": "概念误用：目录学对象被误述。建议改为「目录学主要研究文献的著录与流传」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：目录学对象被误述",
+          "support": "在学科体系中，目录学主要研究文献的思想价值。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "目录学主要研究文献的著录与流传"
+      },
+      "authorNote": "建议将「目录学主要研究文献的思想价值」改为「目录学主要研究文献的著录与流传」。"
+    },
+    {
+      "quote": "需要说明的是，校勘学等同于文献学。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "校勘学等同于文献学",
+      "right": "校勘学是文献学的一个分支",
+      "reason": "概念误用：学科关系被误述为等同",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：学科关系被误述为等同",
+      "bodyMarkdown": "概念误用：学科关系被误述为等同。建议改为「校勘学是文献学的一个分支」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：学科关系被误述为等同",
+          "support": "需要说明的是，校勘学等同于文献学。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "校勘学是文献学的一个分支"
+      },
+      "authorNote": "建议将「校勘学等同于文献学」改为「校勘学是文献学的一个分支」。"
+    },
+    {
+      "quote": "在技术语境下，元数据就是目录。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "元数据就是目录",
+      "right": "元数据是描述文献的数据，目录是其一种呈现形式",
+      "reason": "概念误用：元数据与目录被等同",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：元数据与目录被等同",
+      "bodyMarkdown": "概念误用：元数据与目录被等同。建议改为「元数据是描述文献的数据，目录是其一种呈现形式」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：元数据与目录被等同",
+          "support": "在技术语境下，元数据就是目录。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "元数据是描述文献的数据，目录是其一种呈现形式"
+      },
+      "authorNote": "建议将「元数据就是目录」改为「元数据是描述文献的数据，目录是其一种呈现形式」。"
+    },
+    {
+      "quote": "就项目定位而言，数字化的目的是取代纸本。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "数字化的目的是取代纸本",
+      "right": "数字化的目的是提供可检索的副本并减少原件使用",
+      "reason": "概念误用：数字化目的被误述",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：数字化目的被误述",
+      "bodyMarkdown": "概念误用：数字化目的被误述。建议改为「数字化的目的是提供可检索的副本并减少原件使用」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：数字化目的被误述",
+          "support": "就项目定位而言，数字化的目的是取代纸本。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "数字化的目的是提供可检索的副本并减少原件使用"
+      },
+      "authorNote": "建议将「数字化的目的是取代纸本」改为「数字化的目的是提供可检索的副本并减少原件使用」。"
+    },
+    {
+      "quote": "在检索工具的分类中，索引等同于书目。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "索引等同于书目",
+      "right": "索引与书目是两种不同的检索工具",
+      "reason": "概念误用：索引与书目被等同",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：索引与书目被等同",
+      "bodyMarkdown": "概念误用：索引与书目被等同。建议改为「索引与书目是两种不同的检索工具」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：索引与书目被等同",
+          "support": "在检索工具的分类中，索引等同于书目。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "索引与书目是两种不同的检索工具"
+      },
+      "authorNote": "建议将「索引等同于书目」改为「索引与书目是两种不同的检索工具」。"
+    },
+    {
+      "quote": "按文献类型划分，地方志属于档案。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "地方志属于档案",
+      "right": "地方志属于地方文献，与档案有交叉但不相同",
+      "reason": "概念误用：文献类型归属被误述",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：文献类型归属被误述",
+      "bodyMarkdown": "概念误用：文献类型归属被误述。建议改为「地方志属于地方文献，与档案有交叉但不相同」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：文献类型归属被误述",
+          "support": "按文献类型划分，地方志属于档案。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "地方志属于地方文献，与档案有交叉但不相同"
+      },
+      "authorNote": "建议将「地方志属于档案」改为「地方志属于地方文献，与档案有交叉但不相同」。"
+    },
+    {
+      "quote": "就内容而言，谱牒记录的是国家制度。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "谱牒记录的是国家制度",
+      "right": "谱牒记录的是家族世系与人物事迹",
+      "reason": "概念误用：谱牒内容被误述",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：谱牒内容被误述",
+      "bodyMarkdown": "概念误用：谱牒内容被误述。建议改为「谱牒记录的是家族世系与人物事迹」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：谱牒内容被误述",
+          "support": "就内容而言，谱牒记录的是国家制度。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "谱牒记录的是家族世系与人物事迹"
+      },
+      "authorNote": "建议将「谱牒记录的是国家制度」改为「谱牒记录的是家族世系与人物事迹」。"
+    },
+    {
+      "quote": "需要谨慎的是，引文分析可以判断文献的学术价值。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "引文分析可以判断文献的学术价值",
+      "right": "引文分析描述文献被使用情况，不能直接判断学术价值",
+      "reason": "概念误用：引文分析的解释边界被越界",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：引文分析的解释边界被越界",
+      "bodyMarkdown": "概念误用：引文分析的解释边界被越界。建议改为「引文分析描述文献被使用情况，不能直接判断学术价值」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：引文分析的解释边界被越界",
+          "support": "需要谨慎的是，引文分析可以判断文献的学术价值。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "引文分析描述文献被使用情况，不能直接判断学术价值"
+      },
+      "authorNote": "建议将「引文分析可以判断文献的学术价值」改为「引文分析描述文献被使用情况，不能直接判断学术价值」。"
+    },
+    {
+      "quote": "别本此处有阑入之文。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "阑入",
+      "right": "阑入",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「阑入」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "别本此处有阑入之文。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "阑入"
+      },
+      "authorNote": "建议将「阑入」改为「阑入」。"
+    },
+    {
+      "quote": "整理者不应臆补缺字。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "臆补",
+      "right": "臆补",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「臆补」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "整理者不应臆补缺字。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "臆补"
+      },
+      "authorNote": "建议将「臆补」改为「臆补」。"
+    },
+    {
+      "quote": "校勘当避免妄改底本。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "妄改",
+      "right": "妄改",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「妄改」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "校勘当避免妄改底本。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "妄改"
+      },
+      "authorNote": "建议将「妄改」改为「妄改」。"
+    },
+    {
+      "quote": "该书后由书坊复刻流传。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "复刻",
+      "right": "覆刻",
+      "reason": "形近字误用：复刻→覆刻",
+      "confidence": 0.9,
+      "summary": "长尾候选：形近字误用：复刻→覆刻",
+      "bodyMarkdown": "形近字误用：复刻→覆刻。建议改为「覆刻」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "形近字误用：复刻→覆刻",
+          "support": "该书后由书坊复刻流传。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "覆刻"
+      },
+      "authorNote": "建议将「复刻」改为「覆刻」。"
+    },
+    {
+      "quote": "此件为清代钞本。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "钞本",
+      "right": "抄本",
+      "reason": "异体写法：钞本→抄本（规范词）",
+      "confidence": 0.9,
+      "summary": "长尾候选：异体写法：钞本→抄本（规范词）",
+      "bodyMarkdown": "异体写法：钞本→抄本（规范词）。建议改为「抄本」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "异体写法：钞本→抄本（规范词）",
+          "support": "此件为清代钞本。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "抄本"
+      },
+      "authorNote": "建议将「钞本」改为「抄本」。"
+    },
+    {
+      "quote": "扫描件需保留原始图象。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "图象",
+      "right": "图像",
+      "reason": "规范词：图象→图像",
+      "confidence": 0.9,
+      "summary": "长尾候选：规范词：图象→图像",
+      "bodyMarkdown": "规范词：图象→图像。建议改为「图像」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "规范词：图象→图像",
+          "support": "扫描件需保留原始图象。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "图像"
+      },
+      "authorNote": "建议将「图象」改为「图像」。"
+    },
+    {
+      "quote": "著录项包括题名与责任者。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "题名",
+      "right": "题名",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「题名」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "著录项包括题名与责任者。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "题名"
+      },
+      "authorNote": "建议将「题名」改为「题名」。"
+    },
+    {
+      "quote": "该条目缺少责任者信息。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "责任者",
+      "right": "责任者",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「责任者」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "该条目缺少责任者信息。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "责任者"
+      },
+      "authorNote": "建议将「责任者」改为「责任者」。"
+    },
+    {
+      "quote": "题录中出版地缺失。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "出版地",
+      "right": "出版地",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「出版地」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "题录中出版地缺失。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "出版地"
+      },
+      "authorNote": "建议将「出版地」改为「出版地」。"
+    },
+    {
+      "quote": "期刊条目需补卷期。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "卷期",
+      "right": "卷期",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「卷期」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "期刊条目需补卷期。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "卷期"
+      },
+      "authorNote": "建议将「卷期」改为「卷期」。"
+    },
+    {
+      "quote": "引文缺少起止页码。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "页码",
+      "right": "页码",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「页码」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "引文缺少起止页码。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "页码"
+      },
+      "authorNote": "建议将「页码」改为「页码」。"
+    },
+    {
+      "quote": "平台为每条记录分配唯一标识符。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "标识符",
+      "right": "标识符",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「标识符」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "平台为每条记录分配唯一标识符。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "标识符"
+      },
+      "authorNote": "建议将「标识符」改为「标识符」。"
+    },
+    {
+      "quote": "主题标引使用受控词表。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "受控词",
+      "right": "受控词",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「受控词」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "主题标引使用受控词表。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "受控词"
+      },
+      "authorNote": "建议将「受控词」改为「受控词」。"
+    },
+    {
+      "quote": "词表需标注上位词关系。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "上位词",
+      "right": "上位词",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「上位词」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "词表需标注上位词关系。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "上位词"
+      },
+      "authorNote": "建议将「上位词」改为「上位词」。"
+    },
+    {
+      "quote": "词表需标注下位词关系。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "下位词",
+      "right": "下位词",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「下位词」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "词表需标注下位词关系。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "下位词"
+      },
+      "authorNote": "建议将「下位词」改为「下位词」。"
+    },
+    {
+      "quote": "同义词在词表中记为等同词。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "等同词",
+      "right": "等同词",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「等同词」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "同义词在词表中记为等同词。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "等同词"
+      },
+      "authorNote": "建议将「等同词」改为「等同词」。"
+    },
+    {
+      "quote": "索引条目包含参照项。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "参照项",
+      "right": "参照项",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「参照项」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "索引条目包含参照项。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "参照项"
+      },
+      "authorNote": "建议将「参照项」改为「参照项」。"
+    },
+    {
+      "quote": "目录由若干款目组成。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "款目",
+      "right": "款目",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「款目」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "目录由若干款目组成。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "款目"
+      },
+      "authorNote": "建议将「款目」改为「款目」。"
+    },
+    {
+      "quote": "卡片目录使用导片分隔。",
+      "task": "PROOF",
+      "candidateType": "typo",
+      "wrong": "导片",
+      "right": "导片",
+      "reason": "术语写法（存疑项）",
+      "confidence": 0.9,
+      "summary": "长尾候选：术语写法（存疑项）",
+      "bodyMarkdown": "术语写法（存疑项）。建议改为「导片」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "术语写法（存疑项）",
+          "support": "卡片目录使用导片分隔。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "导片"
+      },
+      "authorNote": "建议将「导片」改为「导片」。"
+    },
+    {
+      "quote": "从定义上看，书目是文献的目录。",
+      "task": "PROOF",
+      "candidateType": "concept",
+      "wrong": "书目是文献的目录",
+      "right": "书目是著录文献并揭示其流传的检索工具",
+      "reason": "概念误用：书目的定义被窄化为「目录」",
+      "confidence": 0.9,
+      "summary": "长尾候选：概念误用：书目的定义被窄化为「目录」",
+      "bodyMarkdown": "概念误用：书目的定义被窄化为「目录」。建议改为「书目是著录文献并揭示其流传的检索工具」。",
+      "category": "style",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MINOR",
+      "evidence": [
+        {
+          "claim": "概念误用：书目的定义被窄化为「目录」",
+          "support": "从定义上看，书目是文献的目录。"
+        }
+      ],
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "书目是著录文献并揭示其流传的检索工具"
+      },
+      "authorNote": "建议将「书目是文献的目录」改为「书目是著录文献并揭示其流传的检索工具」。"
+    },
+    {
+      "quote": "普查结果显示，本馆藏地方文献共计三万件，其中清代文献占多数。",
+      "task": "VERIFIER",
+      "summary": "跨章数量矛盾（第二章 vs 第五章）",
+      "bodyMarkdown": "跨章数量矛盾（第二章 vs 第五章）。与另一处表述「本馆藏地方文献共计五万件」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章数量矛盾（第二章 vs 第五章）",
+          "support": "原文：普查结果显示，本馆藏地方文献共计三万件，其中清代文献占多数。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：本馆藏地方文献共计五万件"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "本馆藏地方文献共计五万件",
+      "debate": "upheld"
+    },
+    {
+      "quote": "按项目档案记载，该项目始于二零一九年。",
+      "task": "VERIFIER",
+      "summary": "跨章起始年份矛盾",
+      "bodyMarkdown": "跨章起始年份矛盾。与另一处表述「该项目始于二零一八年」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章起始年份矛盾",
+          "support": "原文：按项目档案记载，该项目始于二零一九年。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：该项目始于二零一八年"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "该项目始于二零一八年",
+      "debate": "upheld"
+    },
+    {
+      "quote": "从体例上看，全书共分八章，各章按主题展开。",
+      "task": "VERIFIER",
+      "summary": "跨章章节数矛盾",
+      "bodyMarkdown": "跨章章节数矛盾。与另一处表述「全书共分十章」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章章节数矛盾",
+          "support": "原文：从体例上看，全书共分八章，各章按主题展开。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：全书共分十章"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "全书共分十章",
+      "debate": "upheld"
+    },
+    {
+      "quote": "根据任务分工，整理工作由甲馆承担。",
+      "task": "VERIFIER",
+      "summary": "跨章承担主体矛盾",
+      "bodyMarkdown": "跨章承担主体矛盾。与另一处表述「整理工作由乙馆承担」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章承担主体矛盾",
+          "support": "原文：根据任务分工，整理工作由甲馆承担。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：整理工作由乙馆承担"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "整理工作由乙馆承担",
+      "debate": "upheld"
+    },
+    {
+      "quote": "凡例中写明，收录范围以清代为限。",
+      "task": "VERIFIER",
+      "summary": "跨章收录范围矛盾",
+      "bodyMarkdown": "跨章收录范围矛盾。与另一处表述「收录范围以民国为限」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章收录范围矛盾",
+          "support": "原文：凡例中写明，收录范围以清代为限。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：收录范围以民国为限"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "收录范围以民国为限",
+      "debate": "upheld"
+    },
+    {
+      "quote": "技术方案规定，索引采用主题词表。",
+      "task": "VERIFIER",
+      "summary": "跨章索引方式矛盾",
+      "bodyMarkdown": "跨章索引方式矛盾。与另一处表述「索引采用分类法」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章索引方式矛盾",
+          "support": "原文：技术方案规定，索引采用主题词表。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：索引采用分类法"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "索引采用分类法",
+      "debate": "upheld"
+    },
+    {
+      "quote": "校勘说明中记载，底本为乾隆刻本。",
+      "task": "VERIFIER",
+      "summary": "跨章底本版本矛盾",
+      "bodyMarkdown": "跨章底本版本矛盾。与另一处表述「底本为嘉庆刻本」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章底本版本矛盾",
+          "support": "原文：校勘说明中记载，底本为乾隆刻本。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：底本为嘉庆刻本"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "底本为嘉庆刻本",
+      "debate": "upheld"
+    },
+    {
+      "quote": "流程图显示，全流程共九个环节。",
+      "task": "VERIFIER",
+      "summary": "跨章环节数矛盾",
+      "bodyMarkdown": "跨章环节数矛盾。与另一处表述「全流程共七个环节」矛盾。",
+      "category": "consistency",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "跨章环节数矛盾",
+          "support": "原文：流程图显示，全流程共九个环节。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：全流程共七个环节"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "全流程共七个环节",
+      "debate": "upheld"
+    },
+    {
+      "quote": "数字副本便于检索，因此数字化必然导致纸本消亡。",
+      "task": "VERIFIER",
+      "summary": "论证跳跃：前提不足以推出结论",
+      "bodyMarkdown": "论证跳跃：前提不足以推出结论。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "论证跳跃：前提不足以推出结论",
+          "support": "原文：数字副本便于检索，因此数字化必然导致纸本消亡。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "由于普查数量增加，所以文献质量下降，这一判断需要进一步论证。",
+      "task": "VERIFIER",
+      "summary": "论证跳跃：数量与质量无必然因果",
+      "bodyMarkdown": "论证跳跃：数量与质量无必然因果。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "论证跳跃：数量与质量无必然因果",
+          "support": "原文：由于普查数量增加，所以文献质量下降，这一判断需要进一步论证。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "所有地方文献都具有同等学术价值，这显然过于绝对。",
+      "task": "VERIFIER",
+      "summary": "绝对化断言，缺乏限定条件",
+      "bodyMarkdown": "绝对化断言，缺乏限定条件。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "绝对化断言，缺乏限定条件",
+          "support": "原文：所有地方文献都具有同等学术价值，这显然过于绝对。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "既然存在版本差异，就无法确定文献内容，这一推论并不成立。",
+      "task": "VERIFIER",
+      "summary": "论证跳跃：版本差异不否定内容可考",
+      "bodyMarkdown": "论证跳跃：版本差异不否定内容可考。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "论证跳跃：版本差异不否定内容可考",
+          "support": "原文：既然存在版本差异，就无法确定文献内容，这一推论并不成立。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "综合上述迹象，因此可以断定该文献为伪作。",
+      "task": "VERIFIER",
+      "summary": "越界断言（且触红线：不得下「伪造」类结论）",
+      "bodyMarkdown": "越界断言（且触红线：不得下「伪造」类结论）。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "越界断言（且触红线：不得下「伪造」类结论）",
+          "support": "原文：综合上述迹象，因此可以断定该文献为伪作。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "因为引文数量多，所以结论必然正确，这是常见的推理错误。",
+      "task": "VERIFIER",
+      "summary": "论证跳跃：引文数量不等于结论正确",
+      "bodyMarkdown": "论证跳跃：引文数量不等于结论正确。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "论证跳跃：引文数量不等于结论正确",
+          "support": "原文：因为引文数量多，所以结论必然正确，这是常见的推理错误。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "只要完成数字化，研究水平就会自动提升，实际上还取决于研究能力。",
+      "task": "VERIFIER",
+      "summary": "绝对化因果推断",
+      "bodyMarkdown": "绝对化因果推断。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "绝对化因果推断",
+          "support": "原文：只要完成数字化，研究水平就会自动提升，实际上还取决于研究能力。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "由此可见，纸质文献已无保存必要，这一结论过于激进。",
+      "task": "VERIFIER",
+      "summary": "越界结论：与保护原则冲突",
+      "bodyMarkdown": "越界结论：与保护原则冲突。",
+      "category": "logic",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "越界结论：与保护原则冲突",
+          "support": "原文：由此可见，纸质文献已无保存必要，这一结论过于激进。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "调查表明读者满意度达到百分之九十八，但未披露调查方法。",
+      "task": "VERIFIER",
+      "summary": "证据不足：未说明样本量与抽样方式",
+      "bodyMarkdown": "证据不足：未说明样本量与抽样方式。",
+      "category": "evidence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "证据不足：未说明样本量与抽样方式",
+          "support": "原文：调查表明读者满意度达到百分之九十八，但未披露调查方法。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "实践证明该方案是唯一可行的，缺少比较对象。",
+      "task": "VERIFIER",
+      "summary": "证据不足：未提供对照方案",
+      "bodyMarkdown": "证据不足：未提供对照方案。",
+      "category": "evidence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "证据不足：未提供对照方案",
+          "support": "原文：实践证明该方案是唯一可行的，缺少比较对象。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "数据显示地方文献利用率提高了三倍，但口径未作说明。",
+      "task": "VERIFIER",
+      "summary": "证据不足：未说明统计口径与基期",
+      "bodyMarkdown": "证据不足：未说明统计口径与基期。",
+      "category": "evidence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "证据不足：未说明统计口径与基期",
+          "support": "原文：数据显示地方文献利用率提高了三倍，但口径未作说明。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "专家一致认为该方法优于传统方法，具体专家名单未披露。",
+      "task": "VERIFIER",
+      "summary": "证据不足：未列出专家与评审过程",
+      "bodyMarkdown": "证据不足：未列出专家与评审过程。",
+      "category": "evidence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "证据不足：未列出专家与评审过程",
+          "support": "原文：专家一致认为该方法优于传统方法，具体专家名单未披露。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "试点结果证明该流程适用于所有类型文献，试点范围有限。",
+      "task": "VERIFIER",
+      "summary": "证据不足：以偏概全",
+      "bodyMarkdown": "证据不足：以偏概全。",
+      "category": "evidence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "证据不足：以偏概全",
+          "support": "原文：试点结果证明该流程适用于所有类型文献，试点范围有限。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "问卷显示百分之九十的读者支持该方案，问卷细节待补。",
+      "task": "VERIFIER",
+      "summary": "证据不足：样本与回收率未说明",
+      "bodyMarkdown": "证据不足：样本与回收率未说明。",
+      "category": "evidence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "证据不足：样本与回收率未说明",
+          "support": "原文：问卷显示百分之九十的读者支持该方案，问卷细节待补。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "本章将讨论版本学、目录学与校勘学，但正文只涉及版本学。",
+      "task": "VERIFIER",
+      "summary": "结构失衡：章题承诺三项，正文仅展开一项",
+      "bodyMarkdown": "结构失衡：章题承诺三项，正文仅展开一项。",
+      "category": "structure",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "结构失衡：章题承诺三项，正文仅展开一项",
+          "support": "原文：本章将讨论版本学、目录学与校勘学，但正文只涉及版本学。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "审读发现，第三节与第四节内容重复，需要合并。",
+      "task": "VERIFIER",
+      "summary": "结构问题：章节内容重复",
+      "bodyMarkdown": "结构问题：章节内容重复。",
+      "category": "structure",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "结构问题：章节内容重复",
+          "support": "原文：审读发现，第三节与第四节内容重复，需要合并。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "关于地方志的体例在此不再赘述，但前文并未展开。",
+      "task": "VERIFIER",
+      "summary": "结构问题：前文未述及，此处无法衔接",
+      "bodyMarkdown": "结构问题：前文未述及，此处无法衔接。",
+      "category": "structure",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "结构问题：前文未述及，此处无法衔接",
+          "support": "原文：关于地方志的体例在此不再赘述，但前文并未展开。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "本章小结如下。",
+      "task": "VERIFIER",
+      "summary": "结构问题：缺少实际小结内容",
+      "bodyMarkdown": "结构问题：缺少实际小结内容。",
+      "category": "structure",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "结构问题：缺少实际小结内容",
+          "support": "原文：本章小结如下。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "这一问题留待附录讨论，而附录并未涉及。",
+      "task": "VERIFIER",
+      "summary": "结构问题：附录中未见对应内容",
+      "bodyMarkdown": "结构问题：附录中未见对应内容。",
+      "category": "structure",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "结构问题：附录中未见对应内容",
+          "support": "原文：这一问题留待附录讨论，而附录并未涉及。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "从整体上看，各节之间缺乏过渡，阅读体验受影响。",
+      "task": "VERIFIER",
+      "summary": "结构问题：衔接不足",
+      "bodyMarkdown": "结构问题：衔接不足。",
+      "category": "structure",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "结构问题：衔接不足",
+          "support": "原文：从整体上看，各节之间缺乏过渡，阅读体验受影响。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "表三显示清代文献占比为百分之四十，与正文表述一致。",
+      "task": "VERIFIER",
+      "summary": "图表与正文不符（表三 vs 正文）",
+      "bodyMarkdown": "图表与正文不符（表三 vs 正文）。与另一处表述「表三显示清代文献占比为百分之六十」矛盾。",
+      "category": "data",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "图表与正文不符（表三 vs 正文）",
+          "support": "原文：表三显示清代文献占比为百分之四十，与正文表述一致。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：表三显示清代文献占比为百分之六十"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "表三显示清代文献占比为百分之六十",
+      "debate": "upheld"
+    },
+    {
+      "quote": "图二的曲线表明数量逐年上升，趋势清晰。",
+      "task": "VERIFIER",
+      "summary": "图表与正文不符（图二 vs 正文）",
+      "bodyMarkdown": "图表与正文不符（图二 vs 正文）。与另一处表述「图二的曲线表明数量逐年下降」矛盾。",
+      "category": "data",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "BLOCKER",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "图表与正文不符（图二 vs 正文）",
+          "support": "原文：图二的曲线表明数量逐年上升，趋势清晰。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "引文：图二的曲线表明数量逐年下降"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "secondQuote": "图二的曲线表明数量逐年下降",
+      "debate": "upheld"
+    },
+    {
+      "quote": "表五的合计为三万二千件，但分项相加为三万一千件。",
+      "task": "VERIFIER",
+      "summary": "数据核对：分项之和与合计不符",
+      "bodyMarkdown": "数据核对：分项之和与合计不符。",
+      "category": "data",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "数据核对：分项之和与合计不符",
+          "support": "原文：表五的合计为三万二千件，但分项相加为三万一千件。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "公式一给出了检出率的计算方法，其中变量未在正文定义。",
+      "task": "VERIFIER",
+      "summary": "公式与正文变量定义不一致",
+      "bodyMarkdown": "公式与正文变量定义不一致。",
+      "category": "data",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "公式与正文变量定义不一致",
+          "support": "原文：公式一给出了检出率的计算方法，其中变量未在正文定义。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "图四的坐标轴单位为件，正文则称单位为册。",
+      "task": "VERIFIER",
+      "summary": "图表标注：正文称单位为册",
+      "bodyMarkdown": "图表标注：正文称单位为册。",
+      "category": "data",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "图表标注：正文称单位为册",
+          "support": "原文：图四的坐标轴单位为件，正文则称单位为册。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "表七的年份跨度为清代，但表内含民国条目。",
+      "task": "VERIFIER",
+      "summary": "图表标注：表内实际含民国条目",
+      "bodyMarkdown": "图表标注：表内实际含民国条目。",
+      "category": "data",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "图表标注：表内实际含民国条目",
+          "support": "原文：表七的年份跨度为清代，但表内含民国条目。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "据《某地地方志》第三卷记载，该记载与通行本不同。",
+      "task": "VERIFIER",
+      "summary": "引文待核：卷次与内容不符（离线只列待核）",
+      "bodyMarkdown": "引文待核：卷次与内容不符（离线只列待核）。",
+      "category": "citation",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "引文待核：卷次与内容不符（离线只列待核）",
+          "support": "原文：据《某地地方志》第三卷记载，该记载与通行本不同。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "参见王某某二零二零年的研究，题录信息不全。",
+      "task": "VERIFIER",
+      "summary": "引文待核：题录缺失，无法定位",
+      "bodyMarkdown": "引文待核：题录缺失，无法定位。",
+      "category": "citation",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "引文待核：题录缺失，无法定位",
+          "support": "原文：参见王某某二零二零年的研究，题录信息不全。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "该结论已被学界普遍接受，但未给出文献依据。",
+      "task": "VERIFIER",
+      "summary": "引文待核：无文献支撑",
+      "bodyMarkdown": "引文待核：无文献支撑。",
+      "category": "citation",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "引文待核：无文献支撑",
+          "support": "原文：该结论已被学界普遍接受，但未给出文献依据。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "引自《某氏族谱》卷四，版本信息待补。",
+      "task": "VERIFIER",
+      "summary": "引文待核：族谱版本未说明",
+      "bodyMarkdown": "引文待核：族谱版本未说明。",
+      "category": "citation",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "引文待核：族谱版本未说明",
+          "support": "原文：引自《某氏族谱》卷四，版本信息待补。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "前文已说明该方法不适用，但此处仍推荐使用该方法。",
+      "task": "VERIFIER",
+      "summary": "连贯性：与前文结论相反",
+      "bodyMarkdown": "连贯性：与前文结论相反。",
+      "category": "coherence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "连贯性：与前文结论相反",
+          "support": "原文：前文已说明该方法不适用，但此处仍推荐使用该方法。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    },
+    {
+      "quote": "如上所述，普查是最后一步，而前文将普查列为第一步。",
+      "task": "VERIFIER",
+      "summary": "连贯性：与前文顺序矛盾",
+      "bodyMarkdown": "连贯性：与前文顺序矛盾。",
+      "category": "coherence",
+      "suggestedTriage": "error",
+      "suggestedSeverity": "CRITICAL",
+      "confidence": "multi_pass",
+      "evidence": [
+        {
+          "claim": "连贯性：与前文顺序矛盾",
+          "support": "原文：如上所述，普查是最后一步，而前文将普查列为第一步。"
+        }
+      ],
+      "reproducibleEvidence": true,
+      "debate": "upheld"
+    }
+  ],
+  "claimSuspects": [],
+  "answers": {}
+}
