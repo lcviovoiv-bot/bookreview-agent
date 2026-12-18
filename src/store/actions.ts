@@ -20,7 +20,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
-import type { ActionRecord, EffectiveDocument, Severity } from '../contracts.ts'
+import type { ActionRecord, EffectiveDocument, Severity, WorkLocation } from '../contracts.ts'
 import { SEVERITIES } from '../contracts.ts'
 import { nowIso, stamp } from '../util/date.ts'
 import { BrError } from '../util/errors.ts'
@@ -31,8 +31,14 @@ import { applyOne } from './effective.ts'
 export const ACTION_KINDS: readonly string[] = ['adopt', 'dismiss', 'edit', 'batch_adopt', 'undo', 'override_severity', 'seen', 'mark_needs_fix']
 export const ACTION_SOURCES: readonly string[] = ['ui', 'cli']
 
-/** appendAction 的入参：除了自增的 `seq` / `actionId` 与可缺省的 `at` / `actor` / `source`，其余同 ActionRecord。 */
-export type ActionInput = Omit<ActionRecord, 'actionId' | 'seq' | 'at' | 'actor' | 'source'> & {
+/** `offsetsAfter` 的运行时可接受形状：WorkLocation，或 `null`（该条锚点失效 → effective 派生 stale，F1）。 */
+export type OffsetsAfter = Record<string, WorkLocation | null>
+
+/**
+ * appendAction 的入参：除了自增的 `seq` / `actionId` 与可缺省的 `at` / `actor` / `source`，其余同 ActionRecord；
+ * 另有两处「只加可选」的兼容放宽（不改冻结契约）：`commentIds?: string[]`、`offsetsAfter?: OffsetsAfter`。
+ */
+export type ActionInput = Omit<ActionRecord, 'actionId' | 'seq' | 'at' | 'actor' | 'source' | 'offsetsAfter'> & {
   actionId?: string
   seq?: number
   at?: string
@@ -40,6 +46,7 @@ export type ActionInput = Omit<ActionRecord, 'actionId' | 'seq' | 'at' | 'actor'
   source?: ActionRecord['source']
   /** `batch_adopt` 可带的多条目清单（扩展可选字段；`commentId` 仍可单条给出）。 */
   commentIds?: string[]
+  offsetsAfter?: OffsetsAfter
 }
 
 export interface ValidationResult {
@@ -81,6 +88,9 @@ export function validateAction(a: unknown): ValidationResult {
   if (r.commentId !== undefined && !isNonEmptyString(r.commentId)) errors.push('commentId 若给出必须是非空字符串')
 
   const kind = String(r.action)
+  if (r.commentIds !== undefined) {
+    if (!Array.isArray(r.commentIds) || r.commentIds.some(x => !isNonEmptyString(x))) errors.push('commentIds 若给出必须是非空字符串数组')
+  }
   const hasComment = isNonEmptyString(r.commentId) || (Array.isArray(r.commentIds) && r.commentIds.length > 0)
   if (kind === 'adopt' || kind === 'dismiss' || kind === 'override_severity' || kind === 'seen' || kind === 'mark_needs_fix') {
     if (!isNonEmptyString(r.commentId)) errors.push(`${kind} 必带 commentId`)
@@ -92,10 +102,16 @@ export function validateAction(a: unknown): ValidationResult {
     if (!isNonEmptyString(r.commentId) && !(r.anchor && typeof r.anchor === 'object' && isNonEmptyString((r.anchor as Record<string, unknown>).blockId))) {
       errors.push('edit 无 commentId 时必须带 anchor { blockId, charStart, charEnd, quoteSelector }')
     }
-    if (r.offsetsAfter !== undefined) {
-      if (!r.offsetsAfter || typeof r.offsetsAfter !== 'object' || Array.isArray(r.offsetsAfter)) errors.push('offsetsAfter 必须是 { [commentId]: WorkLocation }')
-      else for (const k of Object.keys(r.offsetsAfter as Record<string, unknown>)) {
-        if (!isWorkLocation((r.offsetsAfter as Record<string, unknown>)[k])) errors.push(`offsetsAfter[${k}] 不是合法的 WorkLocation`)
+  }
+  // offsetsAfter：edit / adopt / batch_adopt 可带（F1）。值 = WorkLocation 或 **null**（该条锚点失效 → effective 派生
+  // editorState='stale'，§8A.2）；写读两侧同一口径：这里放行 null，readActions/readActionsLenient 亦不判损坏。
+  if (r.offsetsAfter !== undefined && (kind === 'edit' || kind === 'adopt' || kind === 'batch_adopt')) {
+    if (!r.offsetsAfter || typeof r.offsetsAfter !== 'object' || Array.isArray(r.offsetsAfter)) {
+      errors.push('offsetsAfter 必须是 { [commentId]: WorkLocation | null }')
+    } else {
+      for (const k of Object.keys(r.offsetsAfter as Record<string, unknown>)) {
+        const v = (r.offsetsAfter as Record<string, unknown>)[k]
+        if (v !== null && !isWorkLocation(v)) errors.push(`offsetsAfter[${k}] 不是合法的 WorkLocation（或其锚点失效标记 null）`)
       }
     }
   }
@@ -122,11 +138,49 @@ function readLines(file: string): string[] {
   return readFileSync(file, 'utf8').split('\n')
 }
 
-/** 当前应写入的下一个 seq：最后一条合法记录的 seq + 1（空文件 → 1）。 */
+interface ScanResult {
+  lines: string[]
+  kept: ActionRecord[]
+  /** 第一条「不合法」的行号（0 起）；-1 = 全文件合法。 */
+  badLine: number
+  badReason: string
+}
+
+/**
+ * 只读扫描（不写盘）：逐行「JSON 合法 + validateAction 通过 + seq 从 1 起连续」直到第一处不合法即停（F6：seq 也校验）。
+ * `readActionsLenient` 与 `nextSeq(path)` 共用（F7：nextSeq 不得有磁盘副作用）。
+ */
+function scanActionsFile(file: string): ScanResult {
+  const raw = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const lines = raw.split('\n')
+  const kept: ActionRecord[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i]!.trim()
+    if (!t) continue
+    let rec: unknown
+    try {
+      rec = JSON.parse(t)
+    } catch {
+      return { lines, kept, badLine: i, badReason: 'invalid JSON' }
+    }
+    const v = validateAction(rec)
+    if (!v.ok) return { lines, kept, badLine: i, badReason: `invalid ActionRecord (${v.errors.join('; ')})` }
+    const r = rec as ActionRecord
+    const expected = kept.length + 1
+    if (r.seq !== expected) {
+      return { lines, kept, badLine: i, badReason: `seq not contiguous (expected ${expected}, got ${r.seq})` }
+    }
+    kept.push(r)
+  }
+  return { lines, kept, badLine: -1, badReason: '' }
+}
+
+/**
+ * 当前应写入的下一个 seq：最后一条合法记录的 seq + 1（空文件 → 1）。**只读、无副作用**（F7）：
+ * 不重写文件、不建备份、不创建目录。
+ */
 export function nextSeq(actions: readonly Pick<ActionRecord, 'seq'>[] | string): number {
-  let list: readonly Pick<ActionRecord, 'seq'>[]
-  if (typeof actions === 'string') list = existsSync(actions) ? readActionsLenient(actions).actions : []
-  else list = actions
+  const list: readonly Pick<ActionRecord, 'seq'>[] = typeof actions === 'string' ? scanActionsFile(actions).kept : actions
   const last = list.length ? list[list.length - 1]!.seq : 0
   return (typeof last === 'number' && Number.isInteger(last) ? last : 0) + 1
 }
@@ -149,7 +203,13 @@ export function appendAction(file: string, partial: ActionInput): ActionRecord {
   const v = validateAction(full)
   if (!v.ok) throw new BrError('ACTION_INVALID', `action 非法：${v.errors.join('；')}`)
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, JSON.stringify(full) + '\n', 'utf8')
+  // F7：前一条没有以换行结尾（手写 / 截断残留）时先补一个换行，避免把新记录粘到上一行写坏
+  let prefix = ''
+  if (existsSync(file)) {
+    const raw = readFileSync(file, 'utf8')
+    if (raw.length > 0 && !raw.endsWith('\n')) prefix = '\n'
+  }
+  appendFileSync(file, prefix + JSON.stringify(full) + '\n', 'utf8')
   return full
 }
 
@@ -194,36 +254,15 @@ export interface LenientResult {
 /**
  * 宽松读取（v1.7 §8A.4：末行截断或损坏 → 截断到最后一条合法 JSON、原文件备份为 `actions.corrupt-<ts>.jsonl`、告警）。
  *  - 缺文件 → `{ actions: [], warning: null }`；
- *  - 第 i 行起损坏（JSON 语法错 / 非 ActionRecord）→ 保留前 i-1 条合法记录，重写文件（原子），备份原文件；
+ *  - 第 i 行起损坏（JSON 语法错 / 非 ActionRecord / seq 不连续）→ 保留前 i-1 条合法记录，重写文件（原子），备份原文件；
+ *  - `offsetsAfter[cid] === null`（锚点失效标记）是合法值，不视为损坏（F1）；
  *  - `warning` 文案：`actions.jsonl: dropped N line(s) from line i (corrupt); backup → actions.corrupt-<ts>.jsonl`；
  *  - `warning` 非 null 时调用方应写入 `audit.json`。
  */
 export function readActionsLenient(file: string): LenientResult {
   if (!existsSync(file)) return { actions: [], warning: null, droppedLines: 0, backupFile: null }
-  const raw = readFileSync(file, 'utf8')
-  const lines = raw.split('\n')
-  const kept: ActionRecord[] = []
-  let badLine = -1
-  let badReason = ''
-  for (let i = 0; i < lines.length; i++) {
-    const t = lines[i]!.trim()
-    if (!t) continue
-    let rec: unknown
-    try {
-      rec = JSON.parse(t)
-    } catch {
-      badLine = i
-      badReason = 'invalid JSON'
-      break
-    }
-    const v = validateAction(rec)
-    if (!v.ok) {
-      badLine = i
-      badReason = `invalid ActionRecord (${v.errors.join('; ')})`
-      break
-    }
-    kept.push(rec as ActionRecord)
-  }
+  const scanned = scanActionsFile(file)
+  const { lines, kept, badLine, badReason } = scanned
   if (badLine < 0) return { actions: kept, warning: null, droppedLines: 0, backupFile: null }
 
   // 损坏恢复：备份原文件 → 截断写回（原子：写 tmp 再 rename）

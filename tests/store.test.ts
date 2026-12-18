@@ -592,13 +592,12 @@ test('replay adopt: 不适用的条目为 no-op（hint 禁用词行 / C 类 advi
 })
 
 test('replay dismiss: editorState=dismissed；confirm 条目 confirmState=rejected；triage/severity 保持', () => {
-  const snap = snapshot([aAuto('c-a'), bMk2('c-b'), bHint('c-h'), rRisk('c-r'), cAdvice('c-c')])
+  const snap = snapshot([aAuto('c-a'), bMk2('c-b'), bHint('c-h'), cAdvice('c-c'), rRisk('c-r')])
   const eff = replay(snap, seqActions([
     { action: 'dismiss', commentId: 'c-a' },
     { action: 'dismiss', commentId: 'c-b' },
     { action: 'dismiss', commentId: 'c-h' },
     { action: 'dismiss', commentId: 'c-c' },
-    { action: 'dismiss', commentId: 'c-r' },
   ]))
   const byId = new Map(eff.comments.map(c => [c.commentId, c]))
   assert.equal(byId.get('c-a')!.editorState, 'dismissed')
@@ -620,6 +619,31 @@ test('replay dismiss: editorState=dismissed；confirm 条目 confirmState=reject
   const c = byId.get('c-c')!
   assert.equal(c.editorState, 'dismissed')
   assert.equal(c.confirmState, undefined, '非 confirm 条目不产生 confirmState')
+
+  // F8：risk 待核条目只有「标为已看」→ dismiss 拒绝（ACTION_INVALID）
+  expectBrError(() => replay(snap, seqActions([{ action: 'dismiss', commentId: 'c-r' }])), 'ACTION_INVALID')
+
+  // F3：已确认（confirmed）或已 adopted 的条目不得 dismiss（否则 rejected + error/BLOCKER 自相矛盾）→ DISMISS_FORBIDDEN
+  expectBrError(() => replay(snap, seqActions([
+    { action: 'adopt', commentId: 'c-b' }, // confirmed + adopted
+    { action: 'dismiss', commentId: 'c-b' },
+  ])), 'DISMISS_FORBIDDEN')
+  // A 类已 adopt 的同样不得 dismiss
+  expectBrError(() => replay(snap, seqActions([
+    { action: 'adopt', commentId: 'c-a' },
+    { action: 'dismiss', commentId: 'c-a' },
+  ])), 'DISMISS_FORBIDDEN')
+  // 回退路径是 undo（不是 dismiss）：undo adopt 后再 dismiss 可以
+  const eff2 = replay(snap, seqActions([
+    { action: 'adopt', commentId: 'c-b' },
+    { action: 'undo', targetActionId: 'act-1-00000001' },
+    { action: 'dismiss', commentId: 'c-b' },
+  ]))
+  const b2 = eff2.comments.find(x => x.commentId === 'c-b')!
+  assert.equal(b2.editorState, 'dismissed')
+  assert.equal(b2.confirmState, 'rejected')
+  assert.equal(b2.triage, 'suspected')
+  assert.equal(b2.severity, 'MAJOR')
 })
 
 test('replay edit: editorState=edited；不改 confirmState；location.work 按 offsetsAfter / after 更新', () => {
@@ -682,7 +706,7 @@ test('replay edit: editorState=edited；不改 confirmState；location.work 按 
   const eff4 = replay(snap3, seqActions([
     {
       action: 'edit', commentId: 'c-a', before: editSide('ch01.b001', 10, 14, 'x'), after: editSide('ch01.b001', 10, 14, 'y'),
-      offsetsAfter: { 'c-a': null as unknown as { blockId: string; charStart: number; charEnd: number } },
+      offsetsAfter: { 'c-a': null },
     },
   ]))
   assert.equal(eff4.comments[0]!.editorState, 'stale')
@@ -938,7 +962,7 @@ test('replay seen: 仅 risk 条目；effective.seen[commentId]=true，不改 tri
   // 非 risk → SEEN_INVALID
   expectBrError(() => replay(snap, seqActions([{ action: 'seen', commentId: 'c-a' }])), 'SEEN_INVALID')
   expectBrError(() => replay(snap, seqActions([{ action: 'seen', commentId: 'c-b' }])), 'SEEN_INVALID')
-  expectBrError(() => replay(snap, seqActions([{ action: 'seen', commentIds: ['c-r'] } as never])), 'ACTION_INVALID')
+  expectBrError(() => replay(snap, seqActions([{ action: 'seen', commentIds: ['c-r'] }])), 'ACTION_INVALID')
 })
 
 test('replay mark_needs_fix: 仅初始 hint 的 rule_k 禁用词合理引用行 → confirmed / error / MINOR / editorState 保持 open', () => {
@@ -1034,14 +1058,13 @@ test('replay: 增量 applyOne 与全量 replay 逐字段一致（每一步）', 
     { action: 'adopt', commentId: 'c-a' },
     { action: 'adopt', commentId: 'c-b' },
     { action: 'override_severity', commentId: 'c-b', severityOverride: 'CRITICAL', reason: '降' },
-    { action: 'dismiss', commentId: 'c-h' },
-    { action: 'mark_needs_fix', commentId: 'c-h' }, // h 已 dismissed，但 mark_needs_fix 仍允许（只要求初始 hint rule_k）→ confirmState confirmed
+    { action: 'dismiss', commentId: 'c-h' }, // 封案（hint 行）→ rejected / hint
     { action: 'seen', commentId: 'c-r' },
     { action: 'adopt', commentId: 'c-lt' },
     { action: 'edit', commentId: 'c-a2', before: editSide('ch01.b001', 10, 14, 'x'), after: editSide('ch01.b001', 10, 12, 'y'), offsetsAfter: { 'c-a': { blockId: 'ch01.b001', charStart: 80, charEnd: 82 } } },
     { action: 'batch_adopt', batchId: 'b1', commentIds: ['c-a'], source: 'cli' },
-    { action: 'undo', targetActionId: 'act-9-00000009' },
-    { action: 'undo', targetActionId: 'act-8-00000008' },
+    { action: 'undo', targetActionId: 'act-8-00000008' }, // 撤销 batch_adopt
+    { action: 'undo', targetActionId: 'act-7-00000007' }, // 撤销 edit
   ])
   let inc: EffectiveDocument = replay(snap, [])
   for (let i = 0; i < acts.length; i++) {
@@ -1170,7 +1193,7 @@ test('computeVerdict: 已处理（adopted / dismissed / edited）不计；open /
     { action: 'adopt', commentId: 'c-bl0' },
     { action: 'adopt', commentId: 'c-bl1' },
     { action: 'adopt', commentId: 'c-bl2' },
-    { action: 'edit', commentId: 'c-bl3', before: editSide('ch01.b001', 10, 14, 'x'), after: editSide('ch01.b001', 10, 12, 'y'), offsetsAfter: { 'c-bl3': null as unknown as { blockId: string; charStart: number; charEnd: number } } },
+    { action: 'edit', commentId: 'c-bl3', before: editSide('ch01.b001', 10, 14, 'x'), after: editSide('ch01.b001', 10, 12, 'y'), offsetsAfter: { 'c-bl3': null } },
   ]))
   const stale = eff.comments.find(c => c.commentId === 'c-bl3')!
   assert.equal(stale.editorState, 'stale')
@@ -1182,7 +1205,7 @@ test('computeVerdict: 已处理（adopted / dismissed / edited）不计；open /
   assert.equal(eff.verdict.level, '可进入编校')
 })
 
-test('replay verdict: override 后重算（BLOCKER 降 CRITICAL 让 4 条 BLOCKER → 0 BLOCKER 1 CRITICAL）；置信三档', () => {
+test('replay verdict: override 只作用于已确认条目（= 已处理，不进未修计数）；stats/severity 随 override 重算；置信三档', () => {
   const snap = snapshot(Array.from({ length: 4 }, (_, i) => comment({
     commentId: `c-bl${i}`, severity: 'BLOCKER', confidence: i === 1 ? 'single_pass' : 'multi_pass',
   })))
@@ -1203,37 +1226,52 @@ test('replay verdict: override 后重算（BLOCKER 降 CRITICAL 让 4 条 BLOCKE
   assert.equal(eLow.verdict.basis.length, 1)
   assert.equal(eLow.verdict.level, '大修')
 
-  // 用 rule_k confirm（确认后 BLOCKER）→ 确认后 override 到 CRITICAL；再经一次「锚点失效」编辑置 stale（未修）
-  // → 该条 severity=CRITICAL 且 triage=error 且 editorState=stale → 计入 verdict ⇒ 小修
+  // rule_k confirm：未确认 → suspected，不进 verdict 计数 → 可进入编校
   const snapK = snapshot(Array.from({ length: 4 }, (_, i) => bMk2(`c-mk${i}`)))
-  const invalidate = { blockId: 'ch01.b001', charStart: 10, charEnd: 14, text: '旧' }
-  const acts = seqActions([
-    { action: 'adopt', commentId: 'c-mk0' }, // → BLOCKER / confirmed / adopted（已处理，不计 verdict）
-    { action: 'edit', commentId: 'c-mk0', before: invalidate, after: invalidate, offsetsAfter: { 'c-mk0': null as unknown as { blockId: string; charStart: number; charEnd: number } } }, // → stale（未修）
-    { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
-  ])
-  const e = replay(snapK, acts)
-  const c0 = e.comments.find(c => c.commentId === 'c-mk0')!
-  assert.equal(c0.editorState, 'stale')
-  assert.equal(c0.severity, 'CRITICAL')
-  assert.equal(c0.severityOverride, 'CRITICAL')
-  assert.equal(e.stats.byTriage.error, 1)
-  assert.equal(e.stats.byTriage.suspected, 3)
-  assert.equal(e.verdict.level, '小修', '1 条未修 CRITICAL → 小修；未确认 3 条 suspected 不进计数')
-  assert.deepEqual(e.verdict.basis.map(b => b.commentId), ['c-mk0'])
+  assert.equal(replay(snapK, []).verdict.level, '可进入编校', '未确认的 suspected 不进未修计数')
 
-  // 4 条全部确认并置 stale：3 BLOCKER + 1 CRITICAL → 大修（未修 BLOCKER 1–3）
-  const acts2 = seqActions([
+  // 4 条全部确认（确认后 BLOCKER）→ adopted（已处理）→ verdict 仍「可进入编校」；stats 按有效视图重算
+  const adopted4 = seqActions([
     { action: 'adopt', commentId: 'c-mk0' },
-    { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
     { action: 'adopt', commentId: 'c-mk1' },
     { action: 'adopt', commentId: 'c-mk2' },
     { action: 'adopt', commentId: 'c-mk3' },
-    { action: 'edit', commentIds: undefined as never, commentId: 'c-mk0', before: invalidate, after: invalidate, offsetsAfter: { 'c-mk0': null as never, 'c-mk1': null as never, 'c-mk2': null as never, 'c-mk3': null as never } },
   ])
-  const e2 = replay(snapK, acts2)
-  assert.deepEqual(e2.comments.map(c => c.editorState), ['stale', 'stale', 'stale', 'stale'])
-  assert.equal(e2.verdict.level, '大修', '3 条未修 BLOCKER → 大修（1–3）')
+  const e1 = replay(snapK, adopted4)
+  assert.equal(e1.stats.byTriage.error, 4)
+  assert.equal(e1.stats.bySeverity.BLOCKER, 4)
+  assert.equal(e1.verdict.level, '可进入编校', 'adopted 视为已处理')
+
+  // 对已确认条目 override BLOCKER → CRITICAL（±1 允许）：severity / stats 重算，verdict 不受影响（仍已处理）
+  const e2 = replay(snapK, seqActions([
+    ...adopted4.map(a => ({ action: a.action, commentId: a.commentId })),
+    { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
+  ]))
+  const c0 = e2.comments.find(c => c.commentId === 'c-mk0')!
+  assert.equal(c0.severity, 'CRITICAL')
+  assert.equal(c0.severityOverride, 'CRITICAL')
+  assert.equal(c0.editorState, 'adopted')
+  assert.equal(e2.stats.bySeverity.BLOCKER, 3)
+  assert.equal(e2.stats.bySeverity.CRITICAL, 1)
+  assert.equal(e2.verdict.level, '可进入编校', '已确认/已采纳 = 已处理，不进未修计数')
+
+  // undo override → 回定级表值 BLOCKER、stats 复原
+  const e3 = replay(snapK, seqActions([
+    ...adopted4.map(a => ({ action: a.action, commentId: a.commentId })),
+    { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
+    { action: 'undo', targetActionId: 'act-5-00000005' },
+  ]))
+  assert.equal(e3.comments.find(c => c.commentId === 'c-mk0')!.severity, 'BLOCKER')
+  assert.equal(e3.stats.bySeverity.BLOCKER, 4)
+
+  // 已处理条目被后续 edit 的 offsetsAfter=null 波及：保持原 editorState（stale 不覆盖已处理态）
+  const invalidate = { blockId: 'ch01.b001', charStart: 10, charEnd: 14, text: '旧' }
+  const e4 = replay(snapK, seqActions([
+    ...adopted4.map(a => ({ action: a.action, commentId: a.commentId })),
+    { action: 'edit', commentId: 'c-mk0', before: invalidate, after: invalidate, offsetsAfter: { 'c-mk0': null, 'c-mk1': null, 'c-mk2': null, 'c-mk3': null } },
+  ]))
+  assert.deepEqual(e4.comments.map(c => c.editorState), ['adopted', 'adopted', 'adopted', 'adopted'], 'stale 不覆盖已处理态')
+  assert.equal(e4.verdict.level, '可进入编校')
 })
 
 // ============================================================ 6. checkpoint.ts
@@ -1252,7 +1290,8 @@ test('checkpoint: save / load 往返，原子写（无残留 tmp），key saniti
     assert.equal(cp.get('nope'), undefined)
     // 文件里带 sha256，且无 tmp 残留
     const f = cp.fileFor('S4/window/ch01-w01')
-    assert.equal(f, join(dir, 'S4_window_ch01-w01.json'))
+    assert.match(f, /S4_window_ch01-w01--[0-9a-f]{8}\.json$/)
+    assert.equal(f, join(dir, 'S4_window_ch01-w01--' + sha256('S4/window/ch01-w01').slice(0, 8) + '.json'))
     const rec = JSON.parse(readFileSync(f, 'utf8'))
     assert.equal(rec.key, 'S4/window/ch01-w01')
     assert.equal(rec.sha256, sha256(canonical(rec.value)))
@@ -1322,4 +1361,343 @@ test('checkpoint: --resume 语义 —— 已完成 stage 复用（skipped N / ra
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+// ============================================================ 7. rev-b1-01 FAIL 修复回归（F1–F9）
+
+test('F1: offsetsAfter[cid]=null 是合法值 —— validateAction / appendAction → readActions → replay 全链 round-trip', () => {
+  // 1) validateAction 不再拒 null（写侧口径）
+  const editWithNull = {
+    actionId: 'act-1-aaaaaaaa', seq: 1, action: 'edit', actor: 'editor', at: '2026-12-18T00:00:00.000Z', source: 'ui',
+    commentId: 'c-a',
+    before: editSide('ch01.b001', 10, 14, '旧'), after: editSide('ch01.b001', 10, 12, '新'),
+    offsetsAfter: { 'c-a': { blockId: 'ch01.b001', charStart: 10, charEnd: 12 }, 'c-b': null },
+  }
+  assert.equal(validateAction(editWithNull).ok, true, 'edit 的 offsetsAfter 值可为 WorkLocation | null')
+  assert.equal(validateAction({ ...editWithNull, offsetsAfter: { 'c-a': 'not-a-loc' } }).ok, false, '其它垃圾值仍拒')
+  assert.equal(validateAction({ ...editWithNull, offsetsAfter: { 'c-a': { blockId: 'b', charStart: 5, charEnd: 2 } } }).ok, false, 'charEnd<charStart 仍拒')
+  assert.equal(validateAction({ ...editWithNull, action: 'adopt', offsetsAfter: { 'c-b': null } }).ok, true, 'adopt 亦可带 null 标记')
+
+  // 2) appendAction → readActions → replay：真实 stale 编辑写得进、读得出、重放得对
+  const root = mkTmp()
+  try {
+    const file = join(root, 'actions.jsonl')
+    const snap = snapshot([aAuto('c-a'), aAuto('c-b'), bMk2('c-mk')])
+    // round-trip：用 appendAction 写、readActions 严格读、replay 折叠
+    const a1 = appendAction(file, { action: 'adopt', commentId: 'c-mk', at: '2026-12-18T00:00:00.000Z' })
+    const a2 = appendAction(file, {
+      action: 'edit', commentId: 'c-a', at: '2026-12-18T00:00:01.000Z',
+      before: editSide('ch01.b001', 10, 14, '旧'), after: editSide('ch01.b001', 10, 12, '新'),
+      offsetsAfter: { 'c-a': { blockId: 'ch01.b001', charStart: 10, charEnd: 12 }, 'c-b': null },
+    })
+    const raw = readFileSync(file, 'utf8')
+    assert.equal(raw.split('\n').filter(Boolean).length, 2)
+    const acts = readActions(file) // 严格读：不把 null 行判损坏
+    assert.equal(acts.length, 2)
+    assert.deepEqual(acts[1]!.offsetsAfter, { 'c-a': { blockId: 'ch01.b001', charStart: 10, charEnd: 12 }, 'c-b': null })
+    const eff = replay(snap, acts)
+    const byId = new Map(eff.comments.map(c => [c.commentId, c]))
+    assert.equal(byId.get('c-a')!.editorState, 'edited')
+    assert.deepEqual(byId.get('c-a')!.location.work, { blockId: 'ch01.b001', charStart: 10, charEnd: 12 })
+    assert.equal(byId.get('c-b')!.editorState, 'stale', 'offsetsAfter[cid]=null → 该条锚点失效 → stale')
+    assert.equal(byId.get('c-mk')!.editorState, 'adopted')
+    // lenient 读同文件：不判损坏、无告警、不建 backup
+    const before = readdirSync(root).slice().sort()
+    const len = readActionsLenient(file)
+    assert.equal(len.warning, null)
+    assert.equal(len.actions.length, 2)
+    assert.deepEqual(readdirSync(root).slice().sort(), before, 'lenient 读合法文件不得产生副作用')
+    assert.equal(readFileSync(file, 'utf8'), raw)
+    // 再追加一条：seq 续 3（scanActionsFile 的 seq 校验放行合法序列）
+    const a3 = appendAction(file, { action: 'seen', commentId: 'c-mk' } as ActionInput)
+    // c-mk 不是 risk → replay 报 SEEN_INVALID，但 append 本身只做字段校验（seq=3）
+    assert.equal(a3.seq, 3)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('F1/F6: readActionsLenient 的损坏判定只看「JSON / validateAction / seq 连续」，合法 null 行不再被误截', () => {
+  const root = mkTmp()
+  try {
+    const file = join(root, 'actions.jsonl')
+    const base = { actor: 'editor', at: '2026-12-18T00:00:00.000Z', source: 'ui' as const }
+    const editLine = {
+      ...base, actionId: 'act-1-aaaaaaaa', seq: 1, action: 'edit', commentId: 'c-a',
+      before: editSide('ch01.b001', 10, 14, '旧'), after: editSide('ch01.b001', 10, 12, '新'),
+      offsetsAfter: { 'c-b': null },
+    }
+    const adoptLine = { ...base, actionId: 'act-2-bbbbbbbb', seq: 2, action: 'adopt', commentId: 'c-b' }
+    writeFileSync(file, JSON.stringify(editLine) + '\n' + JSON.stringify(adoptLine) + '\n')
+    const r = readActionsLenient(file)
+    assert.equal(r.warning, null)
+    assert.equal(r.actions.length, 2)
+    assert.deepEqual(readActions(file).length, 2)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('F6: readActionsLenient 校验 seq 连续性 —— [1,3] / [1,1] 按损坏截断 + 告警 + 备份', () => {
+  const root = mkTmp()
+  try {
+    const mk = (seq: number, cid: string) => ({
+      actionId: `act-${seq}-aaaaaaaa`, seq, action: 'adopt', commentId: cid, actor: 'editor',
+      at: '2026-12-18T00:00:00.000Z', source: 'ui',
+    })
+    const file = join(root, 'actions.jsonl')
+    // 缺号 [1,3]
+    writeFileSync(file, JSON.stringify(mk(1, 'c1')) + '\n' + JSON.stringify(mk(3, 'c3')) + '\n')
+    const g = readActionsLenient(file)
+    assert.equal(g.actions.length, 1, '截到底前 1 条合法记录')
+    assert.deepEqual(g.actions.map(a => a.seq), [1])
+    assert.ok(g.warning)
+    assert.match(g.warning!, /seq not contiguous/)
+    assert.ok(g.backupFile && existsSync(g.backupFile))
+    assert.equal(readActions(file).length, 1)
+    assert.equal(readActionsLenient(file).warning, null)
+
+    // 重复 [1,1]
+    writeFileSync(file, JSON.stringify(mk(1, 'c1')) + '\n' + JSON.stringify(mk(1, 'c2')) + '\n')
+    const d = readActionsLenient(file)
+    assert.equal(d.actions.length, 1)
+    assert.match(d.warning!, /seq not contiguous/)
+    // 首条不是 1 → 全部丢弃 + 告警
+    writeFileSync(file, JSON.stringify(mk(2, 'c2')) + '\n' + JSON.stringify(mk(3, 'c3')) + '\n')
+    const t = readActionsLenient(file)
+    assert.equal(t.actions.length, 0)
+    assert.ok(t.warning)
+    assert.match(t.warning!, /seq not contiguous/)
+    // 后续 replay 不再炸
+    assert.deepEqual(readActions(file), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('F7: nextSeq 无磁盘副作用（不重写文件、不建 backup）；appendAction 对无尾换行文件先补换行', () => {
+  const root = mkTmp()
+  try {
+    const file = join(root, 'actions.jsonl')
+    const mk = (seq: number, cid: string) => JSON.stringify({
+      actionId: `act-${seq}-aaaaaaaa`, seq, action: 'adopt', commentId: cid, actor: 'editor',
+      at: '2026-12-18T00:00:00.000Z', source: 'ui',
+    })
+    // 场景：文件末尾无换行（手写 / 截断残留）
+    writeFileSync(file, mk(1, 'c1') + '\n' + mk(2, 'c2'))
+    const raw0 = readFileSync(file, 'utf8')
+    const beforeFiles = readdirSync(root).slice().sort()
+    assert.equal(nextSeq(file), 3, 'nextSeq(path) 读到最后一条合法 seq=2 → 3')
+    assert.equal(readFileSync(file, 'utf8'), raw0, 'nextSeq 不得改文件内容')
+    assert.deepEqual(readdirSync(root).slice().sort(), beforeFiles, 'nextSeq 不得建 backup / 任何文件')
+
+    // 对「坏尾」文件：nextSeq 只读扫描，不截断不备份
+    const badFile = join(root, 'bad.jsonl')
+    writeFileSync(badFile, mk(1, 'c1') + '\n{"broken')
+    const badRaw = readFileSync(badFile, 'utf8')
+    const beforeBad = readdirSync(root).slice().sort()
+    assert.equal(nextSeq(badFile), 2)
+    assert.equal(readFileSync(badFile, 'utf8'), badRaw)
+    assert.deepEqual(readdirSync(root).slice().sort(), beforeBad)
+
+    // appendAction 对无尾换行的文件：先补 '\n' 再写新行 → 两行都合法
+    const a = appendAction(file, { action: 'dismiss', commentId: 'c3', at: '2026-12-18T00:00:00.000Z' })
+    assert.equal(a.seq, 3)
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean)
+    assert.equal(lines.length, 3, '新记录不得与上一行粘在同一行')
+    assert.equal(JSON.parse(lines[1]!).commentId, 'c2')
+    assert.equal(JSON.parse(lines[2]!).commentId, 'c3')
+    // 追加后 readActions 严格可读
+    assert.equal(readActions(file).length, 3)
+    // 正常（带尾换行）文件再 append 不会多出空行问题
+    const b = appendAction(file, { action: 'dismiss', commentId: 'c4', at: '2026-12-18T00:00:00.000Z' })
+    assert.equal(b.seq, 4)
+    assert.equal(readFileSync(file, 'utf8').split('\n').filter(Boolean).length, 4)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('F2: applyOne 兜底路径（JSON round-trip 后的 effective）同样守 batch_adopt 红线 + 先跑 validateAction', () => {
+  const snap = snapshot([aAuto('c-a1'), aAuto('c-a2'), bMk2('c-b')])
+  const eff = replay(snap, [])
+  const plain = JSON.parse(JSON.stringify(eff)) as EffectiveDocument // 反序列化后的有效视图 → 无重放历史，走兜底路径
+  // 合法 batch_adopt（全 A 类）→ 与全量 replay 一致
+  const okBatch = seqActions([{ action: 'batch_adopt', batchId: 'b1', commentIds: ['c-a1', 'c-a2'], source: 'cli' }])[0]!
+  const inc = applyOne(plain, okBatch)
+  const full = replay(snap, [okBatch])
+  assert.equal(sha256(canonical(inc)), sha256(canonical(full)), '兜底路径 batch_adopt 与全量 replay 逐字段一致')
+  assert.deepEqual(inc.comments.map(c => c.editorState), ['adopted', 'adopted', 'open'])
+
+  // 含 B 类 → BATCH_FORBIDDEN（兜底路径同样拦）
+  const badBatch = seqActions([{ action: 'batch_adopt', batchId: 'b2', commentIds: ['c-a1', 'c-b'], source: 'cli' }])[0]!
+  const err = expectBrError(() => applyOne(plain, badBatch), 'BATCH_FORBIDDEN')
+  assert.match(err.message, /c-b/)
+  // 缺 batchId → ACTION_INVALID（validateAction 先拦）
+  const noBatchId = seqActions([{ action: 'batch_adopt', commentIds: ['c-a1'], source: 'cli' }])[0]!
+  expectBrError(() => applyOne(plain, noBatchId), 'ACTION_INVALID')
+  // 缺 commentId 的 adopt → ACTION_INVALID
+  expectBrError(() => applyOne(plain, seqActions([{ action: 'adopt' }])[0]!), 'ACTION_INVALID')
+  // 兜底路径的 dismiss 已确认条目同样拦（与 fold 同口径）
+  const adoptedPlain = JSON.parse(JSON.stringify(replay(snap, seqActions([{ action: 'adopt', commentId: 'c-b' }])))) as EffectiveDocument
+  expectBrError(() => applyOne(adoptedPlain, seqActions([{ action: 'dismiss', commentId: 'c-b' }])[0]!), 'DISMISS_FORBIDDEN')
+  // 兜底路径的 risk 门禁同口径
+  const riskSnap = snapshot([rRisk('c-r')])
+  const riskPlain = JSON.parse(JSON.stringify(replay(riskSnap, []))) as EffectiveDocument
+  expectBrError(() => applyOne(riskPlain, seqActions([{ action: 'dismiss', commentId: 'c-r' }])[0]!), 'ACTION_INVALID')
+})
+
+test('F4: hint 行（banned_word_legit_quote）两动作互斥 —— dismiss ↛ mark_needs_fix；mark_needs_fix ↛ dismiss', () => {
+  const snap = snapshot([bHint('c-h')])
+  // 封案后不得再「改为需修改」
+  const e1 = expectBrError(() => replay(snap, seqActions([
+    { action: 'dismiss', commentId: 'c-h' },
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+  ])), 'MARK_NEEDS_FIX_INVALID')
+  assert.match(e1.message, /dismissed/)
+  // 「改为需修改」后不得再「确认无误（封案）」
+  expectBrError(() => replay(snap, seqActions([
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+    { action: 'dismiss', commentId: 'c-h' },
+  ])), 'DISMISS_FORBIDDEN')
+  // 重复 mark_needs_fix → 拒（已 confirmed）
+  expectBrError(() => replay(snap, seqActions([
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+  ])), 'MARK_NEEDS_FIX_INVALID')
+  // 手改（edited）后不得再 mark_needs_fix
+  expectBrError(() => replay(snap, seqActions([
+    { action: 'edit', commentId: 'c-h', before: editSide('ch01.b001', 10, 14, '旧'), after: editSide('ch01.b001', 10, 14, '新') },
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+  ])), 'MARK_NEEDS_FIX_INVALID')
+  // 锚点失效（stale）后不得 mark_needs_fix
+  expectBrError(() => replay(snap, seqActions([
+    { action: 'edit', commentId: 'c-h', before: editSide('ch01.b001', 10, 14, '旧'), after: editSide('ch01.b001', 10, 14, '新'), offsetsAfter: { 'c-h': null } },
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+  ])), 'MARK_NEEDS_FIX_INVALID')
+  // undo 回到 open+pending 后可改选另一条路径
+  const eff = replay(snap, seqActions([
+    { action: 'mark_needs_fix', commentId: 'c-h' },
+    { action: 'undo', targetActionId: 'act-1-00000001' },
+    { action: 'dismiss', commentId: 'c-h' },
+  ]))
+  assert.equal(eff.comments[0]!.editorState, 'dismissed')
+  assert.equal(eff.comments[0]!.confirmState, 'rejected')
+  assert.equal(eff.comments[0]!.triage, 'hint')
+})
+
+test('F5: override ±1 基准与注入的 defaultConfirmSeverity 同源（注入 MAJOR / MINOR / CRITICAL 三例）', () => {
+  // 基础：M-K2 条，注入定级表把「M-K2 确认后」分别设为 MAJOR / MINOR / CRITICAL → ±1 边界随注入基准走
+  const cases: Array<{ base: Severity; allow: Severity[]; deny: Severity[] }> = [
+    { base: 'MAJOR', allow: ['CRITICAL', 'MINOR'], deny: ['BLOCKER', 'SUGGESTION'] },
+    { base: 'MINOR', allow: ['MAJOR', 'SUGGESTION'], deny: ['BLOCKER', 'CRITICAL'] },
+    { base: 'CRITICAL', allow: ['BLOCKER', 'MAJOR'], deny: ['MINOR', 'SUGGESTION'] },
+  ]
+  for (const c of cases) {
+    const snap = snapshot([bMk2('c-b')])
+    const opts: ReplayOptions = { defaultConfirmSeverity: () => c.base }
+    // 确认后 severity = 注入值
+    const eff = replay(snap, seqActions([{ action: 'adopt', commentId: 'c-b' }]), opts)
+    assert.equal(eff.comments[0]!.severity, c.base, `注入基准 ${c.base} 应生效`)
+    // 允许的一级
+    for (const allow of c.allow) {
+      const e = replay(snap, seqActions([
+        { action: 'adopt', commentId: 'c-b' },
+        { action: 'override_severity', commentId: 'c-b', severityOverride: allow, reason: '±1' },
+      ]), opts)
+      assert.equal(e.comments[0]!.severity, allow, `注入基准 ${c.base} → ${allow} 应允许（±1）`)
+    }
+    // 越级拒绝
+    for (const deny of c.deny) {
+      expectBrError(() => replay(snap, seqActions([
+        { action: 'adopt', commentId: 'c-b' },
+        { action: 'override_severity', commentId: 'c-b', severityOverride: deny, reason: '越级' },
+      ]), opts), 'OVERRIDE_FORBIDDEN')
+    }
+  }
+  // 直测 canOverrideSeverity 的可选基准参数
+  const confirmed = { ...bMk2('c'), editorState: 'adopted' as const, confirmState: 'confirmed' as const, triage: 'error' as const }
+  assert.equal(canOverrideSeverity(confirmed, 'CRITICAL').ok, true, '缺省基准=内置定级表（BLOCKER）→ CRITICAL ±1')
+  assert.equal(canOverrideSeverity(confirmed, 'MINOR', 'MINOR').ok, true, '基准 MINOR → MINOR 自身 ok（0 级）')
+  assert.equal(canOverrideSeverity(confirmed, 'MAJOR', 'MINOR').ok, true, '基准 MINOR → MAJOR ±1')
+  assert.equal(canOverrideSeverity(confirmed, 'SUGGESTION', 'MINOR').ok, true, '基准 MINOR → SUGGESTION ±1')
+  assert.equal(canOverrideSeverity(confirmed, 'BLOCKER', 'MINOR').ok, false, '基准 MINOR → BLOCKER 跨 3 级')
+  assert.equal(canOverrideSeverity(confirmed, 'MAJOR', 'CRITICAL').ok, true, '基准 CRITICAL → MAJOR ±1')
+  assert.equal(canOverrideSeverity(confirmed, 'BLOCKER', 'CRITICAL').ok, true, '基准 CRITICAL → BLOCKER ±1（与内置基准下「BLOCKER→BLOCKER」不同）')
+  assert.equal(canOverrideSeverity(confirmed, 'MINOR', 'CRITICAL').ok, false, '基准 CRITICAL → MINOR 跨 2 级')
+  // 结构性禁调不受注入基准影响（hint 行 / 长尾候选 / A 类 / 未确认）
+  const hintConfirmed = { ...bHint('c'), editorState: 'dismissed' as const, confirmState: 'rejected' as const }
+  assert.equal(canOverrideSeverity(hintConfirmed, 'MINOR', 'MINOR').ok, false)
+  const lt = { ...bLongtail('c', 'MINOR'), editorState: 'adopted' as const, confirmState: 'confirmed' as const, triage: 'error' as const }
+  assert.equal(canOverrideSeverity(lt, 'MAJOR', 'MAJOR').ok, true)
+  assert.equal(canOverrideSeverity(lt, 'BLOCKER', 'CRITICAL').ok, false, '长尾候选即使基准 CRITICAL 也不得升 BLOCKER')
+})
+
+test('F8: risk 待核条目只有 seen —— dismiss / edit / adopt / override / mark_needs_fix 均被拒，seen 仍可用', () => {
+  const snap = snapshot([rRisk('c-r'), aAuto('c-a')])
+  expectBrError(() => replay(snap, seqActions([{ action: 'dismiss', commentId: 'c-r' }])), 'ACTION_INVALID')
+  expectBrError(() => replay(snap, seqActions([{ action: 'edit', commentId: 'c-r', before: editSide('ch01.b001', 10, 14, '旧'), after: editSide('ch01.b001', 10, 14, '新') }])), 'ACTION_INVALID')
+  // adopt → no-op（risk 不改 triage / severity，也不报错）
+  const e = replay(snap, seqActions([{ action: 'adopt', commentId: 'c-r' }, { action: 'seen', commentId: 'c-r' }]))
+  const r = e.comments.find(c => c.commentId === 'c-r')!
+  assert.equal(r.editorState, 'open')
+  assert.equal(r.triage, 'risk')
+  assert.equal(r.severity, 'SUGGESTION')
+  assert.deepEqual(e.seen, { 'c-r': true })
+  // 空白处编辑（无 commentId 的 anchor edit）不受 risk 门禁影响（未指向 risk 条目）
+  const e2 = replay(snap, seqActions([{
+    action: 'edit', anchor: { blockId: 'ch01.b001', charStart: 0, charEnd: 1, quoteSelector: { exact: 'x', prefix: '', suffix: '' } },
+    before: editSide('ch01.b001', 0, 0, ''), after: editSide('ch01.b001', 0, 1, '新'),
+  }]))
+  assert.equal(e2.comments[0]!.editorState, 'open')
+})
+
+test('F9: checkpoint save(undefined) → CHECKPOINT_INVALID；key 折叠碰撞不再同文件', () => {
+  const root = mkTmp()
+  try {
+    const cp = new CheckpointStore(join(root, 'cp'), { resume: false })
+    expectBrError(() => cp.save('k', undefined), 'CHECKPOINT_INVALID')
+    expectBrError(() => cp.save('k', { big: 1n }), 'CHECKPOINT_INVALID')
+    // null 是合法的「空结果」
+    assert.equal(cp.save('k', null).key, 'k')
+    assert.deepEqual(cp.get('k'), null)
+    // 撞名：'S4/window/ch01-w01' 与 'S4_window_ch01-w01' 的 sanitize 前缀相同 → 加 hash 后不同文件
+    const f1 = cp.fileFor('S4/window/ch01-w01')
+    const f2 = cp.fileFor('S4_window_ch01-w01')
+    assert.notEqual(f1, f2, '折叠碰撞的两个 key 不得落同一文件')
+    assert.match(f1, /^.*S4_window_ch01-w01--[0-9a-f]{8}\.json$/)
+    cp.save('S4/window/ch01-w01', { v: 'slash' })
+    cp.save('S4_window_ch01-w01', { v: 'underscore' })
+    assert.deepEqual(cp.get('S4/window/ch01-w01'), { v: 'slash' })
+    assert.deepEqual(cp.get('S4_window_ch01-w01'), { v: 'underscore' })
+    // 同一 key 稳定
+    assert.equal(cp.fileFor('S4/window/ch01-w01'), f1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('口径裁定: stale 不覆盖已处理态（adopted / dismissed / edited 的条目 offsetsAfter=null 时保持原 editorState）', () => {
+  const snap = snapshot([aAuto('c-a1'), aAuto('c-a2'), aAuto('c-a3'), comment({ commentId: 'c-open', severity: 'BLOCKER', confidence: 'multi_pass' }), bMk2('c-b')])
+  const eff = replay(snap, seqActions([
+    { action: 'adopt', commentId: 'c-a1' }, // adopted
+    { action: 'dismiss', commentId: 'c-a2' }, // dismissed
+    { action: 'edit', commentId: 'c-a3', before: editSide('ch01.b001', 10, 14, 'x'), after: editSide('ch01.b001', 10, 12, 'y') }, // edited
+    { action: 'adopt', commentId: 'c-b' }, // adopted (confirm)
+    { action: 'edit', commentId: 'c-a1', before: editSide('ch01.b001', 20, 24, 'x'), after: editSide('ch01.b001', 20, 22, 'y'), offsetsAfter: {
+      'c-a1': null, 'c-a2': null, 'c-a3': null, 'c-open': null, 'c-b': null,
+    } },
+  ]))
+  const byId = new Map(eff.comments.map(c => [c.commentId, c]))
+  assert.equal(byId.get('c-a1')!.editorState, 'adopted', 'adopted 不被 null 覆盖')
+  assert.equal(byId.get('c-a2')!.editorState, 'dismissed')
+  assert.equal(byId.get('c-a3')!.editorState, 'edited')
+  assert.equal(byId.get('c-b')!.editorState, 'adopted')
+  assert.equal(byId.get('c-b')!.severity, 'BLOCKER')
+  assert.equal(byId.get('c-open')!.editorState, 'stale', '未处理条目仍置 stale')
+  // 已处理条目不计未修；stale 的 open 条目若为 error 仍计入
+  assert.equal(isUnprocessedError(byId.get('c-a1')!), false)
+  assert.equal(isUnprocessedError(byId.get('c-a3')!), false)
+  assert.equal(isUnprocessedError(byId.get('c-open')!), true)
+  assert.equal(eff.verdict.level, '大修', 'c-open 仍是未修 BLOCKER（1 条）')
 })
