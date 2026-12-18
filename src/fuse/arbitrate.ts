@@ -126,7 +126,7 @@ function channelOf(c: ModelCandidate): string | undefined {
     const parts = p.split(':')
     const tail = parts[parts.length - 1] ?? ''
     if (tail === 'proof' || tail === 'debate' || tail === 'completeness') return tail
-    return 'window'
+    return undefined // verifier#N 等 window 内路：无独立通道名（不写 source.channel）
   }
   return undefined
 }
@@ -216,6 +216,48 @@ function editFromNewText(old: string, newText: unknown): SuggestedEdit | null {
   if (old.length === 0) return newText.length > 0 ? { kind: 'insert', text: newText } : null
   if (newText.length === 0) return { kind: 'delete', text: '' }
   return { kind: 'replace', text: newText }
+}
+
+function fmtNum(v: unknown): string {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return ''
+  if (Number.isInteger(n)) return String(n)
+  return String(Number(n.toFixed(6)))
+}
+
+/**
+ * 机械核验可推导的确定性替换文本（仅算术类：detail 里带 expected / actual）：
+ *  - 算式：`{ op, left, right, expected, actual }` → 把 old 里最后一个 actual 换成 expected；
+ *  - 分项计数：`{ kind: 'enumeration', stated, counted }` → 把 stated 换成 counted。
+ * 推不出（编号 / 参见落空 / 跨章矛盾 / 重复 / 题录配对等）→ null（这些没有「确定性替换文本」，走 C 类 advice）。
+ */
+function deriveMechanicalEdit(f: MechFinding): SuggestedEdit | null {
+  const d = (f.detail ?? {}) as Record<string, unknown>
+  const old = typeof f.old === 'string' ? f.old : ''
+  if (old.length === 0) return null
+  if (d.kind === 'enumeration') {
+    const st = fmtNum(d.stated)
+    const ct = fmtNum(d.counted)
+    if (st && ct && st !== ct) {
+      const i = old.lastIndexOf(st)
+      if (i >= 0) {
+        const text = old.slice(0, i) + ct + old.slice(i + st.length)
+        if (text !== old) return { kind: 'replace', text }
+      }
+    }
+  }
+  if (d.expected !== undefined && d.actual !== undefined) {
+    const exp = fmtNum(d.expected)
+    const act = fmtNum(d.actual)
+    if (exp && act && exp !== act) {
+      const i = old.lastIndexOf(act)
+      if (i >= 0) {
+        const text = old.slice(0, i) + exp + old.slice(i + act.length)
+        if (text !== old) return { kind: 'replace', text }
+      }
+    }
+  }
+  return null
 }
 
 /** 由 MechFinding 构造 basis（至少含 ruleId / lexiconEntry / ledgerRef / secondAnchor 之一）。 */
@@ -427,7 +469,7 @@ function planG0(f: MechFinding): G0Plan {
   const summary = oneLine(f.message) || `${f.ruleId ?? f.checkerId} 命中`
   const basis = basisOfMech(f)
   const evidence = evidenceOfMech(f)
-  const edit = editFromNewText(f.old ?? '', f.newText)
+  const edit = editFromNewText(f.old ?? '', f.newText) ?? deriveMechanicalEdit(f)
   const anchor: AnchorSpan = { blockId: f.blockId, charStart: f.charStart, charEnd: f.charEnd }
   const source: SourceInfo = { passes: 1, agreed: 1, channel: origin === 'rule' ? 'rule' : 'mechanical' }
 
@@ -662,6 +704,29 @@ function planLongtail(c: ModelCandidate): CommentDraft {
   return draft
 }
 
+/**
+ * 「≥1 路可复现证据」判定（§7.2 硬规则）：
+ *  - 候选显式 `reproducibleEvidence === true`；或
+ *  - evidence 的 claim/support 里带**可复核抓手**（规则 ID / 台账 ref / 页码 / 章节 / 引文原文 / ISBN / DOI / 具体字面）；或
+ *  - 候选给了 `basis.ruleId` / `basis.ledgerRef` / `basis.secondAnchor`（程序可重查的依据）。
+ * B3 层未逐条填 reproducibleEvidence，故此处给出确定性的兜底口径（同输入同结果）。
+ */
+const REPRODUCIBLE_RE = /(?:^|[^A-Za-z0-9])(?:R-[A-Z0-9-]{2,}|C-[A-Z0-9-]{2,}|M-K\dN?|PROOF_BOOK)|第\s*\d+\s*[章节页条]|第\s*\d+\s*版|页\s*\d+|ISBN|DOI|原文|引文|逐字|见第/g
+
+function clusterHasReproducibleEvidence(models: readonly ModelCandidate[]): boolean {
+  for (const c of models) {
+    if (c.reproducibleEvidence === true) return true
+    const b = c.basis
+    if (b && (b.ruleId || b.ledgerRef || b.secondAnchor)) return true
+    for (const e of c.evidence ?? []) {
+      const t = `${e?.claim ?? ''} ${e?.support ?? ''}`
+      REPRODUCIBLE_RE.lastIndex = 0
+      if (REPRODUCIBLE_RE.test(t)) return true
+    }
+  }
+  return false
+}
+
 interface ModelPlan extends CommentDraft {
   kind: 'longtail' | 'semantic' | 'advice'
   pathsYes: string[]
@@ -695,7 +760,7 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
   if (models.some(c => c.debate === 'rejected')) return null
 
   const labels = uniq(models.map(c => pathLabel(c.path)))
-  const reproducible = models.some(c => c.reproducibleEvidence === true)
+  const reproducible = clusterHasReproducibleEvidence(models)
   const unadjudicated = models.some(c => c.debate === 'unadjudicated')
   const adviceOnly = models.every(c => c.suggestedTriage === 'hint' || c.suggestedSeverity === 'SUGGESTION')
   const claimedSevere = models.some(c => c.suggestedSeverity === 'BLOCKER' || c.suggestedSeverity === 'CRITICAL')
@@ -1007,20 +1072,31 @@ export function arbitrate(input: FuseInput): FuseOutput {
     // 6.2 G0 机械 / 规则直判（可与模型合并 origin both）
     if (g0s.length > 0) {
       const plan = mergeG0Plans(g0s.map(u => planG0(u.g0!)))
+      let bothModelPlan: ModelPlan | null = null
       if (models.length > 0) {
         const md = planModelCluster(models, clAnchor)
         if (md) {
-          // origin both：严重度取高、triage 取确定性档；actionPolicy 沿用 G0（确定性结论）
+          bothModelPlan = md
+          // origin both：严重度取两者更高；triage 取确定性档（G0 是 error 就保持 error，否则看模型）；
+          // confidence 取更可靠者（G0 的 certain 优先）；actionPolicy 沿用 G0（确定性结论）；
+          // evidence / relatedCommentIds 合并。
           plan.origin = 'both'
           plan.severity = strongerSeverity(plan.severity, md.severity)
+          if (plan.triage !== 'error' && md.triage === 'error') {
+            plan.triage = 'error'
+            plan.confidence = md.confidence
+          }
           plan.evidence = uniqByEvidence([...plan.evidence, ...md.evidence])
           plan.source = md.source
           plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
-          pushDisagreement(md, cl, ctx.at, ctx.dgTaken, ctx.disagreement)
+          if (!plan.advice && md.advice) plan.advice = md.advice
         }
       }
       const b = buildComment(plan, bm, ctx.taken)
-      if (b) built.push(b)
+      if (b) {
+        built.push(b)
+        if (bothModelPlan) pushDisagreement(bothModelPlan, cl, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
+      }
       for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
         const rb = buildComment(d, bm, ctx.taken)
         if (rb) built.push(rb)
