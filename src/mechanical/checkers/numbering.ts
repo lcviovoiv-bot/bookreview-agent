@@ -1,0 +1,486 @@
+/**
+ * src/mechanical/checkers/numbering.ts —— 编号连续性与参见落空检查器（B2-02）。
+ *
+ * 口径（docs/CONTRACTS.md §3、docs/WBS.md B2-02）：
+ *  - 编号连续性（ruleId 'C-NUMBERING'）：章 / 节 / 图 / 表 / 式 的编号序列跳号、重复、回退、首号不为 1。
+ *    · 章：「第三章 …」类一级标题（中文数字 / 阿拉伯数字）按出现序检查 1,2,3…；
+ *    · 节：二级标题里的「一、」「（一）」中文序号（`一、`）、`3.2` 数字小节号（同一章内 minor 递增）、`第X节`；
+ *    · 图 / 表 / 式：题注块（`图 1-1 标题`、`表 4-1 …`、`式(1-1)`）。有章前缀（`1-1`）按章分组、无前缀按全书一组，
+ *      每组必须从 1 起、逐 1 递增（跳号 / 重复 / 回退均报）。
+ *  - 参见落空（ruleId 'C-CROSSREF'）：正文「见表 2-3」「如图 1-2」「图 1-2 所示」「见 3.2 节」「见第 3 章」等
+ *    指向全书查无此号的编号 → 报「参见落空」。
+ *  - 所有 MechFinding：confidence 'certain'，category 'numbering'，triage 'error'，severity 'MAJOR'，
+ *    old === block.text.slice(charStart, charEnd)。检查器只读、确定性。
+ *  - 边界：excluded 块（引文 / 古籍 / 代码 / 文本框 / 域代码 / 修订区）与 reference 块不参与扫描。
+ */
+import type { BookBlock, BookMap } from '../../contracts.ts'
+import type { MechFinding } from '../types.ts'
+import { mkFinding, normalizeNumberToken, parseCnOrArabicNumber, scannableBlocks } from './common.ts'
+
+const CHECKER_ID = 'numbering'
+const CAT = 'numbering'
+
+// ---------------------------------------------------------------- 题注（图 / 表 / 式）
+
+export type CaptionKind = 'figure' | 'table' | 'formula'
+
+export interface CaptionRef {
+  kind: CaptionKind
+  /** 章前缀（`图 1-2` → 1）；无前缀的 `图 3` → null */
+  prefix: number | null
+  /** 序号（`图 1-2` → 2；`图 3` → 3） */
+  seq: number
+  blockId: string
+  /** 题注编号 token（含标记）：'图 1-2' / '表 4-1' / '式(1-1)' */
+  token: string
+  charStart: number
+  charEnd: number
+}
+
+const FIG_TABLE_CAPTION_RE = /^(\s*)(图|表)\s*(\d{1,4})(?:\s*[-－–—.．]\s*(\d{1,4}))?(?![0-9])/
+const FORMULA_CAPTION_RE = /^(\s*)式\s*[（(]?\s*(\d{1,4})\s*[-－–—.．]\s*(\d{1,4})\s*[)）]?/
+
+function numToken(kind: CaptionKind, prefix: number | null, seq: number): string {
+  const mark = kind === 'figure' ? '图' : kind === 'table' ? '表' : '式'
+  return prefix === null ? `${mark} ${seq}` : `${mark} ${prefix}-${seq}`
+}
+
+/** 从题注块文本解析编号（不是题注返回 null）。 */
+export function parseCaption(block: Pick<BookBlock, 'text' | 'type'>): { kind: CaptionKind; prefix: number | null; seq: number; charStart: number; charEnd: number; token: string } | null {
+  const text = block.text
+  if (typeof text !== 'string' || text.length === 0) return null
+  // 题注形态：figure_caption 块，或短段落（≤80 字且不含句号）——正文引用句（「图 1-1 所示…。」）不算题注
+  const looksCaption = block.type === 'figure_caption' || (text.length <= 80 && !/[。；;]/.test(text))
+  if (!looksCaption) return null
+  if (block.type === 'table') return null
+
+  let m = FORMULA_CAPTION_RE.exec(text)
+  if (m) {
+    const prefix = Number.parseInt(m[2]!, 10)
+    const seq = Number.parseInt(m[3]!, 10)
+    return { kind: 'formula', prefix, seq, charStart: 0, charEnd: m[0].length, token: m[0].trim() }
+  }
+  m = FIG_TABLE_CAPTION_RE.exec(text)
+  if (!m) return null
+  const kind: CaptionKind = m[2] === '图' ? 'figure' : 'table'
+  let prefix: number | null
+  let seq: number
+  if (m[4] !== undefined) {
+    prefix = Number.parseInt(m[3]!, 10)
+    seq = Number.parseInt(m[4]!, 10)
+  } else {
+    prefix = null
+    seq = Number.parseInt(m[3]!, 10)
+  }
+  const start = m[1]!.length
+  const end = m[0].length
+  return { kind, prefix, seq, charStart: start, charEnd: end, token: text.slice(start, end).trim() }
+}
+
+const KIND_ZH: Record<CaptionKind, string> = { figure: '图', table: '表', formula: '式' }
+
+function tokenLabel(kind: CaptionKind, prefix: number | null, seq: number): string {
+  return numToken(kind, prefix, seq)
+}
+
+// ---------------------------------------------------------------- 章 / 节编号
+
+/** 由一级标题文本解析章号（「第三章 …」/「第 3 章 …」/「Chapter 3」）；无编号返回 null。 */
+export function parseChapterNumber(text: string): number | null {
+  const t = text.trim()
+  let m = /^第\s*([零〇一二三四五六七八九十百两0-9０-９]+)\s*[章回卷篇部]/.exec(t)
+  if (m) return parseCnOrArabicNumber(m[1]!)
+  m = /^chapter\s+(\d+)\b/i.exec(t)
+  if (m) return Number.parseInt(m[1]!, 10)
+  return null
+}
+
+interface SectionRef {
+  num: number
+  major: number | null
+  style: 'cn' | 'dotted' | 'cnSection'
+  blockId: string
+  charStart: number
+  charEnd: number
+  token: string
+  chapterId: string
+}
+
+function parseSectionHeading(block: BookBlock): Omit<SectionRef, 'chapterId'> | null {
+  const text = block.text
+  const lead = text.length - text.trimStart().length
+  const t = text.trim()
+  // 一、二、… 中文序号（只认标题块）
+  let m = /^([一二三四五六七八九十百]+)\s*[、．.]/.exec(t)
+  if (m && block.type === 'heading') {
+    const n = parseCnOrArabicNumber(m[1]!)
+    if (n !== null) return { num: n, major: null, style: 'cn', blockId: block.blockId, charStart: lead, charEnd: lead + m[0].length, token: m[0].trim() }
+  }
+  // 3.2 / 3.2.1 数字小节号（只认标题块）
+  m = /^(\d{1,3})\s*[.．]\s*(\d{1,3})(?:\s*[.．]\s*(\d{1,3}))?(?![0-9])/.exec(t)
+  if (m && block.type === 'heading') {
+    return {
+      num: Number.parseInt(m[2]!, 10),
+      major: Number.parseInt(m[1]!, 10),
+      style: 'dotted',
+      blockId: block.blockId,
+      charStart: lead,
+      charEnd: lead + m[0].length,
+      token: m[0].trim(),
+    }
+  }
+  // 第三节
+  m = /^第\s*([零〇一二三四五六七八九十百两0-9０-９]+)\s*节/.exec(t)
+  if (m && block.type === 'heading') {
+    const n = parseCnOrArabicNumber(m[1]!)
+    if (n !== null) return { num: n, major: null, style: 'cnSection', blockId: block.blockId, charStart: lead, charEnd: lead + m[0].length, token: m[0].trim() }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------- C-NUMBERING
+
+/**
+ * 编号连续性检查：章 / 节 / 图 / 表 / 式 的跳号、重复、回退、首号不为 1。
+ * 返回的每条 finding 锚在「出问题的那个编号」上（题注块 / 标题块）。
+ */
+export function checkNumbering(bm: BookMap): MechFinding[] {
+  const out: MechFinding[] = []
+  const blocks = scannableBlocks(bm)
+
+  // ---- 章编号 ----
+  const chapterNums: { num: number; block: BookBlock; token: string; charStart: number; charEnd: number }[] = []
+  for (const b of blocks) {
+    if (b.type !== 'heading' || b.headingLevel !== 1) continue
+    const n = parseChapterNumber(b.text)
+    if (n === null) continue
+    const lead = b.text.length - b.text.trimStart().length
+    chapterNums.push({ num: n, block: b, token: b.text.trim(), charStart: lead, charEnd: lead + b.text.trim().length })
+  }
+  let prevChapter: number | null = null
+  for (const c of chapterNums) {
+    const old = c.block.text.slice(c.charStart, c.charEnd)
+    if (prevChapter === null) {
+      if (c.num !== 1) {
+        out.push(
+          mkFinding({
+            checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
+            message: `章编号未从 1 起：首个编号章为「${c.token}」（第 ${c.num} 章）`,
+            category: CAT, severity: 'MAJOR', triage: 'error',
+            detail: { kind: 'chapter', expected: 1, actual: c.num },
+          }),
+        )
+      }
+    } else if (c.num !== prevChapter + 1) {
+      const what = c.num === prevChapter ? `与上一章编号重复（仍为第 ${c.num} 章）` : c.num < prevChapter ? `编号回退（上一章为第 ${prevChapter} 章）` : `跳号：上一章为第 ${prevChapter} 章，缺少第 ${prevChapter + 1} 章`
+      out.push(
+        mkFinding({
+          checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
+          message: `章编号不连续：${what}`,
+          category: CAT, severity: 'MAJOR', triage: 'error',
+          detail: { kind: 'chapter', expected: prevChapter + 1, actual: c.num },
+        }),
+      )
+    }
+    prevChapter = c.num
+  }
+
+  // ---- 节编号（按章分组）----
+  const chapterOfBlock = new Map<string, string>()
+  for (const ch of Array.isArray(bm.chapters) ? bm.chapters : []) {
+    for (const id of ch.blockIds ?? []) chapterOfBlock.set(id, ch.chapterId)
+  }
+  for (const b of blocks) if (!chapterOfBlock.has(b.blockId)) chapterOfBlock.set(b.blockId, b.chapterId)
+
+  const sectionsByChapter = new Map<string, SectionRef[]>()
+  for (const b of blocks) {
+    if (b.type !== 'heading') continue
+    const s = parseSectionHeading(b)
+    if (!s) continue
+    const chapterId = chapterOfBlock.get(b.blockId) ?? b.chapterId
+    const list = sectionsByChapter.get(chapterId) ?? []
+    list.push({ ...s, chapterId })
+    sectionsByChapter.set(chapterId, list)
+  }
+  for (const list of sectionsByChapter.values()) {
+    // 按节样式分别检查（中文序号 / 数字小节号 / 第X节 不混比）
+    const styles: SectionRef['style'][] = ['cn', 'dotted', 'cnSection']
+    for (const style of styles) {
+      const seq = list.filter((s) => s.style === style)
+      let prev: SectionRef | null = null
+      for (const s of seq) {
+        const old = (blocks.find((x) => x.blockId === s.blockId)?.text ?? '').slice(s.charStart, s.charEnd)
+        if (old.length === 0) continue
+        if (prev === null) {
+          if (s.num !== 1) {
+            out.push(
+              mkFinding({
+                checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: s.blockId, charStart: s.charStart, charEnd: s.charEnd, old,
+                message: `节编号未从 1 起：「${s.token}」是本章第一节标题`,
+                category: CAT, severity: 'MAJOR', triage: 'error',
+                detail: { kind: 'section', style, expected: 1, actual: s.num },
+              }),
+            )
+          }
+        } else if (s.num !== prev.num + 1) {
+          const what = s.num === prev.num ? `与上一节编号重复（仍为第 ${s.num} 节）` : s.num < prev.num ? `编号回退（上一节为第 ${prev.num} 节）` : `跳号：上一节为第 ${prev.num} 节，缺少第 ${prev.num + 1} 节`
+          out.push(
+            mkFinding({
+              checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: s.blockId, charStart: s.charStart, charEnd: s.charEnd, old,
+              message: `节编号不连续：${what}`,
+              category: CAT, severity: 'MAJOR', triage: 'error',
+              detail: { kind: 'section', style, expected: prev.num + 1, actual: s.num },
+            }),
+          )
+        }
+        prev = s
+      }
+    }
+  }
+
+  // ---- 图 / 表 / 式 题注编号 ----
+  const groups = new Map<string, CaptionRef[]>()
+  for (const b of blocks) {
+    if (b.type === 'heading' || b.type === 'reference' || b.type === 'table') continue
+    const cap = parseCaption(b)
+    if (!cap) continue
+    const key = `${cap.kind}:${cap.prefix === null ? '' : cap.prefix}`
+    const list = groups.get(key) ?? []
+    list.push({ kind: cap.kind, prefix: cap.prefix, seq: cap.seq, blockId: b.blockId, token: cap.token, charStart: cap.charStart, charEnd: cap.charEnd })
+    groups.set(key, list)
+  }
+  for (const list of groups.values()) {
+    let prev: CaptionRef | null = null
+    for (const c of list) {
+      const block = blocks.find((x) => x.blockId === c.blockId)
+      if (!block) continue
+      const old = block.text.slice(c.charStart, c.charEnd)
+      if (old.length === 0) continue
+      const label = tokenLabel(c.kind, c.prefix, c.seq)
+      if (prev === null) {
+        if (c.seq !== 1) {
+          const missing: string[] = []
+          for (let k = 1; k < c.seq; k++) missing.push(tokenLabel(c.kind, c.prefix, k))
+          out.push(
+            mkFinding({
+              checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
+              message: `${KIND_ZH[c.kind]}编号未从 1 起：「${label}」是本书（本组）首个${KIND_ZH[c.kind]}编号，缺少 ${missing.join('、')}`,
+              category: CAT, severity: 'MAJOR', triage: 'error',
+              detail: { kind: c.kind, prefix: c.prefix, expected: 1, actual: c.seq, missing },
+            }),
+          )
+        }
+      } else if (c.seq !== prev.seq + 1) {
+        const missing: string[] = []
+        if (c.seq > prev.seq + 1) for (let k = prev.seq + 1; k < c.seq; k++) missing.push(tokenLabel(c.kind, c.prefix, k))
+        const what =
+          c.seq === prev.seq
+            ? `编号重复：「${label}」已出现过`
+            : c.seq < prev.seq
+              ? `编号回退：上一条为「${tokenLabel(c.kind, c.prefix, prev.seq)}」`
+              : `跳号：上一条为「${tokenLabel(c.kind, c.prefix, prev.seq)}」，缺少 ${missing.join('、')}`
+        out.push(
+          mkFinding({
+            checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
+            message: `${KIND_ZH[c.kind]}编号不连续：「${label}」${what}`,
+            category: CAT, severity: 'MAJOR', triage: 'error',
+            detail: { kind: c.kind, prefix: c.prefix, expected: prev.seq + 1, actual: c.seq, missing },
+          }),
+        )
+      }
+      prev = c
+    }
+  }
+
+  return out
+}
+
+// ---------------------------------------------------------------- C-CROSSREF
+
+interface CrossRefTargets {
+  figs: Set<string>
+  tables: Set<string>
+  formulas: Set<string>
+  sections: Set<string>
+  chapters: Set<number>
+  hasNumberedChapters: boolean
+}
+
+function collectCrossRefTargets(bm: BookMap): CrossRefTargets {
+  const blocks = scannableBlocks(bm)
+  const figs = new Set<string>()
+  const tables = new Set<string>()
+  const formulas = new Set<string>()
+  const sections = new Set<string>()
+  const chapters = new Set<number>()
+
+  for (const b of blocks) {
+    if (b.type === 'heading') {
+      const ch = parseChapterNumber(b.text)
+      if (ch !== null) chapters.add(ch)
+      const s = parseSectionHeading(b)
+      if (s) {
+        // 中文序号节（一、二、…）也要能对应「3.2 节」这类数字引用 → 用章号 + 节序号合成
+        const chapNum = chapterNumberOfBlock(bm, b)
+        if (chapNum !== null) {
+          if (s.style === 'cn' || s.style === 'cnSection') sections.add(`${chapNum}.${s.num}`)
+          else if (s.major !== null) sections.add(`${s.major}.${s.num}`)
+        }
+        if (s.major !== null) sections.add(`${s.major}.${s.num}`)
+      }
+    }
+  }
+  for (const b of blocks) {
+    if (b.type === 'heading' || b.type === 'reference' || b.type === 'table') continue
+    const cap = parseCaption(b)
+    if (!cap) continue
+    const tok = cap.prefix === null ? String(cap.seq) : `${cap.prefix}-${cap.seq}`
+    if (cap.kind === 'figure') figs.add(tok)
+    else if (cap.kind === 'table') tables.add(tok)
+    else formulas.add(tok)
+  }
+  // 章内数字小节号（3.2）也可能以非标题形式出现？不：只认标题。
+  return { figs, tables, formulas, sections, chapters, hasNumberedChapters: chapters.size > 0 }
+}
+
+/** 该块所在章的章号：优先章标题解析值，其次按章序（1 起）。 */
+function chapterNumberOfBlock(bm: BookMap, block: BookBlock): number | null {
+  const chapters = Array.isArray(bm.chapters) ? bm.chapters : []
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i]!
+    if (ch.chapterId === block.chapterId) {
+      // 章首标题的编号
+      const firstId = ch.blockIds?.[0]
+      const first = firstId ? bm.blocks.find((x) => x.blockId === firstId) : undefined
+      const n = first ? parseChapterNumber(first.text) : null
+      if (n !== null) return n
+      return i + 1
+    }
+  }
+  return null
+}
+
+function targetExists(kind: '图' | '表' | '式', token: string, t: CrossRefTargets): boolean {
+  const norm = normalizeNumberToken(token)
+  if (kind === '图') return t.figs.has(norm)
+  if (kind === '表') return t.tables.has(norm)
+  return t.formulas.has(norm)
+}
+
+interface CrossRefMatch {
+  kind: '图' | '表' | '式' | '节' | '章'
+  token: string
+  start: number
+  end: number
+  text: string
+}
+
+const CN_NUM = '[零〇一二三四五六七八九十百两0-9０-９]+'
+
+/** 在一段正文里找「见…图/表/式 N-M」「图 N-M 所示」「见 3.2 节」「见第 3 章」类参见。 */
+function findCrossRefs(text: string): CrossRefMatch[] {
+  const out: CrossRefMatch[] = []
+  const seen = new Set<string>()
+  interface Raw {
+    kind: CrossRefMatch['kind']
+    token: string
+    start: number
+    end: number
+    text: string
+    priority: number // 1 = 带「见」字 / 无见字但带「所示」等；数字越小越优先
+  }
+  const raws: Raw[] = []
+  const push = (m: Raw) => raws.push(m)
+
+  // 见表 2-3 / 如图 1-2 / 见图1 / 参见表 4-1 / 详见式(1-1)
+  const FIGTAB_RE = new RegExp(`(?:参见|详见|参看|见|如(?:图)?)\\s*(图|表|式)\\s*[（(]?\\s*(\\d+(?:\\s*[-－–—.．]\\s*\\d+)?)`, 'g')
+  for (let m = FIGTAB_RE.exec(text); m !== null; m = FIGTAB_RE.exec(text)) {
+    push({ kind: m[1] as '图' | '表' | '式', token: m[2]!, start: m.index, end: m.index + m[0].length, text: m[0], priority: 1 })
+  }
+  // 图 1-2 所示 / 表 4-1 可知（无「见」字的参见）
+  const SUFFIX_RE = new RegExp(`(图|表|式)\\s*[（(]?\\s*(\\d+\\s*[-－–—.．]\\s*\\d+)\\s*[)）]?\\s*(?:所示|可知|可见|表明|显示)`, 'g')
+  for (let m = SUFFIX_RE.exec(text); m !== null; m = SUFFIX_RE.exec(text)) {
+    push({ kind: m[1] as '图' | '表' | '式', token: m[2]!, start: m.index, end: m.index + m[0].length, text: m[0], priority: 2 })
+  }
+  // 见 3.2 节 / 参见 2.1 节 / 详见第 3.2 节
+  const SEC_RE = /(?:参见|详见|参看|见|如)\s*第?\s*(\d{1,3}(?:\s*\.\s*\d{1,3})+)\s*节/g
+  for (let m = SEC_RE.exec(text); m !== null; m = SEC_RE.exec(text)) {
+    push({ kind: '节', token: m[1]!.replace(/\s+/g, ''), start: m.index, end: m.index + m[0].length, text: m[0], priority: 1 })
+  }
+  // 见第 3 章 / 参见第 3 章
+  const CH_RE = new RegExp(`(?:参见|详见|参看|见)\\s*第\\s*(${CN_NUM})\\s*章`, 'g')
+  for (let m = CH_RE.exec(text); m !== null; m = CH_RE.exec(text)) {
+    push({ kind: '章', token: m[1]!, start: m.index, end: m.index + m[0].length, text: m[0], priority: 1 })
+  }
+  // 重叠消解：同一位置只保留「优先级最高（数字小）+ 区间最长」的一条
+  raws.sort((x, y) => x.start - y.start || x.priority - y.priority || y.end - x.end)
+  for (const r of raws) {
+    let overlaps = false
+    for (const o of out) {
+      if (r.start < o.end && o.start < r.end) {
+        overlaps = true
+        break
+      }
+    }
+    if (overlaps) continue
+    const key = `${r.kind}\u0000${r.token}\u0000${r.start}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ kind: r.kind, token: r.token, start: r.start, end: r.end, text: r.text })
+  }
+  out.sort((x, y) => x.start - y.start)
+  return out
+}
+
+/**
+ * 参见落空检查：正文「见表 2-3」「如图 1-2」「见 3.2 节」「见第 3 章」指向全书查无此号的编号 → C-CROSSREF。
+ * 目标集合来自全书题注块（图 / 表 / 式）与标题块（章 / 节）。
+ */
+export function checkCrossrefs(bm: BookMap): MechFinding[] {
+  const out: MechFinding[] = []
+  const targets = collectCrossRefTargets(bm)
+  const blocks = scannableBlocks(bm)
+  for (const b of blocks) {
+    if (b.type === 'reference' || b.type === 'heading' || b.type === 'table') continue
+    if (parseCaption(b)) continue // 题注本身不是参见
+    const matches = findCrossRefs(b.text)
+    for (const m of matches) {
+      let missing = false
+      let targetLabel = ''
+      if (m.kind === '节') {
+        if (targets.sections.size === 0) continue // 全书没有任何带编号的节标题 → 不做节号参见判断（避免误报）
+        missing = !targets.sections.has(m.token)
+        targetLabel = `${m.token} 节`
+      } else if (m.kind === '章') {
+        if (!targets.hasNumberedChapters) continue // 全书无编号章标题 → 不做章号参见判断（避免误报）
+        const n = parseCnOrArabicNumber(m.token)
+        if (n === null) continue
+        missing = !targets.chapters.has(n)
+        targetLabel = `第 ${n} 章`
+      } else {
+        // 全书该类编号（图 / 表 / 式）一个题注都没有 → 不判「参见落空」（可能是未编号插图或不规范的泛称）
+        const pool = m.kind === '图' ? targets.figs : m.kind === '表' ? targets.tables : targets.formulas
+        if (pool.size === 0) continue
+        missing = !targetExists(m.kind, m.token, targets)
+        targetLabel = `${m.kind} ${normalizeNumberToken(m.token)}`
+      }
+      if (!missing) continue
+      const old = b.text.slice(m.start, m.end)
+      if (old.length === 0) continue
+      out.push(
+        mkFinding({
+          checkerId: CHECKER_ID, ruleId: 'C-CROSSREF', blockId: b.blockId, charStart: m.start, charEnd: m.end, old,
+          message: `参见落空：正文「${m.text.trim()}」指向的 ${targetLabel} 在全书中没有对应的编号题注（编号落空，请补题注或改引）`,
+          category: CAT, severity: 'MAJOR', triage: 'error',
+          detail: { targetKind: m.kind, target: targetLabel, normalized: m.kind === '节' || m.kind === '章' ? m.token : normalizeNumberToken(m.token) },
+        }),
+      )
+    }
+  }
+  return out
+}
+
+/** numbering.ts 的统一入口：C-NUMBERING + C-CROSSREF。 */
+export function checkNumberingAll(bm: BookMap): MechFinding[] {
+  return [...checkNumbering(bm), ...checkCrossrefs(bm)]
+}
