@@ -6,10 +6,11 @@
  * ── 调用账公式（与 src/agents/run-review.ts 文件头一致；N = 章数，W = 窗数） ─────────────────────
  *    S2 卡片 + 台账：  N 章卡 + 1 书卡 + N 台账 = 2N + 1           （runCards）
  *    S4 每窗 7 次：    4 VERIFIER + 1 DEBATE + 1 COMPLETENESS + 1 PROOF = 7        → 7W
- *    S5 章级归并：     0 次 LLM（同锚点合并/去重交 fuse 的 cluster + arbitrate）
+ *    S5 章级归并：     每章 1 次 MERGE（src/agents/merge.ts；chapter-review/ + 台账 stage:'S5'）→ N
  *    S6 全书通道：     C1..C9 = 9 + C1/C2 各多一次（正逆双序）= 11
- *    ── arm B（全量）：  baseCalls = (2N + 1) + 7W + 11 = 2N + 7W + 12
- *                       样本书：N=12, W=12 → 25 + 84 + 11 = 120
+ *    ── arm B（全量）：  baseCalls = (2N + 1) + 7W + N + 11 = 3N + 7W + 12
+ *                       样本书：N=12, W=12 → 25 + 84 + 12 + 11 = 132
+ *                       （12 章 40 窗 → 25 + 280 + 12 + 11 = 328，与方案 §3 基准一致）
  *    ── arm A+（只 PROOF）： baseCalls = W（每窗 1 次 runProof；不跑 VERIFIER/DEBATE/COMPLETENESS、不跑 S2/S6）
  *    ── arm A （只 L1+K）：  baseCalls = 0（0 次 LLM）
  *    `calls.retryCalls` = 单路失败重试次数；`calls.rerunCalls` = LlmClient.chatJson 的 JSON 重跑数。
@@ -667,15 +668,17 @@ test('runReview（arm B）：baseCalls = 2N + 7W + 12 = 120；产物齐；review
     assert.equal(r.arm, 'B')
     assert.equal(r.chapters, N)
     assert.equal(r.windows, W)
-    assert.equal(r.calls.baseCalls, 2 * N + 7 * W + 12, `公式 2N+7W+12（N=${N} W=${W}）`)
-    assert.equal(r.calls.baseCalls, 120, '样本书：25 + 84 + 11')
+    assert.equal(r.calls.baseCalls, 3 * N + 7 * W + 12, `公式 3N+7W+12（N=${N} W=${W}）`)
+    assert.equal(r.calls.baseCalls, 132, '样本书：25 + 84 + 12 + 11')
+    assert.equal(r.mergeCalls, N, 'S5 章级归并每章 1 次')
+    assert.equal(r.unfinishedMergeChapters?.length ?? 0, 0, 'S5 无失败章')
     assert.equal(r.calls.retryCalls, 0)
     assert.equal(r.calls.hardCap, 492)
     assert.equal(r.calls.hitCap, false)
-    assert.equal(mock.calls, 120, 'mock 实际请求数 = baseCalls')
+    assert.equal(mock.calls, 132, 'mock 实际请求数 = baseCalls')
     assert.deepEqual(
       { ...mock.stats.byTask },
-      { CHAPTER_CARD: N, BOOK_CARD: 1, LEDGER: N, VERIFIER: 4 * W, DEBATE: W, COMPLETENESS: W, PROOF: W, CHANNEL: 11 },
+      { CHAPTER_CARD: N, BOOK_CARD: 1, LEDGER: N, VERIFIER: 4 * W, DEBATE: W, COMPLETENESS: W, PROOF: W, MERGE: N, CHANNEL: 11 },
     )
 
     // ---- 产物文件齐 ----
@@ -707,6 +710,8 @@ test('runReview（arm B）：baseCalls = 2N + 7W + 12 = 120；产物齐；review
       `window-results/${win.windowId}.json`,
       'global/C1.json',
       'global/C9.json',
+      'chapter-review/ch01.json',
+      'chapter-review/ch12.json',
     ]
     for (const f of must) assert.ok(existsSync(join(outDir, f)), `缺产物 ${f}`)
     assert.ok(statSync(join(outDir, 'cards')).isDirectory())
@@ -754,7 +759,9 @@ test('runReview（arm B）：baseCalls = 2N + 7W + 12 = 120；产物齐；review
 
     // ---- audit.json 记了调用账 ----
     const audit = JSON.parse(readFileSync(join(outDir, 'audit.json'), 'utf8'))
-    assert.equal(audit.calls.baseCalls, 120)
+    assert.equal(audit.calls.baseCalls, 132)
+    assert.equal(audit.mergeCalls, N, 'audit.json 记 S5 调用数')
+    assert.deepEqual(audit.unfinishedMergeChapters, [], 'audit.json 记 S5 未完成章')
     assert.equal(audit.calls.retryCalls, 0)
     assert.equal(audit.calls.rerunCalls, 0)
     assert.equal(audit.calls.hardCap, 492)
@@ -874,7 +881,7 @@ test('runReview：--resume 第二次 0 调用（skipped N / ran M）；--precisi
       asOf: '2026-12-18',
       precision: 'recall',
     })
-    assert.equal(r1.calls.baseCalls, 120)
+    assert.equal(r1.calls.baseCalls, 132)
     assert.equal(r1.skipped, 0)
     assert.ok(r1.ran > 0)
     const rt1 = JSON.parse(readFileSync(join(outDir, 'runtime.json'), 'utf8'))
@@ -890,13 +897,14 @@ test('runReview：--resume 第二次 0 调用（skipped N / ran M）；--precisi
       precision: 'recall',
       resume: true,
     })
-    assert.equal(mock.calls, after1, 'resume 命中 → 0 次新调用')
+    assert.equal(mock.calls, after1, 'resume 命中 → 0 次新调用（S5 也有检查点）')
     assert.equal(r2.calls.baseCalls, 0)
     assert.equal(r2.ran, 0)
-    assert.equal(r2.skipped, 25 + W + 9, 'S2 25 + S4 12 窗 + S6 9 通道 = 46')
-    assert.equal(r1.ran, 46, '首次 = 46 个检查点批次（25 cards + 12 窗 + 9 通道）')
+    const batches = 25 + W + N + 9   // S2 25 + S4 12 窗 + S5 12 章 + S6 9 通道
+    assert.equal(r2.skipped, batches, `resume 全部命中（S2 25 + S4 ${W} 窗 + S5 ${N} 章 + S6 9 通道 = ${batches}）`)
+    assert.equal(r1.ran, batches, `首次 = ${batches} 个检查点批次`)
     assert.equal(r1.skipped, 0)
-    assert.equal(r2.skipped, 46)
+    assert.equal(r2.mergeCalls, 0, 'resume 时 S5 不发调用')
   } finally {
     await mock.close()
     rmSync(outDir, { recursive: true, force: true })
@@ -955,7 +963,7 @@ test('runReviewFromBookMap：内存 BookMap 注入可跑（不重读文件）', 
   const outDir = tempOut('frombm')
   try {
     const r = await runReviewFromBookMap(bm, { outDir, baseUrl: mock.baseUrl, model: 'mock', asOf: '2026-12-18', arm: 'B' })
-    assert.equal(r.calls.baseCalls, 120)
+    assert.equal(r.calls.baseCalls, 132)
     assert.equal(r.bookId, bm.bookId)
     assert.ok(existsSync(join(outDir, 'bookmap.json')))
     assert.ok(existsSync(join(outDir, 'review.json')))

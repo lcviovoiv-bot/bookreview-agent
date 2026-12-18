@@ -133,11 +133,12 @@ out/<bookId>/
 | --- | --- | --- |
 | `A` | 只 L1 确定性层 + K 包 | **0** |
 | `A+` | A + PROOF_BOOK | `W`（每窗 1 次） |
-| `B`（默认） | 全量 | `(2N+1) + 7W + 11 = 2N + 7W + 12` |
+| `B`（默认） | 全量 | `(2N+1) + 7W + N + 11 = 3N + 7W + 12` |
 
-- `N` = 章数，`W` = 窗口数；S2 = N 章卡 + 1 书卡 + N 台账；S4 = 每窗 4 VERIFIER + 1 DEBATE + 1 COMPLETENESS + 1 PROOF；S6 = C1–C9（C1、C2 正逆双序各 2 次）= 11。
-- 样书（12 章 / 12 窗）：`25 + 84 + 11 = 120`（实测与 mock 请求数一致）。
-- **S5 章级归并未实现**（方案 §3 的 12 次调用）：同锚点合并/去重由 fuse 程序完成 → 实际 `2N + 7W + 12`，与方案 328 的差额即 S5。
+- `N` = 章数，`W` = 窗口数；S2 = N 章卡 + 1 书卡 + N 台账；S4 = 每窗 4 VERIFIER + 1 DEBATE + 1 COMPLETENESS + 1 PROOF；
+  **S5 = 每章 1 次 MERGE**（章级归并：去重 / 统一严重度 / 章评 / 回写章卡 / 台账 `stage:'S5'` 增量）；S6 = C1–C9（C1、C2 正逆双序各 2 次）= 11。
+- 样书（12 章 / 12 窗）：`25 + 84 + 12 + 11 = 132`（实测与 mock 请求数一致）。
+- **12 章 / 40 窗（方案 §3 的基准规模）：`25 + 280 + 12 + 11 = 328`** —— 与方案基准完全一致。
 - 硬上限 `CALL_BUDGET.hardCap = 492`（1.5×）；触顶停止新增调用、`hitCap=true`、在 `audit.json`/warnings 披露未完成阶段。
 - `formatCalls` 单独记账（每需求单 ≤10 次），**不计入** 328 / 492。
 - `parseRefCalls`（脏题录 → PARSE_REF 模型抽取）也**单独记账**（每本 ≤10 条），**不计入** 328 / 492；
@@ -168,7 +169,7 @@ node eval/eval.ts --mock --as-of 2026-01-20   # 评测指标（as-of 取 mock �
 
 ## 8. 已知限制（如实记录）
 
-1. **S5 章级归并未实现**（见 §5）。
+1. **S5 章级归并已实现**（`src/agents/merge.ts`）：每章 1 次 MERGE，产出 `chapter-review/<chapterId>.json`（章评 + rejected）、`chapter-review/rejected.json`、台账 `stage:'S5'` 增量。归并候选**不带 `suggestedEdit`**（S5 不新造替换文本，红线 1）。
 2. **30 万字规模未实测**：窗口/覆盖/性能在 2.5 万字合成样书上验证；`duplicate` 检查器已改 shingle 倒排索引（30 万字级 < 2s 的设计目标，未在真书压测）。
 3. **知识包为开发期小样**（`tools/build-mock-packs.ts` 生成 5 个 `.bpkg`，`packs/` 不入库）；M-K2 五类名录、M-K3 法规全量、M-K1 辞书基线属数据工程（方案 B2D），未纳入本仓。
 4. **M-K2N mock 包 builtAt = 2026-01-15**，按 §5.2 口径在评审日已 `stale` → 涉政结论强制降为 risk 待核（正确行为，非缺陷）。

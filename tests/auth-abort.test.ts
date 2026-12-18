@@ -284,7 +284,7 @@ test('run-review：audit.json 记真实 HTTP 数（含 client 透明重试；rev
     assert.equal(audit.realHttpCalls, n, 'audit.json 记真实 HTTP 数（含透明重试）')
     assert.equal(audit.realHttpRetries, 2, '记真实重试数')
     // agent 层上报的 calls 仍是「计划 attempt 数」（120），两者都记便于核对
-    assert.equal(r.calls.baseCalls, 120, 'baseCalls 仍是 2N+7W+12 口径')
+    assert.equal(r.calls.baseCalls, 132, 'baseCalls 仍是 3N+7W+12 口径（S5 已接入）')
   } finally {
     await mock.close()
     rmSync(dir, { recursive: true, force: true })

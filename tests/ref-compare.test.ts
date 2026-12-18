@@ -206,7 +206,8 @@ test('run-review 端到端：脏题录 → ref_llm → B 类 confirm/pending/sus
     const audit = JSON.parse(readFileSync(join(dir, 'b', 'audit.json'), 'utf8'))
     assert.equal(audit.parseRefCalls, 1)
     // baseCalls 不含 PARSE_REF
-    assert.equal(b.calls.baseCalls, 2 * (b.chapters ?? 1) + 7 * (b.windows ?? 1) + 12, 'baseCalls 仍是 2N+7W+12')
+    assert.equal(b.calls.baseCalls, 3 * (b.chapters ?? 1) + 7 * (b.windows ?? 1) + 12, 'baseCalls 是 3N+7W+12（含 S5 章级归并 N 次）')
+    assert.equal(b.mergeCalls, b.chapters, 'S5 每章 1 次')
     // fuse 归类
     const review = JSON.parse(readFileSync(join(dir, 'b', 'review.json'), 'utf8'))
     const llmComments = review.comments.filter((c: { ruleTag?: string }) => c.ruleTag === 'ref_llm')

@@ -38,11 +38,13 @@
  *   N = 章数；W = 窗数（sliceWindows(bm).length）；
  *   S2  卡片 + 台账：  N 章卡 + 1 书卡 + N 台账 = 2N + 1        （runCards，见 cards.ts）
  *   S4  每窗 7 次：    4 VERIFIER + 1 DEBATE + 1 COMPLETENESS + 1 PROOF = 7   → 7W
- *   S5  章级归并：     本实现**不发 LLM 调用**（0）——同锚点合并 / 去重由 fuse 的 cluster + arbitrate 程序完成；
- *                      （方案 §3 的 12 次 S5 归并调用未纳入本实现，见 docs/ 的遗留说明）
+ *   S5  章级归并：     每章 1 次 MERGE（src/agents/merge.ts；产出 chapter-review/<chapterId>.json + rejected.json
+ *                      + 台账 stage:'S5' 增量；归并候选仍过 quote 回定位才进 fuse，**不产 suggestedEdit**）
+ *                      → N（本章无 S4 候选时不发调用，故实际 ≤ N）
  *   S6  全书通道：     C1..C9 = 9 通道 + C1、C2 各多一次（正逆双序）= 11
- *   ∴ **arm B（全量）baseCalls = (2N + 1) + 7W + 11 = 2N + 7W + 12**
- *      样本书（fixtures/sample-book.md，N=12，W=12）：25 + 84 + 11 = **120**
+ *   ∴ **arm B（全量）baseCalls = (2N + 1) + 7W + N + 11 = 3N + 7W + 12**（S5 章级归并 N 次已接入）
+ *      12 章 / 40 窗 → 25 + 280 + 12 + 11 = **328**（与方案 §3 基准一致）
+ *      样本书（fixtures/sample-book.md，N=12，W=12）：25 + 84 + 12 + 11 = **132**
  *   ∴ **arm A+  = 只 PROOF：baseCalls = W**（每窗 1 次；不跑 VERIFIER/DEBATE/COMPLETENESS、不跑 S2/S6）
  *   ∴ **arm A   = 只 L1+K：baseCalls = 0**（不调 LLM；只 parse/quality/bookmap/mechanical/kb → fuse）
  *   `calls.baseCalls` = 实际逻辑调用（不含重试）；`calls.retryCalls` = 单路失败重试次数；
@@ -103,17 +105,18 @@ import type { LoadedPack } from '../pack/types.ts'
 import { CheckpointStore } from '../store/checkpoint.ts'
 import { computeStats, computeVerdict, replay } from '../store/effective.ts'
 import { hashArtifacts, initRunDir, runPaths } from '../store/run-dir.ts'
-import { addClaimsFromLlm, extractClaims } from '../structure/claims.ts'
+import { addClaimsFromLlm, claimsToLedgerEntries, extractClaims } from '../structure/claims.ts'
 import type { Claim, ClaimSuspect } from '../structure/claims.ts'
 import { buildBookmap } from '../structure/bookmap.ts'
 import { makeBookLocation } from '../structure/anchors.ts'
-import { createLedger, saveLedger } from '../structure/ledger.ts'
+import { appendEntries, createLedger, saveLedger } from '../structure/ledger.ts'
 import type { LedgerStore } from '../structure/ledger.ts'
 import { today } from '../util/date.ts'
 import { BrError, errMsg } from '../util/errors.ts'
 import { writeJson, writeText } from '../util/json.ts'
 import { logger } from '../util/logger.ts'
 import { runCards } from './cards.ts'
+import { runChapterMerge } from './merge.ts'
 import { parseRefWithLlmDetailed } from './parse-ref.ts'
 import { PARSE_REF_LIMIT, buildRefLlmFindings, isDirtyRef, runRefLlmParse } from './ref-compare.ts'
 import { parseReferences } from '../mechanical/checkers/refs.ts'
@@ -209,6 +212,10 @@ export interface ReviewRunResult {
   authAborted?: boolean
   /** PARSE_REF（脏题录模型抽取）调用数——**另计**，不进 baseCalls / 328 / 492 */
   parseRefCalls?: number
+  /** S5 章级归并调用数（进 baseCalls；方案 §3「S5 | 12 章 × 1 | 12」） */
+  mergeCalls?: number
+  /** S5 未完成（失败 / 触顶 / 凭证失效）的章 id */
+  unfinishedMergeChapters?: string[]
 }
 
 export interface RunReviewOptions {
@@ -743,6 +750,118 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     }
   }
 
+  // ---- S5 章级归并（方案 §6 S5 / §3「12 章 × 1」；arm B）----
+  // 产出 chapter-review/<chapterId>.json（章评 + rejected）+ 台账 stage:'S5' 增量；
+  // 归并出的候选仍要过 quote 回定位才进 fuse。**不产 suggestedEdit**（S5 不新造替换文本）。
+  // 失败 / 触顶 / 凭证失效都不阻断：失败的章记入 unfinishedMergeChapters 并披露。
+  const unfinishedMergeChapters: string[] = []
+  /** 本次真正归并完成的章（命中检查点或跑完）；未完成的章按它判定（与窗口的 R-1 同口径） */
+  const mergeChaptersDone = new Set<string>()
+  let mergeCalls = 0
+  let mergeRetries = 0
+  if (arm === 'B') {
+    const callsBeforeS5 = llm.stats.calls
+    if (authFailedNow()) {
+      authAbort('S5')
+      unfinishedMergeChapters.push(...(bm.chapters ?? []).map((c) => c.chapterId))
+    } else if (capWarning('S5')) {
+      unfinishedMergeChapters.push(...(bm.chapters ?? []).map((c) => c.chapterId))
+    } else {
+      // 机械层已知项按章给（与 S4 的 mechanicalKnownText 同口径，但按整章）
+      const mechTextByChapter: Record<string, string> = {}
+      for (const ch of bm.chapters ?? []) {
+        const ids = new Set(ch.blockIds ?? [])
+        mechTextByChapter[ch.chapterId] = mech.findings
+          .filter((f) => ids.has(f.blockId))
+          .slice(0, 30)
+          .map((f) => `- ${f.blockId} [${f.checkerId}${f.ruleId ? `/${f.ruleId}` : ''}] ${f.message}｜原：${f.old}${f.newText ? ` → ${f.newText}` : ''}`)
+          .join('\n')
+      }
+      // S5 也走检查点（`S5/merge/<chapterId>`）：否则 --resume 会重发 12 次 MERGE
+      // （S2/S4/S6 都有检查点，S5 漏了会让续跑多花 N 次调用）。
+      const s5Pending = (bm.chapters ?? []).map((c) => c.chapterId)
+      /** 归并候选（进 fuse）与 rejected 汇总——声明在 try 之前，catch（凭证失效）也要落盘 */
+      const mergeCandidates: ModelCandidate[] = []
+      const allRejected: { chapterId: string; reason: string; quote: unknown }[] = []
+      try {
+        /** 落单章 S5 产物（chapter-review/<chapterId>.json）+ 收集归并候选 / rejected */
+        const persistChapter = (ch: import('./merge.ts').ChapterMergeResult): void => {
+          mergeCandidates.push(...ch.candidates)
+          unanchored.push(...ch.unanchored)
+          writeJson(join(outDir, 'chapter-review', `${ch.chapterId}.json`), {
+            chapterId: ch.chapterId,
+            title: ch.title,
+            calls: ch.calls,
+            retries: ch.retries,
+            failed: ch.failed,
+            candidateCount: ch.candidates.length,
+            unanchoredCount: ch.unanchored.length,
+            rejected: ch.rejected.map((r) => ({ reason: r.reason, quote: (r.raw as { quote?: unknown })?.quote ?? null })),
+            chapterComment: ch.chapterComment,
+            windows: ch.windows,
+          })
+          put(`chapter-review/${ch.chapterId}.json`)
+          for (const r of ch.rejected) allRejected.push({ chapterId: ch.chapterId, reason: r.reason, quote: (r.raw as { quote?: unknown })?.quote ?? null })
+        }
+        const mr = await runChapterMerge(llm, bm, candidates, windows, mechTextByChapter, {
+          onChapter: persistChapter,
+          // 逐章检查点：命中的章直接复用，不再发调用
+          loadChapter: (chapterId) => {
+            if (!cp.resume) return null
+            const hit = cp.load(`S5/merge/${chapterId}`)
+            if (!hit.hit) return null
+            skipped += 1
+            mergeChaptersDone.add(chapterId)
+            return hit.value as import('./merge.ts').ChapterMergeResult
+          },
+          saveChapter: (chapterId, result) => {
+            cp.save(`S5/merge/${chapterId}`, result)
+            ran += 1
+            mergeChaptersDone.add(chapterId)
+            s5Pending.splice(s5Pending.indexOf(chapterId), 1)
+          },
+        })
+        mergeCalls = mr.calls
+        mergeRetries = mr.retries
+        warnings.push(...mr.warnings)
+        if (mr.failed.length > 0) unfinishedMergeChapters.push(...mr.failed)
+        // 归并候选进 fuse（path = chapter:<id>:merge，会被 fuse 计为独立一路）
+        if (allRejected.length > 0) {
+          writeJson(join(outDir, 'chapter-review', 'rejected.json'), { schema: 'bookreview/chapter-rejected/1', rejected: allRejected })
+          put('chapter-review/rejected.json')
+        }
+        candidates.push(...mergeCandidates)
+        if (mr.failed.length > 0) {
+          warnings.push(`S5 章级归并：${mr.failed.length} 章失败（${mr.failed.join('、')}），这些章的候选按 S4 原样进裁决`)
+        }
+        // 未完成 = 失败 + 仍未落检查点的（本次真正归并完成的已在 mergeChaptersDone）
+        for (const cid of s5Pending) if (!unfinishedMergeChapters.includes(cid)) unfinishedMergeChapters.push(cid)
+      } catch (e) {
+        // 凭证失效：**已完成的章照常落产物与检查点**（--resume 只补未完成的），
+        // 未完成的章记入 unfinishedMergeChapters。runChapterMerge 抛出时已完成章的结果在
+        // `mergePartial` 里（下方 try 之前已挂上 onChapter 回调）。
+        if (!isAuthError(e)) throw e
+        authAbort('S5')
+        // 凭证失效前已发出的 S5 调用要如实记账（不能因为抛错就报 0）
+        mergeCalls = Math.max(0, llm.stats.calls - callsBeforeS5)
+        spendReal(callsBeforeS5)
+        // 已完成的章已通过 onChapter 落盘；rejected 汇总也要落
+        if (allRejected.length > 0) {
+          writeJson(join(outDir, 'chapter-review', 'rejected.json'), { schema: 'bookreview/chapter-rejected/1', rejected: allRejected })
+          put('chapter-review/rejected.json')
+        }
+        candidates.push(...mergeCandidates)
+        // 只报本次没归并成的章（已完成的在 mergeChaptersDone）
+        for (const ch of bm.chapters ?? []) {
+          if (!mergeChaptersDone.has(ch.chapterId) && !unfinishedMergeChapters.includes(ch.chapterId)) {
+            unfinishedMergeChapters.push(ch.chapterId)
+          }
+        }
+      }
+    }
+    if (mergeCalls > 0) spend({ calls: mergeCalls, retries: mergeRetries })
+  }
+
   // ---- S6 全书 9 通道（arm B） ----
   const unfinishedChannels: string[] = []
   const unfinishedWindows: string[] = []
@@ -815,13 +934,40 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     warnings.push(`未完成窗口（触顶，未评审）: ${unfinishedWindows.length} / ${windows.length}（${unfinishedWindows.slice(0, 8).join(', ')}${unfinishedWindows.length > 8 ? ' …' : ''}）`)
   }
 
-  // ---- claims：并入 PROOF 的 claim_suspect ----
+  // ---- claims：并入 PROOF 的 claim_suspect；台账增量写回（方案 §4 P3「S4 各窗追加候选 stage:'S4'」）----
   if (suspectAgg.length > 0) {
     try {
+      const before = claims.length
       claims = addClaimsFromLlm(claims, suspectAgg, bm)
       writeJson(p.claims, claims)
+      // 新增的声明进台账 claims 分册（stage:'S4'；按 claimId 去重，重复的不重复追加）
+      const added = claims.slice(before)
+      if (added.length > 0) {
+        const n = appendEntries(ledger, 'S4', { claims: claimsToLedgerEntries(added, 'S4') })
+        if (n > 0) warnings.push(`台账 S4 增量：claims 分册新增 ${n} 条（PROOF 的 claim_suspect）`)
+      }
     } catch (e) {
       warnings.push(`addClaimsFromLlm 失败: ${errMsg(e)}`)
+    }
+  }
+
+  // ---- S5 台账增量写回（方案 §4 P3 / §6 S5「stage:'S5'，kind: mechanical / interpretive 分列」）----
+  // 归并后新增的 claim 进 claims 分册（stage:'S5'）；S4 候选里带 candidateType='claim_suspect' 的
+  // 同样按 S5 归并结果回写。追加失败只记 warning（不阻断；台账是辅助材料，不是裁决输入）。
+  if (arm === 'B' && mergeChaptersDone.size > 0) {
+    try {
+      const s5Claims = claims.filter((c) => !ledger.claims.some((e) => e.claimId === c.claimId))
+      if (s5Claims.length > 0) {
+        const n = appendEntries(ledger, 'S5', { claims: claimsToLedgerEntries(s5Claims, 'S5') })
+        if (n > 0) warnings.push(`台账 S5 增量：claims 分册新增 ${n} 条`)
+      }
+    } catch (e) {
+      warnings.push(`台账 S5 增量写回失败: ${errMsg(e)}`)
+    }
+    try {
+      saveLedger(outDir, ledger)
+    } catch (e) {
+      warnings.push(`saveLedger（S5 后）失败: ${errMsg(e)}`)
     }
   }
 
@@ -981,6 +1127,8 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     fuse: fuseStatus,
     authAborted,
     parseRefCalls,
+    mergeCalls,
+    unfinishedMergeChapters,
     // 真实发出的 HTTP 请求数（`llm.stats.calls`）。各 agent 层上报的 `calls` 是「计划 attempt 数」，
     // client 内部的透明重试（503 / 429 / 超时）不在其中——两者都记，便于核对（rev-dr2 R-3）。
     realHttpCalls: llm.stats.calls,
@@ -1018,8 +1166,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     chapters: bm.chapters?.length ?? 0,
     unfinishedChannels,
     unfinishedWindows,
+    unfinishedMergeChapters,
     authAborted,
     parseRefCalls,
+    mergeCalls,
     reviewedWindows: windows.length - unfinishedWindows.length,
   }
 }

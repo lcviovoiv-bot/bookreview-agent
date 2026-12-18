@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 781 / pass 781 / fail 0 / skipped 0`（29 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 789 / pass 789 / fail 0 / skipped 0`（30 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
@@ -59,11 +59,11 @@ node eval/gate.ts
 | --- | --- | --- | --- |
 | A | 只 L1 确定性层 + K 包 | 6/60（10.0%） | 0 |
 | A+ | A + PROOF_BOOK | 60/60（100.0%） | W = 12 |
-| B | 全量 | —（评测用 B 跑审读组 40 项） | 2N + 7W + 12 = **120** |
+| B | 全量 | —（评测用 B 跑审读组 40 项） | 3N + 7W + 12 = **132** |
 
 - McNemar 精确检验：b=54、c=0 → p(单侧)<0.0001、p(双侧)<0.0001（门槛用双侧）。
-- 调用账：`(2N+1) + 7W + 11 = 2N + 7W + 12`；`CALL_BUDGET.hardCap = 492`（1.5×）。
-- **已知偏差**：S5 章级归并未实现（方案 §3 的 12 次调用），同锚点合并由 fuse 程序完成 → 实际 120 而非 328（12 章样书）；见 README §5、D-020。
+- 调用账：`(2N+1) + 7W + N + 11 = 3N + 7W + 12`；`CALL_BUDGET.hardCap = 492`（1.5×）。
+- **S5 章级归并已实现**（`src/agents/merge.ts`，D-040）：每章 1 次 MERGE。样书 12 章 12 窗 = 132；**方案基准 12 章 40 窗 = 25 + 280 + 12 + 11 = 328，与 §3 完全一致**。
 - 触顶（cap）：按批次粒度停止（一个窗口的 7 次调用为一个原子批），`baseCalls` 可略超 `hardCap`；`hitCap=true`，`audit.json` 的 `unfinishedChannels` / `unfinishedWindows` 与报告 §12.3 逐项披露（D-026，实测 cap=30 → baseCalls=32，reviewedWindows 1/12，9 通道全列为未完成）。
 
 ## 4. 确定性 / 可重放 / 只读约束
