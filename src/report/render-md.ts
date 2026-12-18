@@ -716,12 +716,21 @@ function section12(c: Ctx): string {
   const rejected = ctx.rejected ?? c.comments.filter(x => x.editorState === 'dismissed').length
   const dismissed = c.comments.filter(x => x.editorState === 'dismissed').length
   const unfinished = ctx.unfinishedChannels ?? []
+  const unfinishedWins = ctx.unfinishedWindows ?? []
+  const totalWins = typeof ctx.totalWindows === 'number' ? ctx.totalWindows : null
+  const reviewedWins = typeof ctx.reviewedWindows === 'number' ? ctx.reviewedWindows : (totalWins === null ? null : totalWins - unfinishedWins.length)
   out.push(mdTable(['披露项', '数值'], [
     ['未锚定候选', String(ctx.unanchored ?? 0)],
     ['被否决（编辑判不修改）', String(rejected)],
     ['未完成通道', unfinished.length ? unfinished.join('、') : '无'],
+    ['未完成窗口', unfinishedWins.length ? `${unfinishedWins.length} 个（${unfinishedWins.slice(0, 12).join('、')}${unfinishedWins.length > 12 ? ' …' : ''}）` : '无'],
+    ['已评审窗口 / 切片窗口', totalWins === null ? '未提供' : `${reviewedWins} / ${totalWins}`],
     ['未确认候选（长尾）', String(unconfirmedLongtail(c))],
   ]))
+  if (unfinishedWins.length > 0 || unfinished.length > 0) {
+    out.push('')
+    out.push('> 调用账触顶或通道失败：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。')
+  }
   if (rejected !== dismissed) out.push(`> 其中按编辑状态统计被判「不修改」的条目：${dismissed} 条。`)
   out.push('')
   out.push('### 12.4 待核清单')

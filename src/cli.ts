@@ -188,7 +188,7 @@ async function cmdReview(a: Args): Promise<number> {
     reportMd,
     unanchored: res.unanchored ?? [],
     disagreement: res.disagreement ?? [],
-    unfinishedChannels: [],
+    unfinishedChannels: res.unfinishedChannels ?? [],
   })
   outJson({
     outDir: res.outDir,

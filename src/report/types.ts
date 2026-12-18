@@ -73,8 +73,13 @@ export interface ReportContext {
   rejected?: number
   /** 未确认候选（长尾）N 条；缺省取 EffectiveDocument.unconfirmedLongtail 或按字段计 */
   unconfirmedLongtail?: number
-  /** 未完成通道（如 ['C5', 'C9']） */
+  /** 未完成通道（如 ['C5', 'C9']；含因调用账触顶未跑的通道） */
   unfinishedChannels?: string[] | null
+  /** 未完成窗口（因调用账触顶未评审的 windowId） */
+  unfinishedWindows?: string[] | null
+  /** 实际已评审窗口数 / 切片总窗口数（触顶时 < 总数；缺省视为全部已评审） */
+  reviewedWindows?: number
+  totalWindows?: number
   /** 章卡（章节结构摘要 / 章标题） */
   chapterCards?: Record<string, ChapterCard> | null
   /** 书卡（总体评估可选的摘要 / 主旨） */

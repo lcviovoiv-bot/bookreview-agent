@@ -75,7 +75,7 @@
  *
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 与仓内相对导入（带 .ts）。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type {
@@ -195,6 +195,12 @@ export interface ReviewRunResult {
   /** 窗口数 / 章数（便于算调用账公式） */
   windows?: number
   chapters?: number
+  /** 未完成通道（含因调用账触顶未跑的） */
+  unfinishedChannels?: string[]
+  /** 未完成窗口（因调用账触顶未评审的 windowId） */
+  unfinishedWindows?: string[]
+  /** 实际已评审窗口数 */
+  reviewedWindows?: number
 }
 
 export interface RunReviewOptions {
@@ -603,6 +609,15 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
 
   // ---- S6 全书 9 通道（arm B） ----
   const unfinishedChannels: string[] = []
+  const unfinishedWindows: string[] = []
+  // S4：因触顶未评审的窗口（s4Stopped）与 S6：因触顶未跑的通道，一并披露（§12.3）
+  if (s4Stopped || (arm === 'B' && used() >= hardCap)) {
+    const done = new Set<string>()
+    try {
+      for (const f of readdirSync(p.windowResultsDir)) if (f.endsWith('.json')) done.add(f.slice(0, -5))
+    } catch { /* 目录不存在：全部未跑 */ }
+    for (const win of windows) if (!done.has(win.windowId)) unfinishedWindows.push(win.windowId)
+  }
   if (arm === 'B') {
     const channelCtx: ChannelContext = {
       bookCard: cards?.bookCard ?? { title: bm.title },
@@ -611,8 +626,12 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
       citationAudit: mech.citationAudit,
       mechanicalFindings: mech.findings,
     }
-    for (const ch of CHANNEL_TASKS) {
-      if (capWarning('S6')) break
+    for (let ci = 0; ci < CHANNEL_TASKS.length; ci++) {
+      const ch = CHANNEL_TASKS[ci]!
+      if (capWarning('S6')) {
+        for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
+        break
+      }
       const key = `S6/channel/${ch}`
       const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
       let res: ChannelRunResult
@@ -638,6 +657,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
       })
     }
     if (unfinishedChannels.length > 0) warnings.push(`未完成通道: ${unfinishedChannels.join(', ')}`)
+  }
+  if (unfinishedWindows.length > 0) {
+    warnings.push(`未完成窗口（触顶，未评审）: ${unfinishedWindows.length} / ${windows.length}（${unfinishedWindows.slice(0, 8).join(', ')}${unfinishedWindows.length > 8 ? ' …' : ''}）`)
   }
 
   // ---- claims：并入 PROOF 的 claim_suspect ----
@@ -711,6 +733,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     disagreement,
     unanchored: unanchoredOut.length,
     unfinishedChannels,
+    unfinishedWindows,
+    reviewedWindows: windows.length - unfinishedWindows.length,
+    totalWindows: windows.length,
     chapterCards: cards ? cards.chapterCards : null,
     bookCard: cards ? cards.bookCard : null,
     asOf: doc.asOf,
@@ -782,6 +807,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     ran,
     fuse: fuseStatus,
     unfinishedChannels,
+    unfinishedWindows,
+    reviewedWindows: windows.length - unfinishedWindows.length,
+    totalWindows: windows.length,
     artifacts,
     warnings,
   })
@@ -808,6 +836,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     fuse: fuseStatus,
     windows: windows.length,
     chapters: bm.chapters?.length ?? 0,
+    unfinishedChannels,
+    unfinishedWindows,
+    reviewedWindows: windows.length - unfinishedWindows.length,
   }
 }
 
