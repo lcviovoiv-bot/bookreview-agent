@@ -314,10 +314,14 @@ export function isShortTypo(hit: TypoHit): boolean {
  */
 const SHORT_TYPO_GUARD: Record<string, { left?: string; right?: string }> = {
   既使: { right: '用' },
-  自已: { left: '各独亲自', right: '经有' },
+  自已: { left: '各独亲自' },
 }
 
-/** 该位置（wrong 起点 i，长 2）是否触发上下文保护（触发 → 不报）。 */
+/**
+ * 该位置（wrong 起点 i，长 2）是否触发上下文保护（触发 → 不报）。
+ * M1：自已 的右 guard（经/有）已删除——「他自已经常迟到」「他自已有一辆车」是真错字，应报 error；
+ *     只在左邻为 各/独/亲 时组合生效（各自已 / 独自已 / 亲自已 → 跳过）。
+ */
 export function shortTypoBlocked(text: string, wrong: string, i: number): boolean {
   const g = SHORT_TYPO_GUARD[wrong]
   if (!g) return false

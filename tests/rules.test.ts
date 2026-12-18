@@ -877,10 +877,11 @@ test('B3 R-TYPO-PAIR 2 字白名单的上下文边界：既使用 / 各自已 / 
   assert.equal(scan('R-TYPO-PAIR', '防碍交通')[0]?.triage, 'error')
 })
 
-test('B4 R-QUOTE-CURLY 连续直引号不幂等："" 串整串跳过、不产出 hit、重扫 0 命中', () => {
+test('B4/Q1 R-QUOTE-CURLY：真正空串 "" 不产出半对；按位配对（闭+开）保持正确且幂等', () => {
+  // 真正相邻、中间无内容的 "" —— 两枚一起跳过，不产出半对
   for (const t of ['他说""你好""', '甲""乙""丙', '他说""""', '""']) {
     const hits = scan('R-QUOTE-CURLY', t)
-    assert.deepEqual(hits, [], `连续直引号应跳过：${t}`)
+    assert.deepEqual(hits, [], `空引号 "" 应跳过：${t}`)
   }
   // 正常的成对直引号仍改
   const ok = assertConverges('R-QUOTE-CURLY', '他说"你好"然后走了')
@@ -890,9 +891,49 @@ test('B4 R-QUOTE-CURLY 连续直引号不幂等："" 串整串跳过、不产出
   assertConverges('R-QUOTE-CURLY', "他说'你好'然后走了")
 })
 
-test('B5 数字后紧贴汉字的英寸：5"和7"的屏幕 不报', () => {
+test('Q1 R-QUOTE-CURLY：相邻引号（"A""B"）按位配对，不再错配后续引号', () => {
+  const cases: Array<[string, string]> = [
+    ['所谓"知识组织""文献数字化"两词，与"元数据"不是同一层次。', '所谓“知识组织”“文献数字化”两词，与“元数据”不是同一层次。'],
+    ['把"甲""乙"两类分开，参见"丙"。', '把“甲”“乙”两类分开，参见“丙”。'],
+    ['文中"甲""乙""丙"三个术语均有定义，"丁"没有。', '文中“甲”“乙”“丙”三个术语均有定义，“丁”没有。'],
+    ['作者在"第一章""第二章"分别讨论了"元数据"与"本体"。', '作者在“第一章”“第二章”分别讨论了“元数据”与“本体”。'],
+  ]
+  for (const [t, want] of cases) {
+    const { hits, after } = assertConverges('R-QUOTE-CURLY', t)
+    assert.equal(after, want, t)
+    assert.equal(hits.length % 2, 0, '引号命中应为偶数（成对）')
+  }
+})
+
+test('Q1 学术语料 16 句：R-QUOTE-CURLY 全对且幂等', () => {
+  const pairs: Array<[string, string]> = [
+    ['所谓"知识组织""文献数字化"两词，与"元数据"不是同一层次。', '所谓“知识组织”“文献数字化”两词，与“元数据”不是同一层次。'],
+    ['把"甲""乙"两类分开，参见"丙"。', '把“甲”“乙”两类分开，参见“丙”。'],
+    ['文中"甲""乙""丙"三个术语均有定义，"丁"没有。', '文中“甲”“乙”“丙”三个术语均有定义，“丁”没有。'],
+    ['作者在"第一章""第二章"分别讨论了"元数据"与"本体"。', '作者在“第一章”“第二章”分别讨论了“元数据”与“本体”。'],
+    ['所谓"知识组织"，是指对文献进行"序化"的过程。', '所谓“知识组织”，是指对文献进行“序化”的过程。'],
+    ['"数字人文"与"地方文献"的结合，尚处"起步阶段"。', '“数字人文”与“地方文献”的结合，尚处“起步阶段”。'],
+    ['这些"著录规则"被称为"国家标准"，即"GB/T 7714"。', '这些“著录规则”被称为“国家标准”，即“GB/T 7714”。'],
+    ['作者提出"三阶段"模型："普查"、"整理"、"利用"。', '作者提出“三阶段”模型：“普查”、“整理”、“利用”。'],
+    ['这里"甲"是指"乙"，而"丙"是指"丁"。"戊"另当别论。', '这里“甲”是指“乙”，而“丙”是指“丁”。“戊”另当别论。'],
+    ['文中称之为"图谱"的，其实是"知识图谱"的简称。', '文中称之为“图谱”的，其实是“知识图谱”的简称。'],
+    ['"采集"与"加工"是"基础"，"服务"是"目的"。', '“采集”与“加工”是“基础”，“服务”是“目的”。'],
+    ['该"平台"具备"检索"、"浏览"、"下载"三项功能。', '该“平台”具备“检索”、“浏览”、“下载”三项功能。'],
+    ['所谓"规范"，既指"技术规范"，也指"管理规范"。', '所谓“规范”，既指“技术规范”，也指“管理规范”。'],
+    ['"第一章"介绍"背景"，"第二章"讨论"方法"。', '“第一章”介绍“背景”，“第二章”讨论“方法”。'],
+    ['书中的"图1"与"表1"分别对应"框架"与"数据"。', '书中的“图1”与“表1”分别对应“框架”与“数据”。'],
+    ['他们把这些"成果"称为"公共产品"，而非"私人产品"。', '他们把这些“成果”称为“公共产品”，而非“私人产品”。'],
+  ]
+  for (const [t, want] of pairs) {
+    const { after } = assertConverges('R-QUOTE-CURLY', t)
+    assert.equal(after, want, t)
+  }
+})
+
+test('B5/M3 数字后紧贴汉字的英寸：5"和7"的屏幕 / 5"×7" 不报', () => {
   assert.deepEqual(scan('R-QUOTE-CURLY', '5"和7"的屏幕'), [])
   assert.deepEqual(scan('R-QUOTE-CURLY', '屏幕 5" 与 7" 两种'), [])
+  assert.deepEqual(scan('R-QUOTE-CURLY', '5"×7"的屏幕'), [])
 })
 
 test('B6 R-DASH 带日期单位的数字区间：2020年—2026年 不报', () => {
@@ -919,6 +960,52 @@ test('B8 R-UNIT-SPACE 小数区间：3.14m 的 old 是 3.14m（不是 14m）', (
   assert.equal(after, '3.14 m 与 10 km')
   // 100m2 仍不报
   assert.deepEqual(scan('R-UNIT-SPACE', '100m2 的面积', { lexicon: lex }), [])
+})
+
+// ------------------------------------------------------------ rev-b2-01b round2（Q1/Q2/M1/M2/M3）
+
+test('Q2 多作者无序号题录：R-PUNCT-WIDTH / R-NUM-THOUSAND 均 0 命中', () => {
+  const refs = [
+    '张三，李四. 地方文献研究[M]. 北京: 国家图书馆出版社, 2021.',
+    '张三，李四. 题名[J]. 期刊, 2021, 66(3): 45-53.',
+    '张三，李四，王五. 题名[M]. 北京: 出版社, 2020.',
+    '张三，李四. 题名[M]. 北京：出版社，2021。',
+    '张三，李四. 题名[M]. 北京: 出版社, 2021. 该书被广泛引用。',
+  ]
+  for (const line of refs) {
+    assert.deepEqual(scan('R-PUNCT-WIDTH', line), [], line)
+    assert.deepEqual(scan('R-NUM-THOUSAND', line), [], line)
+  }
+  // B7 原反例仍成立：散文行只报逗号
+  const hits = scan('R-PUNCT-WIDTH', '本节讨论模型 [M] 的适用性,相关研究始于 2020.')
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.old, ',')
+})
+
+test('M1 自已 右 guard 已删：自已经常 / 自已有一辆车 → 仍 error；各自已/独自已/亲自已 跳过', () => {
+  for (const t of ['他自已经常迟到。', '他自已有一辆车。', '这是自已经济的写照。']) {
+    const hits = scan('R-TYPO-PAIR', t)
+    assert.equal(hits.length, 1, t)
+    assert.equal(hits[0]!.old, '自已')
+    assert.equal(hits[0]!.newText, '自己')
+    assert.equal(hits[0]!.triage, 'error')
+  }
+  for (const t of ['各省份各自已完成', '他独自已承担', '研究者亲自已完成校对', '各自已有一套标准']) {
+    assert.deepEqual(scan('R-TYPO-PAIR', t), [], t)
+  }
+})
+
+test('M2 R-SPACE-CJK-LATIN 标签字母对称：表A与表B 不改；第3章A → 第3章 A', () => {
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '表A与表B'), [])
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '表A.1 与表B.2'), [])
+  const h = scan('R-SPACE-CJK-LATIN', '第3章A')
+  assert.deepEqual(olds(h), ['章A'])
+  assert.equal(applyRuleHits('第3章A', h), '第3章 A')
+  const h2 = scan('R-SPACE-CJK-LATIN', '第3章ABC')
+  assert.deepEqual(olds(h2), ['章A'])
+  // 标签字母两侧对称豁免：表A反映了结果 也按标签处理（宁可不报）；普通中文-英文混排仍报
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '表A反映了结果'), [])
+  assert.equal(scan('R-SPACE-CJK-LATIN', '采用了Python语言')[0]?.old, '了P')
 })
 
 // ------------------------------------------------------------ lexicon

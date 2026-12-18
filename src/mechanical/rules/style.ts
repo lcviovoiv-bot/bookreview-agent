@@ -19,7 +19,6 @@ import {
   isAsciiAlnum,
   isAsciiLetter,
   isCjk,
-  isCjkPunct,
   isDigit,
   isWhitespace,
   mkHit,
@@ -49,6 +48,17 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     const CJK_PREFIX = '第图表格式卷期页章节条款项版次注式'
     // 字母编号标签（B2）：第A章、表A.1、图A-1、附录A、式C、注D、卷E、第X节
     const LABEL_PREFIX = CJK_PREFIX + '附录录'
+    /**
+     * 位置 idx 是一个「标签字母」：idx-1 是编号前缀字（第/表/图/式/注/卷/录…）且 idx-2 不是数字。
+     * 例：表A、图A-1、第A章、附录A 是标签；「第3章A」的 A 不是（章 前是数字 3 → 按 章A 报空格）。
+     */
+    const isLabelLetter = (idx: number): boolean => {
+      const p = text[idx - 1]
+      if (p === undefined || !LABEL_PREFIX.includes(p)) return false
+      const pp = text[idx - 2]
+      if (pp !== undefined && isDigit(pp)) return false
+      return true
+    }
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
     // 量词：数字 + 量词整体不拆（共12章 / 10个 / 3条）
     const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名'
@@ -60,16 +70,10 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
       if (!cjkAlnum) continue
       // CJK 在左、数字在右：第3章 / 图1-1 / 注1
       if (isCjk(a) && isDigit(b) && CJK_PREFIX.includes(a)) continue
-      // B2：字母编号（第A章 / 表A.1 / 图A-1 / 附录A / 式C / 注D / 卷E / 第X节）不拆空格
-      if (isCjk(a) && isAsciiLetter(b) && LABEL_PREFIX.includes(a)) {
-        const afterLetter = text[i + 1]
-        const isLabelTail =
-          afterLetter === undefined ||
-          afterLetter === '.' || afterLetter === '-' || afterLetter === '－' ||
-          isCjkPunct(afterLetter) ||
-          (isCjk(afterLetter) && CJK_SUFFIX.includes(afterLetter)) // 第A章 / 第X节
-        if (isLabelTail) continue
-      }
+      // B2/M2：字母编号（第A章 / 表A.1 / 图A-1 / 附录A / 式C / 注D / 卷E / 第X节）不拆空格；
+      // 标签字母两侧（表A→A与）都豁免，保证「表A与表B」对称、一遍收敛；「第3章A」的 A 不是标签字母 → 照报 章A。
+      if (isCjk(a) && isAsciiLetter(b) && isLabelLetter(i)) continue
+      if (isAsciiLetter(a) && isCjk(b) && isLabelLetter(i - 1)) continue
       // 数字在左、CJK 在右：2026年 / 12月 / 第3章 / 10个
       if (isAsciiAlnum(a) && CJK_MEASURE.includes(b)) continue
       // 汉字（日期单位）在左、数字在右：年12 / 月18

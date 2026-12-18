@@ -58,12 +58,12 @@ function isEnglishQuote(text: string, open: number, close: number, content: stri
   return true
 }
 
-/** 英寸符号 5" 的右邻：空白 / 标点 / 行尾 / 右括号 / 汉字（B5：5"和7"的屏幕）。 */
+/** 英寸符号 5" 的右邻：空白 / 标点 / 行尾 / 右括号 / 汉字（B5：5"和7"的屏幕）/ 乘号（M3：5"×7"）。 */
 function isInchTail(ch: string | undefined): boolean {
   if (ch === undefined) return true
   if (isWhitespace(ch)) return true
   if (isCjk(ch) || isCjkPunct(ch)) return true
-  return '，。；：、！？）】》」』”’,.;:!?)]}'.includes(ch)
+  return '，。；：、！？）】》」』”’,.;:!?)]}×'.includes(ch)
 }
 
 function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
@@ -79,30 +79,18 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
     spans.some((sp) => sp.end === i || sp.start === i + 1)
 
   // ---- 双引号 " → “ ”（状态机：open = 当前开启引号的位置，-1 = 无）
-  // B4：连续直引号（"" 等 run 长度 ≥2）无法可靠判内外层 → 整串跳过、并作废已开的引号（宁可不报）。
-  //     否则 `他说""你好""` 第一遍得到 `他说"“你好”"`，第二遍会再配成 `““你好””`（不幂等、嵌套错）。
+  // 按位配对（Q1）：`"A""B"` 的中间两枚是「闭 + 开」，各走一次状态机即可正确配对；
+  //   只有真正相邻、中间无内容的 `""`（content.length === 0）不产出 hit —— 两枚一起跳过并把 open 复位，
+  //   这样 `他说""你好""` / `甲""乙""丙` 不会产出半对，重扫也是 0 命中（幂等）。
   let open = -1
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== '"') continue
-    if (inSpans(spans, i)) {
+    if (inSpans(spans, i) || touchesProtected(i)) {
       open = -1
-      continue
-    }
-    if (touchesProtected(i)) {
-      open = -1
-      continue
-    }
-    // 连续 " 串
-    let runEnd = i
-    while (runEnd < text.length && text[runEnd] === '"') runEnd++
-    const runLen = runEnd - i
-    if (runLen >= 2) {
-      open = -1 // 作废可能已开的引号；整串不产出 hit
-      i = runEnd - 1
       continue
     }
     if (open < 0) {
-      // 无开启引号：前为数字且右邻为空白 / 标点 / 行尾 / 汉字 → 英寸符号 5"，不开引号
+      // 无开启引号：前为数字且右邻为空白 / 标点 / 行尾 / 汉字 / 乘号 → 英寸符号 5"，不开引号
       if (isDigit(text[i - 1]) && isInchTail(text[i + 1])) continue
       open = i
       continue
@@ -110,6 +98,7 @@ function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
     // 闭合候选
     const content = text.slice(open + 1, i)
     if (content.length === 0) {
+      // 空引号 "" → 两枚一起跳过（不产出半对）；下一枚仍是新开启
       open = -1
       continue
     }
