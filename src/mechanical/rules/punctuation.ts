@@ -66,24 +66,43 @@ function isInchTail(ch: string | undefined): boolean {
   return '，。；：、！？）】》」』”’,.;:!?)]}×'.includes(ch)
 }
 
+/** 短 CJK 串（术语/枚举的开引号内容）：≤6 字、无标点、无 ASCII 字母/数字。 */
+const INCH_BETWEEN_PUNCT = new Set('，。、；：,.;:！？!?（）()'.split(''))
+function isShortCjkBetween(between: string): boolean {
+  if (between.length === 0 || between.length > 6) return false
+  for (const ch of between) {
+    if (INCH_BETWEEN_PUNCT.has(ch) || /\s/.test(ch)) return false
+    if (isAsciiAlnum(ch)) return false
+    if (!isCjk(ch) && !isCjkPunct(ch)) return false
+  }
+  return true
+}
+
 /**
- * Q3：判断 i 处的 `"` 是不是英寸符号（5" / 7"×…），而不是开引号。
- * 只有「短数字（≤2 位）+ 右邻空白/标点/汉字/×」才算英寸；
- *  - 4 位年份 / 更长数字（2016"十三五"、2020"十四五"、步骤 1"甲"）→ 不是英寸，走正常开引号状态机；
- *  - 短数字但下一个 " 之前的内容不含数字（1"甲"、2"乙"）→ 是开引号，不是英寸；
- *  - 短数字且两引号间含数字（5"和7"、5"×7"）→ 英寸。
+ * Q3/Q4：判断 i 处的 `"` 是不是英寸符号（5" / 7"×…），而不是开引号。确定算法（rev-b2-01b 指定）：
+ *  1) i 之前的连续数字串长度 run：run===0 或 run>2 → false（4 位年份永不英寸）。
+ *  2) isInchTail(text[i+1]) 为 false → false。
+ *  3) 下一个 `"` 不存在 → true（默认英寸）。
+ *  4) between = text.slice(i+1, nextQ)：
+ *     - 含数字 → true（5"和7"、5"×7"、1"、2"）；
+ *     - 是「短 CJK 且无标点」（≤6 字，无 [，。、；：,.;:！？!?（）()\s]，无 ASCII 字母数字）→ false
+ *       （枚举/术语开引号：1"甲"、2"乙"；2016"十三五" 已由 run>2 处理）；
+ *     - 否则 → true（默认英寸；之后真正的开引号走正常状态机）。
+ * 调用处语义不变：looksLikeInch → continue（跳过这个 `"`，open 保持 -1，不消耗后续配对）。
  */
 function looksLikeInch(text: string, i: number): boolean {
   if (!isDigit(text[i - 1])) return false
-  if (!isInchTail(text[i + 1])) return false
   let k = i - 1
   while (k >= 0 && isDigit(text[k]!)) k--
   const run = i - 1 - k
-  if (run > 2) return false
+  if (run === 0 || run > 2) return false
+  if (!isInchTail(text[i + 1])) return false
   const nextQ = text.indexOf('"', i + 1)
   if (nextQ < 0) return true
   const between = text.slice(i + 1, nextQ)
-  return /\d/.test(between)
+  if (/\d/.test(between)) return true
+  if (isShortCjkBetween(between)) return false
+  return true
 }
 
 function scanQuoteCurly(text: string, params?: RuleParams): RuleHit[] {
