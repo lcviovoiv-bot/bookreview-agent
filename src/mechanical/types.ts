@@ -222,6 +222,8 @@ export interface UnitEntry {
   symbol: string
   name: string
   space: 'space' | 'none' | 'thin'
+  /** 推荐书写形态（如 '°C' → '℃'）；无则省略 */
+  canonical?: string
   note?: string
   source?: string
 }

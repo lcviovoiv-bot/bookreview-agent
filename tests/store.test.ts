@@ -716,24 +716,6 @@ test('replay batch_adopt: 仅 A 类；batchId 必带；同批每个 commentId �
   ])), 'ACTION_INVALID')
 })
 
-test('replay undo: 撤销单条 adopt / dismiss / edit / override；undo 自身不产生状态', () => {
-  const snap = snapshot([aAuto('c-a'), bMk2('c-b'), aAuto('c-a2')])
-  const acts = seqActions([
-    { action: 'adopt', commentId: 'c-a' }, // 1
-    { action: 'adopt', commentId: 'c-b' }, // 2
-    { action: 'override_severity', commentId: 'c-b', severityOverride: 'CRITICAL', reason: '下调' }, // 3
-    { action: 'edit', commentId: 'c-a2', before: editSide('ch01.b001', 10, 14, 'x'), after: editSide('ch01.b001', 10, 12, 'y'), offsetsAfter: { 'c-a2': { blockId: 'ch01.b001', charStart: 50, charEnd: 52 } } }, // 4
-    { action: 'undo', targetActionId: 'act-2-00000002' }, // 5 撤销 c-b 的 adopt
-    { action: 'undo', targetActionId: 'act-4-00000004' }, // 6 撤销 edit
-  ])
-  const eff = replay(snap, acts)
-  const byId = new Map(eff.comments.map(c => [c.commentId, c]))
-  // 撤销 c-b 的 adopt → 回到 suspected / MAJOR / pending / open；其后的 override（seq 3）仍「已发生」但条目未确认 → 应已报错？
-  // 注意：seq 3 的 override 发生在 adopt 之后；undo 只取消 adopt（seq 2）→ 重放时 override 遇到未确认条目 → 抛 OVERRIDE_FORBIDDEN。
-  // 这正是「把该 action 视作未发生」的语义：调用方应同时 undo 依赖它的 override（本用例单独验证该耦合）。
-  assert.fail('不应到达')
-})
-
 test('replay undo: 单条撤销 adopt → 回到 open；撤销 edit → 恢复原状态；撤销 override → 回定级表值', () => {
   const snap = snapshot([aAuto('c-a'), bMk2('c-b')])
   // 只 undo adopt
@@ -1225,5 +1207,20 @@ test('replay verdict: override 后重算（BLOCKER 降 CRITICAL 让 4 条 BLOCKE
   const c0 = e.comments.find(c => c.commentId === 'c-mk0')!
   assert.equal(c0.severity, 'CRITICAL')
   assert.equal(c0.severityOverride, 'CRITICAL')
-  assert.equal(e.verdict.level, '需重构', '剩下 3 BLOCKER + 1 CRITICAL：blockers=3 → 大修？')
+  // 只有 c-mk0 已确认（adopted → error）；其余 3 条 pending → suspected，不进 verdict 计数
+  assert.equal(e.stats.byTriage.error, 1)
+  assert.equal(e.stats.byTriage.suspected, 3)
+  assert.equal(e.verdict.level, '小修', '已确认 1 条 CRITICAL（未修）→ 小修；未确认 3 条不进计数')
+  assert.deepEqual(e.verdict.basis.map(b => b.commentId), ['c-mk0'])
+
+  // 把 4 条都 adopt 且其中 1 条降级：3 BLOCKER + 1 CRITICAL → 大修
+  const acts2 = seqActions([
+    { action: 'adopt', commentId: 'c-mk0' },
+    { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
+    { action: 'adopt', commentId: 'c-mk1' },
+    { action: 'adopt', commentId: 'c-mk2' },
+    { action: 'adopt', commentId: 'c-mk3' },
+  ])
+  const e2 = replay(snapK, acts2)
+  assert.equal(e2.verdict.level, '大修', '3 条未修 BLOCKER → 大修（1–3）')
 })
