@@ -92,7 +92,7 @@ import { charsFitContext, estimateTokens } from '../config/tokens.ts'
 import type { ContextBudget } from '../config/runtime.ts'
 import { assessQuality, parseDocument } from '../doc/index.ts'
 import type { QualityReport } from '../doc/index.ts'
-import { LlmClient, detectSource } from '../llm/index.ts'
+import { LlmClient, detectSource, isAuthError } from '../llm/index.ts'
 import { runMechanical } from '../mechanical/index.ts'
 import { checkKb } from '../mechanical/kb/index.ts'
 import type { KbResult } from '../mechanical/kb/index.ts'
@@ -202,6 +202,8 @@ export interface ReviewRunResult {
   unfinishedWindows?: string[]
   /** 实际已评审窗口数 */
   reviewedWindows?: number
+  /** true = 因 LLM 端点凭证失效（401 / 403）而提前中止；修复凭证后可用 --resume 续跑 */
+  authAborted?: boolean
 }
 
 export interface RunReviewOptions {
@@ -456,6 +458,17 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     return true
   }
 
+  // ---- 凭证失效快速中止（借鉴 MIT 仓库 lcviovoiv-bot/deepreview 的 AUTH_HOLD）----
+  // 端点返回 401 / 403 时 LlmClient 抛 LLM_AUTH 并置 authFailed（粘性，后续请求不再发 HTTP）。
+  // 这里**立刻停止新增调用**，把剩余窗口 / 通道记入未完成清单——不逐窗降级耗完调用账。
+  let authAborted = false
+  const authFailedNow = (): boolean => authAborted || (llm as { authFailed?: boolean }).authFailed === true
+  const authAbort = (stage: string): void => {
+    if (authAborted) return
+    authAborted = true
+    warnings.push(`LLM 端点凭证失效（401 / 403）：${stage} 起停止新增调用（已完成的阶段产物照常落盘；请修复凭证后用 --resume 续跑）`)
+  }
+
   // ---- S3 机械层（0 次调用） ----
   const mech = runMechanical(bm)
   writeJson(p.mechanicalFindings, mech.findings)
@@ -522,8 +535,17 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   // ---- S2 卡片 + 台账（arm B） ----
   let cards: CardsResult | null = null
   let ledger: LedgerStore = createLedger()
-  if (arm === 'B') {
-    const cr = await runCards(llm, bm, { resume: cp })
+  if (arm === 'B' && !authFailedNow()) {
+    let cr: CardsResult
+    try {
+      cr = await runCards(llm, bm, { resume: cp })
+    } catch (e) {
+      // 凭证失效：中止整轮（cards 保持 null → S4/S6 的上下文降级为空），不抛
+      if (!isAuthError(e)) throw e
+      authAbort('S2')
+      spend({ calls: llm.stats.calls, retries: llm.stats.retries })
+      cr = { bookCard: { title: bm.title }, chapterCards: {}, ledger: createLedger(), calls: 0, skipped: 0, ran: 0, warnings: [] }
+    }
     cards = cr
     ledger = cr.ledger
     skipped += cr.skipped ?? 0
@@ -566,6 +588,11 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
 
   if (arm === 'B' || arm === 'A+') {
     for (const win of windows) {
+      if (authFailedNow()) {
+        authAbort('S4')
+        s4Stopped = true
+        break
+      }
       if (capWarning('S4')) {
         s4Stopped = true
         break
@@ -633,7 +660,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   const unfinishedChannels: string[] = []
   const unfinishedWindows: string[] = []
   // S4：因触顶未评审的窗口（s4Stopped）与 S6：因触顶未跑的通道，一并披露（§12.3）
-  if (s4Stopped || (arm === 'B' && used() >= hardCap)) {
+  if (s4Stopped || authAborted || (arm === 'B' && used() >= hardCap)) {
     const done = new Set<string>()
     try {
       for (const f of readdirSync(p.windowResultsDir)) if (f.endsWith('.json')) done.add(f.slice(0, -5))
@@ -650,6 +677,11 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     }
     for (let ci = 0; ci < CHANNEL_TASKS.length; ci++) {
       const ch = CHANNEL_TASKS[ci]!
+      if (authFailedNow()) {
+        authAbort('S6')
+        for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
+        break
+      }
       if (capWarning('S6')) {
         for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
         break
@@ -841,6 +873,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     skipped,
     ran,
     fuse: fuseStatus,
+    authAborted,
     unfinishedChannels,
     unfinishedWindows,
     reviewedWindows: windows.length - unfinishedWindows.length,
@@ -873,6 +906,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     chapters: bm.chapters?.length ?? 0,
     unfinishedChannels,
     unfinishedWindows,
+    authAborted,
     reviewedWindows: windows.length - unfinishedWindows.length,
   }
 }

@@ -24,6 +24,8 @@
  *  - 重定向：fetch 一律 `redirect: 'manual'`，3xx 一律抛 BrError('LLM_HTTP')，不跟随、不对 Location 再发请求。
  *  - 超时（AbortController）/ 网络错误 / 429 / 5xx → 重试 maxRetries 次（默认 2），指数退避（retryDelayMs 起）；
  *    每次重试记 stats.retries。其它 4xx 直接抛 BrError('LLM_HTTP')。
+ *  - **401 / 403 → BrError('LLM_AUTH')，不重试**：凭证失效重试不会变好；专用错误码让上层立刻中止整轮
+ *    （`isAuthError`），而不是把剩余窗口 / 通道逐个降级耗完。
  *  - stats.calls 每次真实 HTTP 请求 +1（含重试、续写、json 降级）；stats.retries = HTTP 级重试；stats.reruns = json 重跑。
  *  - 确定性：不带随机数；不写日志到 stdout（warn 走 logger → stderr）。
  */
@@ -59,6 +61,17 @@ function stripTrailingSlash(s: string): string {
 
 function isRetryableStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status <= 599)
+}
+
+/**
+ * 错误是否「凭证失效 / 无权访问」（LLM_AUTH）。
+ * 上层用它决定**立刻中止整轮**（不再逐窗 / 逐通道重试），而不是把它当普通失败降级。
+ */
+export function isAuthError(e: unknown): boolean {
+  // 鸭子类型而非 instanceof：错误可能跨模块边界（cli.ts 用 pathToFileURL 动态 import），
+  // instanceof 在跨 realm / 重复实例下会漏判；code 是稳定契约。
+  if (!e || typeof e !== 'object') return false
+  return (e as { code?: unknown }).code === 'LLM_AUTH'
 }
 
 /**
@@ -126,6 +139,11 @@ export class LlmClient {
   readonly stats: LlmStats = { calls: 0, retries: 0, reruns: 0 }
   /** 端点是否接受 response_format（json 模式）；收到一次 400 后置 false（本 client 粘性记忆）。 */
   jsonModeSupported = true
+  /**
+   * 端点是否已判定凭证失效（收到过一次 401 / 403）。粘性记忆：置 true 后**后续请求直接抛 LLM_AUTH，不再发 HTTP**
+   * —— 一轮 review 有上百次调用，凭证失效后继续发只会把调用账耗完并逐窗降级。
+   */
+  authFailed = false
 
   private readonly base: URL
   private readonly baseUrl: string
@@ -217,6 +235,10 @@ export class LlmClient {
    * 返回的 calls = 本次逻辑请求实际发出的 HTTP 数（已含在 stats.calls 里）。
    */
   private async requestChat(messages: ChatMessage[], opts: { temperature?: number; json: boolean; maxTokens?: number; url?: URL }): Promise<ChoiceResult & { calls: number }> {
+    // 凭证已失效：不再发 HTTP（省调用账、避免逐窗降级）
+    if (this.authFailed) {
+      throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效（此前收到 401 / 403），本次请求未发出')
+    }
     const url = opts.url ?? this.chatUrl()
     const body: Record<string, unknown> = { model: this.model, messages, stream: false }
     if (typeof opts.temperature === 'number') body.temperature = opts.temperature
@@ -247,6 +269,13 @@ export class LlmClient {
         const choice = pickChoice(parsed)
         if (!choice) throw new BrError('LLM_BAD_RESPONSE', `LLM 响应缺少 choices[0]：${reply.text.slice(0, 200)}`)
         return { ...choice, calls }
+      }
+      // 401 / 403：凭证失效或无权访问。**不重试**（重试不会变好），并抛专用错误码 LLM_AUTH，
+      // 让上层能立刻中止整轮而不是逐窗降级（借鉴 MIT 仓库 lcviovoiv-bot/deepreview 的 AUTH_HOLD：
+      // 上游凭证失效时 LRO 仍在跑，判失败会让用户白丢一次长审阅——本仓对应「不把 120 次调用逐窗耗完」）。
+      if (reply.status === 401 || reply.status === 403) {
+        this.authFailed = true
+        throw new BrError('LLM_AUTH', `LLM 端点凭证无效或无权访问（HTTP ${reply.status}）：${reply.text.slice(0, 200)}`)
       }
       // 3xx（重定向）一律当错误：不跟随、不对 Location 再发请求、不重试
       if (reply.status >= 300 && reply.status < 400) {
