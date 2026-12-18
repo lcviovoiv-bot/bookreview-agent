@@ -1,0 +1,859 @@
+/**
+ * src/agents/run-review.ts —— 审读编排：S0→S7 的 LLM 部分 + 与 mechanical / kb 的衔接（B3-02）。
+ *
+ * 对外入口：
+ *   runReview(opts: RunReviewOptions): Promise<ReviewRunResult>
+ *   runReviewFromBookMap(bm, opts: ReviewFromBmOptions): Promise<ReviewRunResult>   （测试 / 复用：直接给内存 BookMap）
+ *
+ * ── 与 B4 fuse 的接口（**原文**，B4-01 已按此落盘 src/fuse/index.ts；本文件用动态 import + try/catch 容错） ──
+ *   // import { arbitrate } from '../fuse/index.ts'
+ *   // arbitrate(input: FuseInput): FuseOutput
+ *   export interface FuseInput {
+ *     bm: BookMap
+ *     mechanical: MechFinding[]
+ *     kb?: KbFinding[]
+ *     kbRisk?: KbFinding[]
+ *     candidates: ModelCandidate[]
+ *     asOf: string
+ *     dataAsOf?: string | null
+ *     staleAtReview?: boolean
+ *     asOfStale?: boolean
+ *     citationAudit?: CitationAudit
+ *     coverage?: { coverage: Coverage; mechanical: MechanicalCoverage }
+ *     bookTitle?: string
+ *     bookId?: string
+ *     unanchored?: ModelCandidate[]
+ *   }
+ *   export interface FuseOutput {
+ *     doc: ReviewDocument
+ *     disagreement: DisagreementRecord[]   // { disagreementId, anchor, commentId?, pathsYes[], pathsNo[], outcome, at }
+ *     unanchored: ModelCandidate[]
+ *   }
+ *   实际调用：`const out = await arbitrate(fuseInput)` → `{ doc, disagreement, unanchored }`。
+ *   容错：fuse 模块缺失 / arbitrate 抛错 → 用内置**最小 ReviewDocument 桩**（comments 只来自 mechanical findings）
+ *   + warnings 记一条；`disagreement = []`；`unanchored = 候选里的未锚定项`。
+ *   测试可用 `opts.arbitrate` 注入替身（避免依赖 B4 的落盘状态）。
+ *
+ * ── 阶段与调用账（**公式写在此处与 tests/agents-run.test.ts 文件头**） ──────────────────────────────
+ *   N = 章数；W = 窗数（sliceWindows(bm).length）；
+ *   S2  卡片 + 台账：  N 章卡 + 1 书卡 + N 台账 = 2N + 1        （runCards，见 cards.ts）
+ *   S4  每窗 7 次：    4 VERIFIER + 1 DEBATE + 1 COMPLETENESS + 1 PROOF = 7   → 7W
+ *   S5  章级归并：     本实现**不发 LLM 调用**（0）——同锚点合并 / 去重由 fuse 的 cluster + arbitrate 程序完成；
+ *                      （方案 §3 的 12 次 S5 归并调用未纳入本实现，见 docs/ 的遗留说明）
+ *   S6  全书通道：     C1..C9 = 9 通道 + C1、C2 各多一次（正逆双序）= 11
+ *   ∴ **arm B（全量）baseCalls = (2N + 1) + 7W + 11 = 2N + 7W + 12**
+ *      样本书（fixtures/sample-book.md，N=12，W=12）：25 + 84 + 11 = **120**
+ *   ∴ **arm A+  = 只 PROOF：baseCalls = W**（每窗 1 次；不跑 VERIFIER/DEBATE/COMPLETENESS、不跑 S2/S6）
+ *   ∴ **arm A   = 只 L1+K：baseCalls = 0**（不调 LLM；只 parse/quality/bookmap/mechanical/kb → fuse）
+ *   `calls.baseCalls` = 实际逻辑调用（不含重试）；`calls.retryCalls` = 单路失败重试次数；
+ *   `calls.rerunCalls` = LlmClient.chatJson 的 JSON 重跑次数（llm.stats.reruns 增量）。
+ *   硬上限：`CALL_BUDGET.hardCap = 492`（`opts.callBudgetHardCap` 可覆盖，测试用）。触顶 → 停止新增调用（不再开新窗 /
+ *   新通道）、`hitCap = true`、warnings 记一条并披露未完成阶段。
+ *
+ * ── arm 开关（v1.7 §3 三臂） ──────────────────────────────────────────────────────────────────
+ *   A  = L1 + K（关 L2 与 PROOF_BOOK）：只跑 mechanical + checkKb(+packs) → fuse；**0 次 LLM 调用**。
+ *   A+ = A + PROOF_BOOK（关 L2）：S4 只跑 runProof（每窗 1 次）；不跑 VERIFIER/DEBATE/COMPLETENESS、不跑 S2/S6。
+ *   B  = 全量（默认）：S2 cards → S4（4+1+1 + PROOF）→ S6 通道（C1/C2 正逆双序）。
+ *   `runtime.json.arm` 写入所取臂；`runtime.json.precision` 写入 --precision 取值。
+ *
+ * ── 产物（outDir；layout 见 store/run-dir.ts OutLayout） ──────────────────────────────────────
+ *   quality.json、bookmap.json、claims.json、mechanical-findings.json、mechanical-errors.json、citation-audit.json、
+ *   coverage-mechanical.json、kb-findings.json（有 packs 时）、cards/（book-card.json + chapter-<id>.json + index.json）、
+ *   ledger/{terms,claims,crossRefs}.json、windows.json、coverage.json、window-results/<windowId>.json、
+ *   review.json、review.effective.json（无 actions 时 = replay(doc, [])）、report.md、report.html、
+ *   disagreement.json、unanchored.json、audit.json、runtime.json。
+ *
+ * ── 续跑（--resume） ─────────────────────────────────────────────────────────────────────────
+ *   检查点（store/checkpoint.ts，`<outDir>/checkpoint/`）：S2 = cards.ts 的 `S2/chapter-card/<ch>`、`S2/book-card`、
+ *   `S2/ledger/<ch>`；S4 = `S4/window/<windowId>`（arm B）或 `S4/proof/<windowId>`（arm A+）；
+ *   S6 = `S6/channel/<C1..C9>`。命中 → 复用上次结果、不计调用；日志与返回值给 `skipped N / ran M`
+ *   （N = 本次命中的检查点数，M = 本次真正执行的调用批次）。
+ *
+ * ── 确定性 ────────────────────────────────────────────────────────────────────────────────────
+ *   JSON 产物里没有 Date.now / 随机数（`asOf` 取 opts.asOf ?? today()，由调用方定；runtime.probedAt 除外）。
+ *   同一输入两次运行：review.json / review.effective.json / disagreement.json / audit.json（除 artifacts 哈希链）逐字节相同。
+ *
+ * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 与仓内相对导入（带 .ts）。
+ */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+import type {
+  BookMap,
+  ModelCandidate,
+  ReviewComment,
+  ReviewDocument,
+  Severity,
+} from '../contracts.ts'
+import { SCHEMA_VERSION } from '../contracts.ts'
+import { CALL_BUDGET } from '../config/constants.ts'
+import { defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
+import type { ContextBudget } from '../config/runtime.ts'
+import { assessQuality, parseDocument } from '../doc/index.ts'
+import type { QualityReport } from '../doc/index.ts'
+import { LlmClient, detectSource } from '../llm/index.ts'
+import { runMechanical } from '../mechanical/index.ts'
+import { checkKb } from '../mechanical/kb/index.ts'
+import type { KbResult } from '../mechanical/kb/index.ts'
+import type { MechFinding } from '../mechanical/types.ts'
+import { readInstalledIndex, loadPack } from '../pack/load.ts'
+import { loadTrust } from '../pack/trust.ts'
+import type { LoadedPack } from '../pack/types.ts'
+import { CheckpointStore } from '../store/checkpoint.ts'
+import { computeStats, computeVerdict, replay } from '../store/effective.ts'
+import { hashArtifacts, initRunDir, runPaths } from '../store/run-dir.ts'
+import { addClaimsFromLlm, extractClaims } from '../structure/claims.ts'
+import type { Claim, ClaimSuspect } from '../structure/claims.ts'
+import { buildBookmap } from '../structure/bookmap.ts'
+import { makeBookLocation } from '../structure/anchors.ts'
+import { createLedger, saveLedger } from '../structure/ledger.ts'
+import type { LedgerStore } from '../structure/ledger.ts'
+import { today } from '../util/date.ts'
+import { BrError, errMsg } from '../util/errors.ts'
+import { writeJson, writeText } from '../util/json.ts'
+import { logger } from '../util/logger.ts'
+import { runCards } from './cards.ts'
+import type { BookCard, CardsResult, ChapterCard } from './cards.ts'
+import { mergeContextBudget } from './context.ts'
+import type { WindowContextInput } from './context.ts'
+import { CHANNEL_TASKS } from './prompts.ts'
+import { runProof } from './proof.ts'
+import { runWindowReview } from './verifier.ts'
+import type { WindowReviewResult } from './verifier.ts'
+import { buildCoverage, sliceWindows } from './windows.ts'
+import type { Coverage, Window } from './windows.ts'
+import { runChannelDetailed } from './channels/index.ts'
+import type { ChannelContext, ChannelRunResult } from './channels/index.ts'
+
+// ---------------------------------------------------------------- 类型
+
+export type Arm = 'A' | 'A+' | 'B'
+export type Precision = 'accurate' | 'recall'
+
+/** 与 src/fuse/types.ts 的 FuseInput 同形（结构化；这里独立声明以免静态依赖 fuse）。 */
+export interface FuseInputLike {
+  bm: BookMap
+  mechanical: MechFinding[]
+  kb?: unknown[]
+  kbRisk?: unknown[]
+  candidates: ModelCandidate[]
+  asOf: string
+  dataAsOf?: string | null
+  staleAtReview?: boolean
+  asOfStale?: boolean
+  citationAudit?: unknown
+  coverage?: unknown
+  bookTitle?: string
+  bookId?: string
+  unanchored?: ModelCandidate[]
+}
+
+export interface DisagreementLike {
+  disagreementId: string
+  anchor: string
+  commentId?: string
+  pathsYes: string[]
+  pathsNo: string[]
+  outcome: 'downgraded' | 'upheld' | 'unadjudicated'
+  at: string
+}
+
+export interface FuseOutputLike {
+  doc: ReviewDocument
+  disagreement: DisagreementLike[]
+  unanchored: ModelCandidate[]
+}
+
+export interface RunCalls {
+  baseCalls: number
+  retryCalls: number
+  rerunCalls: number
+  hardCap: number
+  hitCap: boolean
+}
+
+export interface ReviewRunResult {
+  outDir: string
+  bookId: string
+  arm: Arm
+  precision: Precision
+  asOf: string
+  calls: RunCalls
+  /** 续跑命中的检查点数 / 本次真正执行的批次（B3-01 的 cards 结果里的 skipped/ran 也并入） */
+  skipped: number
+  ran: number
+  warnings: string[]
+  /** 本次写出的相对路径（相对 outDir） */
+  written: string[]
+  doc?: ReviewDocument
+  quality?: QualityReport
+  coverage?: Coverage
+  unanchored?: ModelCandidate[]
+  disagreement?: DisagreementLike[]
+  /** 'ok' = fuse.arbitrate 成功；'fallback' = 用了最小 ReviewDocument 桩 */
+  fuse?: 'ok' | 'fallback'
+  /** 窗口数 / 章数（便于算调用账公式） */
+  windows?: number
+  chapters?: number
+}
+
+export interface RunReviewOptions {
+  docPath: string
+  outDir: string
+  baseUrl: string
+  model: string
+  apiKey?: string
+  asOf?: string
+  arm?: Arm
+  precision?: Precision
+  resume?: boolean
+  packsDir?: string
+  scanOnly?: boolean
+  /** 测试 / 复用：直接注入 LlmClient */
+  llm?: LlmClient
+  /** 测试 / 复用：注入 arbitrate 替身（缺省 → 动态 import ../fuse/index.ts） */
+  arbitrate?: (input: FuseInputLike) => FuseOutputLike
+  /** 覆盖硬上限（缺省 CALL_BUDGET.hardCap = 492；测试触顶用） */
+  callBudgetHardCap?: number
+  /** 覆盖 bookId（缺省 bookIdFromPath） */
+  bookId?: string
+  /** 通道 bookContext 上限（缺省 60000 字符） */
+  maxBookChars?: number
+}
+
+export interface ReviewFromBmOptions extends Omit<RunReviewOptions, 'docPath'> {
+  /** 已解析的 quality（缺省 null：不写 quality.json） */
+  quality?: QualityReport | null
+}
+
+// ---------------------------------------------------------------- 小工具
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : ''
+}
+
+function bookCardText(bc: BookCard | undefined | null): string {
+  if (!bc) return ''
+  const bits: string[] = []
+  if (bc.title) bits.push(`书名：${bc.title}`)
+  if (bc.genre) bits.push(`体裁：${bc.genre}`)
+  if (bc.thesis) bits.push(`主旨：${bc.thesis}`)
+  if (bc.summary) bits.push(`摘要：${bc.summary}`)
+  if (Array.isArray(bc.structure) && bc.structure.length > 0) bits.push(`结构：${bc.structure.join('；')}`)
+  if (Array.isArray(bc.keyTerms) && bc.keyTerms.length > 0) bits.push(`术语：${bc.keyTerms.join('、')}`)
+  return bits.join('\n')
+}
+
+function chapterCardText(cc: ChapterCard | undefined | null): string {
+  if (!cc) return ''
+  const bits: string[] = []
+  if (cc.title) bits.push(`标题：${cc.title}`)
+  if (cc.summary) bits.push(`摘要：${cc.summary}`)
+  if (Array.isArray(cc.keyClaims) && cc.keyClaims.length > 0) bits.push(`要点：${cc.keyClaims.join('；')}`)
+  if (Array.isArray(cc.structure) && cc.structure.length > 0) bits.push(`小节：${cc.structure.join('；')}`)
+  if (cc.notes) bits.push(`备注：${cc.notes}`)
+  return bits.join('\n')
+}
+
+/** 本章台账文本摘要（WindowContextInput.ledgerText）。 */
+function chapterLedgerText(ledger: LedgerStore, chapterId: string): string {
+  const hit = (e: { chapterId?: string; blockId?: string }): boolean =>
+    e.chapterId === chapterId || (typeof e.blockId === 'string' && e.blockId.startsWith(`${chapterId}.`))
+  const lines: string[] = []
+  for (const book of ['terms', 'claims', 'crossRefs'] as const) {
+    const arr = (ledger[book] ?? []).filter(hit).slice(0, 30)
+    for (const e of arr) lines.push(`- [${e.claimId}] ${book} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${e.blockId ? ` @${e.blockId}` : ''}`)
+  }
+  return lines.join('\n')
+}
+
+function mechanicalKnownText(mech: MechFinding[], win: Window): string {
+  const ids = new Set(win.blockIds)
+  return mech
+    .filter((f) => ids.has(f.blockId))
+    .slice(0, 30)
+    .map((f) => `- ${f.blockId} [${f.checkerId}${f.ruleId ? `/${f.ruleId}` : ''}] ${f.message}｜原：${f.old}${f.newText ? ` → ${f.newText}` : ''}`)
+    .join('\n')
+}
+
+/** 一窗的 WindowContextInput（书卡 / 前后章卡 / 本章台账 / 本窗机械已知项）。 */
+function windowCtxInput(bm: BookMap, win: Window, cards: CardsResult | null, ledger: LedgerStore, mech: MechFinding[]): WindowContextInput {
+  if (!cards) return {}
+  const chapterCards: Record<string, string> = {}
+  for (const [cid, cc] of Object.entries(cards.chapterCards)) chapterCards[cid] = chapterCardText(cc)
+  return {
+    bookCard: bookCardText(cards.bookCard),
+    chapterCards,
+    ledgerText: chapterLedgerText(ledger, win.chapterId),
+    mechanicalKnown: mechanicalKnownText(mech, win),
+  }
+}
+
+/** packsDir → LoadedPack[]（packsDir/{trust.json, installed/index.json}）。读不到 → []（warnings 由调用方记）。 */
+function loadPacksFrom(packsDir: string): { packs: LoadedPack[]; warnings: string[] } {
+  const warnings: string[] = []
+  const trustFile = join(packsDir, 'trust.json')
+  const instDir = join(packsDir, 'installed')
+  if (!existsSync(trustFile)) {
+    warnings.push(`packs: 缺 ${trustFile}，跳过 K 字面检查`)
+    return { packs: [], warnings }
+  }
+  let trust
+  try {
+    trust = loadTrust(trustFile)
+  } catch (e) {
+    warnings.push(`packs: loadTrust 失败: ${errMsg(e)}`)
+    return { packs: [], warnings }
+  }
+  let recs: { file: string; packId: string }[] = []
+  try {
+    const idx = readInstalledIndex(instDir)
+    recs = Object.keys(idx.installed)
+      .sort()
+      .map((k) => idx.installed[k]!)
+      .filter((r) => !!r && typeof r.file === 'string')
+  } catch (e) {
+    warnings.push(`packs: 读 installed/index.json 失败: ${errMsg(e)}`)
+    return { packs: [], warnings }
+  }
+  const packs: LoadedPack[] = []
+  for (const rec of recs) {
+    const f = join(instDir, rec.file)
+    if (!existsSync(f)) {
+      warnings.push(`packs: 缺包文件 ${f}`)
+      continue
+    }
+    try {
+      packs.push(loadPack(f, trust))
+    } catch (e) {
+      warnings.push(`packs: loadPack(${rec.packId}) 失败: ${errMsg(e)}`)
+    }
+  }
+  return { packs, warnings }
+}
+
+/** 最小 ReviewDocument 桩（fuse 不可用时的兜底；comments 只来自 mechanical findings）。 */
+function fallbackDoc(bm: BookMap, mech: MechFinding[], asOf: string): ReviewDocument {
+  const comments: ReviewComment[] = []
+  let n = 0
+  for (const f of mech) {
+    let loc
+    try {
+      loc = makeBookLocation(bm, f.blockId, f.charStart, f.charEnd)
+    } catch {
+      continue
+    }
+    n += 1
+    const isHint = f.ruleTag === 'banned_word_legit_quote' && f.triage === 'hint'
+    comments.push({
+      commentId: `c-fb-${String(n).padStart(4, '0')}`,
+      origin: f.checkerId === 'rules' ? 'rule' : 'mechanical',
+      lane: 'proofreading',
+      triage: f.triage,
+      severity: f.severity,
+      category: f.category,
+      confidence: f.confidence,
+      summary: f.message,
+      bodyMarkdown: f.message,
+      location: { book: loc },
+      evidence: [],
+      basis: { ...(f.ruleId ? { ruleId: f.ruleId } : {}) },
+      suggestedEdit: f.newText !== undefined ? { kind: 'replace', text: f.newText } : null,
+      actionPolicy: isHint ? 'confirm' : 'auto',
+      ...(isHint ? { confirmState: 'pending' as const } : {}),
+      editorState: 'open',
+      ...(isHint ? { ruleTag: 'banned_word_legit_quote' } : {}),
+    })
+  }
+  const stats = computeStats(comments)
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    bookId: bm.bookId,
+    bookTitle: bm.title,
+    asOf,
+    dataAsOf: null,
+    staleAtReview: false,
+    asOfStale: false,
+    verdict: computeVerdict({ comments }),
+    comments,
+    stats,
+  }
+}
+
+function minimalReportMd(doc: ReviewDocument): string {
+  const lines: string[] = []
+  lines.push(`# 图书审读报告 · ${doc.bookTitle}`)
+  lines.push('')
+  lines.push(`- 基准日：${doc.asOf}`)
+  lines.push(`- 条目数：${doc.comments.length}`)
+  lines.push(`- 结论：${doc.verdict.level}`)
+  lines.push('')
+  lines.push('（报告渲染模块未可用，此为最小渲染。）')
+  lines.push('')
+  return lines.join('\n')
+}
+
+function minimalReportHtml(md: string): string {
+  const body = md
+    .split('\n')
+    .map((l) => (l.startsWith('# ') ? `<h1>${l.slice(2)}</h1>` : l.trim() ? `<p>${l}</p>` : ''))
+    .join('\n')
+  return `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>图书审读报告</title>\n</head>\n<body>\n${body}\n</body>\n</html>\n`
+}
+
+// ---------------------------------------------------------------- 阶段编排（S3 → S7）
+
+interface StagesOpts extends ReviewFromBmOptions {
+  quality?: QualityReport | null
+}
+
+async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
+  const p = initRunDir(o.outDir)
+  const outDir = p.root
+  const asOf = typeof o.asOf === 'string' && o.asOf.trim() !== '' ? o.asOf.trim() : today()
+  // scanOnly = 只做确定性层（S0-S3：parse/quality/bookmap/mechanical/kb）→ 不发任何 LLM 调用（等价 arm A）
+  const arm: Arm = o.scanOnly === true ? 'A' : o.arm === 'A' || o.arm === 'A+' ? o.arm : 'B'
+  const precision: Precision = o.precision === 'recall' ? 'recall' : 'accurate'
+  const hardCap =
+    typeof o.callBudgetHardCap === 'number' && o.callBudgetHardCap > 0 ? Math.floor(o.callBudgetHardCap) : CALL_BUDGET.hardCap
+
+  const warnings: string[] = []
+  const written: string[] = []
+  const put = (rel: string): void => {
+    if (!written.includes(rel)) written.push(rel)
+  }
+
+  const llm = o.llm ?? new LlmClient({ baseUrl: o.baseUrl, model: o.model, apiKey: o.apiKey })
+  const rerunStart = llm.stats.reruns
+
+  // ---- 调用账 ----
+  let baseCalls = 0
+  let retryCalls = 0
+  let hitCap = false
+  const reruns = (): number => Math.max(0, llm.stats.reruns - rerunStart)
+  const used = (): number => baseCalls + retryCalls + reruns()
+  /** 记一批调用（c = {calls, retries}）；返回是否触顶。 */
+  const spend = (c: { calls: number; retries: number }): void => {
+    baseCalls += Math.max(0, c.calls - c.retries)
+    retryCalls += c.retries
+    if (used() >= hardCap) hitCap = true
+  }
+  const capWarning = (stage: string): boolean => {
+    if (used() < hardCap) return false
+    hitCap = true
+    warnings.push(`调用账触顶（硬上限 ${hardCap}）：已达 ${used()} 次，停止新增调用（${stage} 未完成）`)
+    return true
+  }
+
+  // ---- S3 机械层（0 次调用） ----
+  const mech = runMechanical(bm)
+  writeJson(p.mechanicalFindings, mech.findings)
+  writeJson(p.citationAudit, mech.citationAudit)
+  writeJson(p.coverageMechanical, mech.coverage)
+  writeJson(p.mechanicalErrors, mech.errors)
+  for (const rel of ['mechanical-findings.json', 'citation-audit.json', 'coverage-mechanical.json', 'mechanical-errors.json']) put(rel)
+
+  // ---- 职务声明 claims（S2.5 / S3 的确定性部分） ----
+  let claims: Claim[] = extractClaims(bm)
+  writeJson(p.claims, claims)
+  put('claims.json')
+
+  // ---- K 字面检查（有 packsDir 才跑；0 次调用） ----
+  let kbRes: KbResult | null = null
+  if (typeof o.packsDir === 'string' && o.packsDir.trim() !== '') {
+    const lp = loadPacksFrom(o.packsDir)
+    warnings.push(...lp.warnings)
+    if (lp.packs.length > 0) {
+      try {
+        kbRes = checkKb(bm, lp.packs, { asOf, claims, effectiveNow: asOf })
+        writeJson(join(outDir, 'kb-findings.json'), kbRes)
+        put('kb-findings.json')
+        warnings.push(...(kbRes.warnings ?? []))
+        if (kbRes.staleAtReview) warnings.push(`kb: 时政包 dataAsOf=${String(kbRes.dataAsOf)} 距评审日 > 14 天（staleAtReview）`)
+      } catch (e) {
+        warnings.push(`checkKb 失败: ${errMsg(e)}`)
+      }
+    } else {
+      warnings.push('packsDir 已给但未装载到任何 K 包（跳过 checkKb）')
+    }
+  }
+
+  // ---- S3.5 切片 + 覆盖 ----
+  const windows = sliceWindows(bm)
+  const coverage = buildCoverage(bm, windows)
+  writeJson(p.windows, windows)
+  writeJson(p.coverage, coverage)
+  put('windows.json')
+  put('coverage.json')
+
+  // ---- checkpoint ----
+  const cp = new CheckpointStore(p.checkpointDir, { resume: o.resume === true })
+  let skipped = 0
+  let ran = 0
+
+  // ---- S2 卡片 + 台账（arm B） ----
+  let cards: CardsResult | null = null
+  let ledger: LedgerStore = createLedger()
+  if (arm === 'B') {
+    const cr = await runCards(llm, bm, { resume: cp })
+    cards = cr
+    ledger = cr.ledger
+    skipped += cr.skipped ?? 0
+    ran += cr.ran ?? 0
+    spend({ calls: cr.calls ?? 0, retries: 0 })
+    warnings.push(...(cr.warnings ?? []))
+    put('cards/book-card.json')
+    writeJson(join(p.cardsDir, 'book-card.json'), cr.bookCard)
+    for (const [cid, cc] of Object.entries(cr.chapterCards)) {
+      writeJson(join(p.cardsDir, `chapter-${cid}.json`), cc)
+    }
+    writeJson(join(p.cardsDir, 'index.json'), {
+      chapterIds: Object.keys(cr.chapterCards).slice().sort(),
+      bookCard: 'book-card.json',
+      chapterCardPattern: 'chapter-<chapterId>.json',
+    })
+    put('cards/index.json')
+    try {
+      saveLedger(outDir, ledger)
+      put('ledger/terms.json')
+      put('ledger/claims.json')
+      put('ledger/crossRefs.json')
+    } catch (e) {
+      warnings.push(`saveLedger 失败: ${errMsg(e)}`)
+    }
+  }
+
+  if (arm === 'B' && used() >= hardCap) {
+    hitCap = true
+    warnings.push(`调用账触顶（硬上限 ${hardCap}）：S2 后已达 ${used()} 次，停止新增调用（S4 / S6 未完成）`)
+  }
+
+  // ---- S4 窗口评审 ----
+  const candidates: ModelCandidate[] = []
+  const unanchored: ModelCandidate[] = []
+  const rejected: ModelCandidate[] = []
+  const suspectAgg: ClaimSuspect[] = []
+  let ctxBudget: ContextBudget | null = null
+  let s4Stopped = false
+
+  if (arm === 'B' || arm === 'A+') {
+    for (const win of windows) {
+      if (capWarning('S4')) {
+        s4Stopped = true
+        break
+      }
+      const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
+      const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
+      if (arm === 'B') {
+        let res: WindowReviewResult
+        if (hit.hit) {
+          res = hit.value as WindowReviewResult
+          skipped += 1
+        } else {
+          res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings), {
+            precision,
+            includeProof: true,
+          })
+          cp.save(key, res)
+          ran += 1
+          spend({ calls: res.calls, retries: res.retries })
+        }
+        candidates.push(...res.candidates)
+        unanchored.push(...res.unanchored)
+        rejected.push(...res.rejected)
+        warnings.push(...res.warnings)
+        if (Array.isArray(res.claimSuspects)) suspectAgg.push(...(res.claimSuspects as ClaimSuspect[]))
+        if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
+        writeJson(join(p.windowResultsDir, `${win.windowId}.json`), {
+          windowId: win.windowId,
+          calls: res.calls,
+          retries: res.retries,
+          partial: res.partial,
+          candidates: res.candidates,
+          rejected: res.rejected,
+          unanchored: res.unanchored,
+        })
+      } else {
+        // arm A+：只 PROOF（每窗 1 次）
+        let res
+        if (hit.hit) {
+          res = hit.value as Awaited<ReturnType<typeof runProof>>
+          skipped += 1
+        } else {
+          res = await runProof(llm, bm, win, {}, { precision })
+          cp.save(key, res)
+          ran += 1
+          spend({ calls: res.calls, retries: res.retries })
+        }
+        candidates.push(...res.candidates)
+        unanchored.push(...res.unanchored)
+        warnings.push(...res.warnings)
+        suspectAgg.push(...res.claimSuspects)
+        if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
+        writeJson(join(p.windowResultsDir, `${win.windowId}.json`), {
+          windowId: win.windowId,
+          calls: res.calls,
+          retries: res.retries,
+          candidates: res.candidates,
+          claimSuspects: res.claimSuspects,
+        })
+      }
+    }
+  }
+
+  // ---- S6 全书 9 通道（arm B） ----
+  const unfinishedChannels: string[] = []
+  if (arm === 'B') {
+    const channelCtx: ChannelContext = {
+      bookCard: cards?.bookCard ?? { title: bm.title },
+      chapterCards: cards?.chapterCards ?? {},
+      ledger,
+      citationAudit: mech.citationAudit,
+      mechanicalFindings: mech.findings,
+    }
+    for (const ch of CHANNEL_TASKS) {
+      if (capWarning('S6')) break
+      const key = `S6/channel/${ch}`
+      const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
+      let res: ChannelRunResult
+      if (hit.hit) {
+        res = hit.value as ChannelRunResult
+        skipped += 1
+      } else {
+        res = await runChannelDetailed(ch, llm, bm, channelCtx, { maxBookChars: o.maxBookChars })
+        cp.save(key, res)
+        ran += 1
+        spend({ calls: res.calls, retries: res.retries })
+      }
+      candidates.push(...res.candidates)
+      unanchored.push(...res.unanchored)
+      warnings.push(...res.warnings)
+      if (res.failed) unfinishedChannels.push(ch)
+      writeJson(join(p.globalDir, `${ch}.json`), {
+        channel: ch,
+        calls: res.calls,
+        retries: res.retries,
+        failed: res.failed,
+        candidates: res.candidates,
+      })
+    }
+    if (unfinishedChannels.length > 0) warnings.push(`未完成通道: ${unfinishedChannels.join(', ')}`)
+  }
+
+  // ---- claims：并入 PROOF 的 claim_suspect ----
+  if (suspectAgg.length > 0) {
+    try {
+      claims = addClaimsFromLlm(claims, suspectAgg, bm)
+      writeJson(p.claims, claims)
+    } catch (e) {
+      warnings.push(`addClaimsFromLlm 失败: ${errMsg(e)}`)
+    }
+  }
+
+  // ---- S7 融合裁决（fuse；动态 import + 容错） ----
+  const fuseInput: FuseInputLike = {
+    bm,
+    mechanical: mech.findings,
+    kb: kbRes ? kbRes.findings : [],
+    kbRisk: kbRes ? kbRes.riskItems : [],
+    candidates,
+    asOf,
+    dataAsOf: kbRes ? kbRes.dataAsOf : null,
+    staleAtReview: kbRes ? kbRes.staleAtReview : false,
+    asOfStale: asOfStaleOf(asOf),
+    citationAudit: mech.citationAudit,
+    coverage: { coverage, mechanical: mech.coverage },
+    bookTitle: bm.title,
+    bookId: bm.bookId,
+    unanchored,
+  }
+
+  let fuseOut: FuseOutputLike | null = null
+  let fuseStatus: 'ok' | 'fallback' = 'fallback'
+  try {
+    if (typeof o.arbitrate === 'function') {
+      fuseOut = o.arbitrate(fuseInput)
+    } else {
+      const mod = (await import('../fuse/index.ts')) as unknown as {
+        arbitrate?: (input: unknown) => FuseOutputLike
+      }
+      if (typeof mod?.arbitrate === 'function') fuseOut = mod.arbitrate(fuseInput)
+    }
+  } catch (e) {
+    warnings.push(`fuse.arbitrate 调用失败，回退最小 ReviewDocument 桩: ${errMsg(e)}`)
+    fuseOut = null
+  }
+  if (fuseOut) fuseStatus = 'ok'
+  else warnings.push('fuse 不可用：review.json 为最小桩（comments 只含 mechanical findings）')
+
+  const doc: ReviewDocument = fuseOut ? fuseOut.doc : fallbackDoc(bm, mech.findings, asOf)
+  const disagreement: DisagreementLike[] = fuseOut ? fuseOut.disagreement ?? [] : []
+  const unanchoredOut: ModelCandidate[] = fuseOut ? fuseOut.unanchored ?? unanchored : unanchored
+
+  writeJson(p.review, doc)
+  put('review.json')
+  const effective = replay(doc, [])
+  writeJson(p.effective, effective)
+  put('review.effective.json')
+  writeJson(p.disagreement, disagreement)
+  put('disagreement.json')
+  writeJson(p.unanchored, unanchoredOut)
+  put('unanchored.json')
+
+  // ---- 报告（report 模块；动态 import + 容错） ----
+  let md = ''
+  let html = ''
+  const reportCtx = {
+    quality: o.quality ?? null,
+    coverage,
+    mechanical: mech.coverage,
+    citationAudit: mech.citationAudit,
+    disagreement,
+    unanchored: unanchoredOut.length,
+    unfinishedChannels,
+    chapterCards: cards ? cards.chapterCards : null,
+    bookCard: cards ? cards.bookCard : null,
+    asOf: doc.asOf,
+    dataAsOf: doc.dataAsOf,
+    asOfStale: doc.asOfStale,
+    staleAtReview: doc.staleAtReview,
+    ...(kbRes ? { chainGaps: kbRes.chainGaps, claimsNotExtracted: kbRes.claimsNotExtracted } : {}),
+  }
+  try {
+    const rep = (await import('../report/index.ts')) as unknown as {
+      renderReport?: (d: unknown, c: unknown) => string
+      renderReportHtml?: (s: unknown, c: unknown) => string
+    }
+    if (typeof rep.renderReport === 'function') md = rep.renderReport(doc, reportCtx)
+    if (!md) md = minimalReportMd(doc)
+    if (typeof rep.renderReportHtml === 'function') html = rep.renderReportHtml(md, reportCtx)
+    if (!html) html = minimalReportHtml(md)
+  } catch (e) {
+    warnings.push(`report 渲染模块不可用，使用内置最小渲染: ${errMsg(e)}`)
+    md = minimalReportMd(doc)
+    html = minimalReportHtml(md)
+  }
+  writeText(p.reportMd, md)
+  writeText(p.reportHtml, html)
+  put('report.md')
+  put('report.html')
+
+  // ---- runtime.json ----
+  const rt = defaultRuntime(o.baseUrl, o.model)
+  rt.arm = arm
+  rt.precision = precision
+  rt.source = detectSource(o.baseUrl)
+  rt.contextBudget = ctxBudget ?? defaultContextBudget()
+  if (warnings.length > 0) rt.warnings = warnings.slice()
+  writeRuntime(outDir, rt)
+  put('runtime.json')
+
+  // ---- audit.json ----
+  const artifacts = hashArtifacts(outDir, [
+    'review.json',
+    'review.effective.json',
+    'report.md',
+    'report.html',
+    'disagreement.json',
+    'unanchored.json',
+    'runtime.json',
+    'bookmap.json',
+    'quality.json',
+    'mechanical-findings.json',
+    'citation-audit.json',
+    'coverage-mechanical.json',
+    'windows.json',
+    'coverage.json',
+    'claims.json',
+  ])
+  const calls: RunCalls = { baseCalls, retryCalls, rerunCalls: reruns(), hardCap, hitCap }
+  writeJson(p.audit, {
+    schema: 'bookreview/audit-run/1',
+    bookId: bm.bookId,
+    bookTitle: bm.title,
+    arm,
+    precision,
+    ...(o.scanOnly === true ? { scanOnly: true } : {}),
+    asOf,
+    chapters: bm.chapters?.length ?? 0,
+    windows: windows.length,
+    calls,
+    skipped,
+    ran,
+    fuse: fuseStatus,
+    unfinishedChannels,
+    artifacts,
+    warnings,
+  })
+  put('audit.json')
+
+  logger.info(`S7 done: arm=${arm} baseCalls=${baseCalls} retryCalls=${retryCalls} skipped ${skipped} / ran ${ran}`)
+
+  return {
+    outDir,
+    bookId: bm.bookId,
+    arm,
+    precision,
+    asOf,
+    calls,
+    skipped,
+    ran,
+    warnings,
+    written,
+    doc,
+    quality: o.quality ?? undefined,
+    coverage,
+    unanchored: unanchoredOut,
+    disagreement,
+    fuse: fuseStatus,
+    windows: windows.length,
+    chapters: bm.chapters?.length ?? 0,
+  }
+}
+
+function asOfStaleOf(asOf: string): boolean {
+  // asOf 距评审日（今天）> 90 天 → asOfStale（v1.7 §7.0）
+  const t = Date.parse(`${asOf}T00:00:00Z`)
+  const now = Date.parse(`${today()}T00:00:00Z`)
+  if (Number.isNaN(t) || Number.isNaN(now)) return false
+  return Math.abs(now - t) / 86400000 > 90
+}
+
+// ---------------------------------------------------------------- 对外入口
+
+/**
+ * 全链：parseDocument → assessQuality → buildBookmap → runStages。
+ * quality 不可接受 → 写 quality.json 后抛 BrError('QUALITY_GATE')。
+ */
+export async function runReview(opts: RunReviewOptions): Promise<ReviewRunResult> {
+  const parsed = await parseDocument(opts.docPath)
+  const quality = assessQuality(parsed)
+
+  // 目录先建好，quality.json / bookmap.json 即便 quality gate 不过也留档
+  const p = initRunDir(opts.outDir)
+  writeJson(p.quality, quality)
+  if (!quality.acceptable) {
+    throw new BrError(
+      'QUALITY_GATE',
+      `输入质检未过（garbledRate=${quality.garbledRate}, scannedRatio=${quality.scannedRatio}）：${quality.warnings.join('；') || '见 quality.json'}`,
+    )
+  }
+
+  const bm = buildBookmap(parsed, opts.bookId ? { bookId: opts.bookId } : {})
+  writeJson(p.bookmap, bm)
+
+  return await runStages(bm, { ...opts, quality })
+}
+
+/**
+ * 从内存 BookMap 直接进入阶段编排（测试注入用；不重跑 parseDocument）。
+ * 仍会写 bookmap.json / quality.json（quality 可传 null → 写 null）。
+ */
+export async function runReviewFromBookMap(bm: BookMap, opts: ReviewFromBmOptions): Promise<ReviewRunResult> {
+  const p = initRunDir(opts.outDir)
+  writeJson(p.quality, opts.quality ?? null)
+  writeJson(p.bookmap, bm)
+  return await runStages(bm, opts)
+}
+
+export { runPaths }

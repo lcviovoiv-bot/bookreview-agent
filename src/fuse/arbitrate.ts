@@ -1,0 +1,1102 @@
+/**
+ * src/fuse/arbitrate.ts —— 融合裁决主算法（B4-01，v1.7 §7.0 / §7.1 / §7.2 / §8B.6）。
+ *
+ * 输入（FuseInput）：bm / mechanical / kb / kbRisk / candidates / asOf / dataAsOf / staleAtReview /
+ *   asOfStale / citationAudit / coverage / bookTitle / bookId / unanchored。
+ *
+ * 步骤（S7 融合裁决）：
+ *   1. 归一化 + 锚点校验：机械 / 规则（G0）、K 命中（rule_k）；模型候选锚点校验失败 → unanchored（不进 comments）。
+ *   2. 同锚点聚类（cluster.ts）：blockId + 区间重叠 或 exact 相同 → 同簇；机械/规则与模型同锚点 → origin 'both'；
+ *      同簇既有 rule_k 又有长尾 / 语义 / G0 → rule_k 优先（其余被吸收为 evidence）。
+ *   3. G0 机械/规则直判：
+ *        - checkerId 'rules' → origin 'rule'；其它 checkerId → origin 'mechanical'；triage/severity/confidence 取 finding；
+ *        - 初始 triage=hint 且 ruleTag=banned_word_legit_quote → 禁用词合理引用行：B 类 confirm / pending / hint / MINOR / human；
+ *        - triage=error 且有确定性替换文本（newText ≠ old）→ A 类 auto + suggestedEdit（replace/insert/delete）；
+ *        - 无替换文本（机械核验的算错 / 编号落空 / 跨章矛盾 / 重复 / 题录配对等）或规则 hint → C 类 advice：
+ *          保留 finding 的 triage / severity，suggestedEdit null、advice = finding.message。
+ *          （依据 v1.7 §8「A 类·可自动」封闭清单不含机械核验；task-33 第 8 条「A 类（auto）必须有 suggestedEdit」。）
+ *   4. K 命中（kb rule_k）：origin 'rule_k'、confirmState 'pending'、triage 'suspected'、severity = min(MAJOR, kb.severity)、
+ *      confidence kb.confidence、category kb.category || 'compliance'、basis.pack = kb.basis（必带，透传）、actionPolicy 'confirm'、
+ *      ruleTag 透传；初始 hint 的禁用词合理引用行（ruleTag banned_word_legit_quote 且 kb.triage hint）triage 保持 'hint'、MINOR。
+ *   5. PROOF_BOOK 长尾候选（candidateType ∈ typo|collocation|punct_ctx|concept）：B 类 confirm / pending / suspected / ≤ MAJOR
+ *      （默认 MINOR；命中词表且影响语义 → MAJOR；一律不得 BLOCKER / CRITICAL）；命中词表 → origin 'rule' + certain，否则 model + single_pass。
+ *   6. 语义候选（verifier#1..#4 / debate / completeness / 通道）：
+ *        ≥3 路同锚点 + ≥1 路可复现证据 + 辩论存活 → triage 'error'、severity = 候选声称的最高级（BLOCKER / CRITICAL）、confidence 'multi_pass'；
+ *        2 路或单路带证据 + 辩论存活 → suspected / MAJOR / single_pass；
+ *        辩论未裁决 → suspected / MAJOR / human；辩论 rejected → 丢弃；
+ *        风格 / 可选改进（suggestedTriage hint 或 suggestedSeverity SUGGESTION）→ hint / SUGGESTION（advice）。
+ *        **声称 BLOCKER/CRITICAL 但支持路数 <3 或无可复现证据 → 降 suspected / MAJOR 并写 disagreement（outcome 'downgraded'）**；
+ *        达阈值且声称 BLOCKER/CRITICAL → disagreement 'upheld'；未裁决 → 'unadjudicated'。
+ *   7. risk 待核（kbRisk + 模型 risk 候选）→ actionPolicy 'risk' / triage 'risk' / severity 'SUGGESTION' / confidence 'human'；
+ *      无锚点 risk 用合法空 location（blockId ''、charStart 0、charEnd 0、空 quoteSelector）。
+ *   8. 每条 comment 的 location.book 用 anchors.makeBookLocation + verifyLocation 双检；不通过的不进 comments。
+ *   9. verdict / stats / 顶层字段 / schemaVersion（'bookreview/1.7'）→ ReviewDocument。
+ *
+ * 纯函数、确定性：同输入两次调用 canonical sha256 相同（无随机 id、无 Date.now；`at` 取 input.asOf）。
+ */
+import type {
+  Basis,
+  BookLocation,
+  BookMap,
+  Confidence,
+  ConfirmState,
+  Evidence,
+  Lane,
+  ModelCandidate,
+  Origin,
+  ReviewComment,
+  ReviewDocument,
+  Severity,
+  SourceInfo,
+  SuggestedEdit,
+  Triage,
+} from '../contracts.ts'
+import { SCHEMA_VERSION } from '../contracts.ts'
+import type { MechFinding } from '../mechanical/types.ts'
+import type { KbFinding } from '../mechanical/kb/types.ts'
+import { makeBookLocation, resolveQuote, verifyLocation } from '../structure/anchors.ts'
+import { makeCommentId } from '../util/ids.ts'
+import { shortHash } from '../util/hash.ts'
+import { clusterByAnchor } from './cluster.ts'
+import type { AnchorCluster, AnchorSpan } from './cluster.ts'
+import {
+  LONGTAIL_TYPES,
+  REF_LLM_TAG,
+  clampMaxSeverity,
+  isConfidenceValue,
+  isHintLegitQuote,
+  isLongtailCandidate,
+  isSeverityValue,
+  severityRank,
+  strongerSeverity,
+} from './matrix.ts'
+import { computeStats, computeVerdict } from './triage.ts'
+import type { DisagreementRecord, FuseInput, FuseOutput } from './types.ts'
+
+// ---------------------------------------------------------------- 小工具
+
+/** 与 config/constants.INTERNAL_TERMS 同口径 + 禁语：authorNote 里 0 次。 */
+const AUTHOR_NOTE_FORBIDDEN: readonly string[] = [
+  'BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION', 'rule_k', 'PROOF_BOOK',
+  'M-K1', 'M-K2', 'M-K3', 'M-K4', 'M-K5', 'M-K2N', 'PARSE_REF', 'FORMAT_SPEC',
+  'FAIL', 'verifier', 'confirmState', 'severityOverride', 'actionPolicy',
+  '已核实', '伪造', '不存在',
+]
+
+function oneLine(s: unknown): string {
+  return typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : ''
+}
+function clip(s: string, max: number): string {
+  if (s.length <= max) return s
+  return max <= 1 ? s.slice(0, max) : s.slice(0, max - 1) + '…'
+}
+function uniq<T>(arr: readonly T[]): T[] {
+  const out: T[] = []
+  const seen = new Set<T>()
+  for (const x of arr) {
+    if (seen.has(x)) continue
+    seen.add(x)
+    out.push(x)
+  }
+  return out
+}
+
+/** 块 id → 书中章号（`ch01.b001` → 1；`ch100` → 100；其它 → 0）。 */
+function chapterNoOf(blockId: string): number {
+  const m = /^ch0*(\d+)/i.exec(blockId ?? '')
+  if (!m) return 0
+  const n = Number.parseInt(m[1] ?? '', 10)
+  return Number.isFinite(n) ? n : 0
+}
+
+/** 模型候选的路径标签（`window:ch01-w01:verifier#1` → `verifier#1`；`channel:C3` → `C3`）。 */
+function pathLabel(path: string | undefined): string {
+  if (typeof path !== 'string' || path.length === 0) return 'unknown'
+  const i = path.lastIndexOf(':')
+  const tail = i >= 0 ? path.slice(i + 1) : path
+  return tail.length > 0 ? tail : 'unknown'
+}
+
+/** 模型候选的来源通道（`channel:C3` → 'C3'；`window:…:proof` → 'proof'；`window:…` → 'window'）。 */
+function channelOf(c: ModelCandidate): string | undefined {
+  if (typeof c.channel === 'string' && c.channel.length > 0) return c.channel
+  const p = typeof c.path === 'string' ? c.path : ''
+  if (p.startsWith('channel:')) return p.slice('channel:'.length) || undefined
+  if (p.startsWith('window:')) {
+    const parts = p.split(':')
+    const tail = parts[parts.length - 1] ?? ''
+    if (tail === 'proof' || tail === 'debate' || tail === 'completeness') return tail
+    return 'window'
+  }
+  return undefined
+}
+
+const ORIGIN_RANK: Record<Origin, number> = { rule: 0, mechanical: 1, rule_k: 2, model: 3, both: 4 }
+
+// ---------------------------------------------------------------- 锚点 / 位置
+
+/** 无锚点 risk 的合法占位 location（v1.7 §7.0：blockId ''、charStart 0、charEnd 0、空 quoteSelector）。 */
+function emptyBookLocation(): BookLocation {
+  return { chapterId: '', blockId: '', charStart: 0, charEnd: 0, quoteSelector: { exact: '', prefix: '', suffix: '' } }
+}
+
+/** 校验并生成 BookLocation（makeBookLocation + verifyLocation 双检）；失败返回 null。 */
+function locateAnchor(bm: BookMap, blockId: string, start: number, end: number): BookLocation | null {
+  if (typeof blockId !== 'string' || blockId.length === 0) return null
+  try {
+    const loc = makeBookLocation(bm, blockId, start, end)
+    return verifyLocation(bm, loc) ? loc : null
+  } catch {
+    return null
+  }
+}
+
+/** 模型候选锚点：优先用已回定位的 blockId + 偏移（且 slice === quote），否则用 resolveQuote 在块内回定位。 */
+function resolveCandidateAnchor(bm: BookMap, blockMap: Map<string, { text: string }>, c: ModelCandidate): AnchorSpan | null {
+  if (!c || typeof c !== 'object') return null
+  const blockId = c.blockId
+  if (typeof blockId !== 'string' || blockId.length === 0) return null
+  const b = blockMap.get(blockId)
+  if (!b) return null
+  const s = c.charStart
+  const e = c.charEnd
+  if (typeof s === 'number' && typeof e === 'number' && Number.isInteger(s) && Number.isInteger(e) && s >= 0 && e > s && e <= b.text.length) {
+    const quote = typeof c.quote === 'string' ? c.quote : ''
+    if (quote.length === 0 || b.text.slice(s, e) === quote) return { blockId, charStart: s, charEnd: e }
+  }
+  if (typeof c.quote === 'string' && c.quote.length > 0) {
+    const hit = resolveQuote(b.text, c.quote, undefined, undefined, typeof s === 'number' ? s : undefined)
+    if (hit && hit.end > hit.start) return { blockId, charStart: hit.start, charEnd: hit.end }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------- 证据 / 依据
+
+function validEvidenceList(list: unknown): Evidence[] {
+  if (!Array.isArray(list)) return []
+  const out: Evidence[] = []
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue
+    const r = e as Record<string, unknown>
+    const claim = typeof r.claim === 'string' ? r.claim : ''
+    const support = typeof r.support === 'string' ? r.support : ''
+    if (claim.length === 0 && support.length === 0) continue
+    out.push({ claim, support })
+  }
+  return out
+}
+
+function uniqByEvidence(list: readonly Evidence[]): Evidence[] {
+  const out: Evidence[] = []
+  const seen = new Set<string>()
+  for (const e of list) {
+    const k = `${e.claim}\u0000${e.support}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(e)
+  }
+  return out
+}
+
+function validSuggestedEdit(se: unknown): SuggestedEdit | null {
+  if (!se || typeof se !== 'object') return null
+  const r = se as Record<string, unknown>
+  if (r.kind !== 'replace' && r.kind !== 'insert' && r.kind !== 'delete') return null
+  if (typeof r.text !== 'string') return null
+  const out: SuggestedEdit = { kind: r.kind, text: r.text }
+  if (typeof r.note === 'string') out.note = r.note
+  return out
+}
+
+/** old → newText 的确定性替换：replace / insert / delete；无可用替换返回 null。 */
+function editFromNewText(old: string, newText: unknown): SuggestedEdit | null {
+  if (typeof newText !== 'string') return null
+  if (newText === old) return null
+  if (old.length === 0) return newText.length > 0 ? { kind: 'insert', text: newText } : null
+  if (newText.length === 0) return { kind: 'delete', text: '' }
+  return { kind: 'replace', text: newText }
+}
+
+/** 由 MechFinding 构造 basis（至少含 ruleId / lexiconEntry / ledgerRef / secondAnchor 之一）。 */
+function basisOfMech(f: MechFinding): Basis {
+  const b: Basis = {}
+  const ruleId = f.ruleId ?? (f.checkerId !== 'rules' ? `C-${f.checkerId}` : undefined)
+  if (ruleId) b.ruleId = ruleId
+  const detail = (f.detail ?? {}) as Record<string, unknown>
+  const lex = detail.lexiconEntry ?? detail.word
+  if (typeof lex === 'string' && lex.length > 0) b.lexiconEntry = lex
+  if (typeof f.basisRef === 'string' && f.basisRef.length > 0) {
+    if (f.basisRef.startsWith('ledger:')) b.ledgerRef = f.basisRef
+    else if (!b.ruleId) b.ruleId = f.basisRef
+  }
+  if (f.secondAnchor && typeof f.secondAnchor.blockId === 'string' && typeof f.secondAnchor.exact === 'string') {
+    b.secondAnchor = { blockId: f.secondAnchor.blockId, exact: f.secondAnchor.exact }
+  }
+  return b
+}
+
+function evidenceOfMech(f: MechFinding): Evidence[] {
+  const claim = oneLine(f.message)
+  if (!claim) return []
+  return [{ claim, support: String(f.basisRef ?? f.ruleId ?? f.checkerId) }]
+}
+
+// ---------------------------------------------------------------- authorNote（面向作者，≤120 字、无内部术语 / 禁语）
+
+const AUTHOR_SEVERITY_LABEL: Record<Severity, string> = {
+  BLOCKER: '必须修改（影响出版）',
+  CRITICAL: '必须修改',
+  MAJOR: '建议修改',
+  MINOR: '可改可不改',
+  SUGGESTION: '可选优化',
+}
+
+const AUTHOR_NOTE_MAX = 120
+
+function authorNoteHasForbidden(text: string): boolean {
+  for (const t of AUTHOR_NOTE_FORBIDDEN) if (text.includes(t)) return true
+  return false
+}
+
+/** 清洗一段面向作者的文字：折叠空白 + 中性化禁语 + 去内部术语。 */
+function cleanAuthorText(text: string): string {
+  let out = oneLine(text)
+  if (!out) return ''
+  out = out
+    .split('已核实').join('已比对')
+    .split('伪造').join('存疑')
+    .split('不存在').join('未找到')
+  for (const t of AUTHOR_NOTE_FORBIDDEN) {
+    if (out.includes(t)) out = out.split(t).join('')
+  }
+  return oneLine(out)
+}
+
+export interface AuthorNoteSource {
+  severity: Severity
+  summary: string
+  suggestedEdit: SuggestedEdit | null
+  advice?: string | null
+  authorNote?: string | null
+}
+
+/**
+ * authorNote 兜底：模型给的合规稿优先，否则程序模板（模板保证非空、≤120 字、0 内部术语 / 禁语）。
+ */
+export function buildAuthorNote(src: AuthorNoteSource): string {
+  const given = typeof src.authorNote === 'string' ? oneLine(src.authorNote) : ''
+  if (given.length >= 4 && given.length <= AUTHOR_NOTE_MAX && !authorNoteHasForbidden(given)) return given
+
+  const label = `【${AUTHOR_SEVERITY_LABEL[src.severity] ?? '请核对'}】`
+  const sum = clip(cleanAuthorText(src.summary) || '请核对相关表述', 60)
+  let action = '请按意见核对修改。'
+  const se = src.suggestedEdit
+  if (se && se.kind === 'replace' && se.text) action = `建议改为「${clip(cleanAuthorText(se.text), 24)}」。`
+  else if (se && se.kind === 'delete') action = '建议酌删。'
+  else if (se && se.kind === 'insert') action = '建议酌补。'
+  else if (src.advice) {
+    const adv = clip(cleanAuthorText(src.advice), 40)
+    if (adv && adv !== sum) action = adv
+  }
+  const room = Math.max(12, AUTHOR_NOTE_MAX - label.length - action.length)
+  const text = `${label}${clip(sum, room)}${action}`
+  const cleaned = cleanAuthorText(text)
+  return cleaned.length > AUTHOR_NOTE_MAX ? cleaned.slice(0, AUTHOR_NOTE_MAX - 1) + '…' : cleaned
+}
+
+// ---------------------------------------------------------------- 草稿 → ReviewComment
+
+interface CommentDraft {
+  /** 锚点（null = 无锚点 risk 的合法空 location） */
+  anchor: AnchorSpan | null
+  origin: Origin
+  lane: Lane
+  triage: Triage
+  severity: Severity
+  category: string
+  confidence: Confidence
+  summary: string
+  bodyMarkdown: string
+  evidence: Evidence[]
+  basis: Basis
+  suggestedEdit: SuggestedEdit | null
+  advice: string | null
+  actionPolicy: ReviewComment['actionPolicy']
+  confirmState?: ConfirmState
+  ruleTag?: string
+  authorNote?: string | null
+  relatedCommentIds: string[]
+  source: SourceInfo
+}
+
+interface BuiltComment {
+  comment: ReviewComment
+  unanchoredRisk: boolean
+}
+
+function buildComment(draft: CommentDraft, bm: BookMap, taken: Set<string>): BuiltComment | null {
+  let book: BookLocation
+  let unanchoredRisk = false
+  if (draft.anchor) {
+    const loc = locateAnchor(bm, draft.anchor.blockId, draft.anchor.charStart, draft.anchor.charEnd)
+    if (!loc) return null
+    book = loc
+  } else {
+    if (draft.actionPolicy !== 'risk') return null
+    book = emptyBookLocation()
+    unanchoredRisk = true
+  }
+
+  const chapterNo = chapterNoOf(book.blockId)
+  const seed = `${book.blockId}|${book.charStart}|${book.charEnd}|${draft.origin}|${draft.category}|${draft.ruleTag ?? ''}|${draft.summary}`
+  const commentId = makeCommentId(seed, chapterNo, taken)
+
+  const authorNote = buildAuthorNote({
+    severity: draft.severity,
+    summary: draft.summary,
+    suggestedEdit: draft.suggestedEdit,
+    advice: draft.advice,
+    authorNote: draft.authorNote ?? null,
+  })
+
+  const comment: ReviewComment = {
+    commentId,
+    origin: draft.origin,
+    lane: draft.lane,
+    triage: draft.triage,
+    severity: draft.severity,
+    category: draft.category || 'style',
+    confidence: draft.confidence,
+    summary: draft.summary,
+    bodyMarkdown: draft.bodyMarkdown,
+    location: { book },
+    evidence: draft.evidence,
+    basis: draft.basis,
+    suggestedEdit: draft.suggestedEdit,
+    advice: draft.advice,
+    actionPolicy: draft.actionPolicy,
+    editorState: 'open',
+    severityOverride: null,
+    severityOverrideReason: null,
+    authorNote,
+    relatedCommentIds: draft.relatedCommentIds,
+    source: draft.source,
+  }
+  if (draft.confirmState !== undefined) comment.confirmState = draft.confirmState
+  if (draft.ruleTag !== undefined) comment.ruleTag = draft.ruleTag
+  return { comment, unanchoredRisk }
+}
+
+// ---------------------------------------------------------------- 单元（聚类输入）
+
+type UnitKind = 'g0' | 'k' | 'model' | 'krisk' | 'mrisk' | 'cite'
+
+interface Unit extends AnchorSpan {
+  kind: UnitKind
+  g0?: MechFinding
+  k?: KbFinding
+  model?: ModelCandidate
+}
+
+// ---------------------------------------------------------------- G0：机械 / 规则直判
+
+interface G0Plan extends CommentDraft {
+  primaryFinding: MechFinding
+  origin: Origin
+}
+
+/** 含 llm 字段的题录判定（detail.provenance === 'llm' / detail.fieldsProvenance 任一 llm / ruleTag ref_llm / gbt7714_hard）。 */
+function isLlmRefFinding(f: MechFinding): boolean {
+  if (f.ruleTag === REF_LLM_TAG || f.ruleTag === 'gbt7714_hard') return true
+  const d = (f.detail ?? {}) as Record<string, unknown>
+  if (d.provenance === 'llm') return true
+  const fp = d.fieldsProvenance
+  if (fp && typeof fp === 'object') {
+    for (const v of Object.values(fp as Record<string, unknown>)) if (v === 'llm') return true
+  }
+  return false
+}
+
+function planG0(f: MechFinding): G0Plan {
+  const origin: 'rule' | 'mechanical' = f.checkerId === 'rules' ? 'rule' : 'mechanical'
+  const triage: Triage = f.triage === 'error' || f.triage === 'suspected' || f.triage === 'hint' || f.triage === 'risk' ? f.triage : 'error'
+  const severity: Severity = isSeverityValue(f.severity) ? f.severity : 'MINOR'
+  const confidence: Confidence = isConfidenceValue(f.confidence) ? f.confidence : 'certain'
+  const ruleTag = f.ruleTag
+  const summary = oneLine(f.message) || `${f.ruleId ?? f.checkerId} 命中`
+  const basis = basisOfMech(f)
+  const evidence = evidenceOfMech(f)
+  const edit = editFromNewText(f.old ?? '', f.newText)
+  const anchor: AnchorSpan = { blockId: f.blockId, charStart: f.charStart, charEnd: f.charEnd }
+  const source: SourceInfo = { passes: 1, agreed: 1, channel: origin === 'rule' ? 'rule' : 'mechanical' }
+
+  // 1) 禁用词合理引用行（ruleTag banned_word_legit_quote 且初始 hint）→ B 类 confirm / pending / hint / MINOR / human
+  if (isHintLegitQuote({ ruleTag, triage })) {
+    const draft: G0Plan = {
+      anchor,
+      origin,
+      lane: 'proofreading',
+      triage: 'hint',
+      severity: 'MINOR',
+      category: f.category || 'compliance',
+      confidence: 'human',
+      summary,
+      bodyMarkdown: `${summary}\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。`,
+      evidence,
+      basis,
+      suggestedEdit: null,
+      advice: null,
+      actionPolicy: 'confirm',
+      confirmState: 'pending',
+      ruleTag: ruleTag ?? 'banned_word_legit_quote',
+      relatedCommentIds: [],
+      source,
+      primaryFinding: f,
+    }
+    return draft
+  }
+
+  // 2) 含 llm 字段的题录（detail.provenance === 'llm' 或 ruleTag === 'ref_llm' / 'gbt7714_hard'）→ B 类 confirm / pending / suspected / MAJOR
+  if (isLlmRefFinding(f)) {
+    const draft: G0Plan = {
+      anchor,
+      origin,
+      lane: 'proofreading',
+      triage: 'suspected',
+      severity: 'MAJOR',
+      category: f.category || 'citation',
+      confidence: 'single_pass',
+      summary,
+      bodyMarkdown: `${summary}\n\n题录字段含模型抽取结果，须编辑逐条确认后采用。`,
+      evidence,
+      basis,
+      suggestedEdit: edit,
+      advice: edit ? null : oneLine(f.message) || summary,
+      actionPolicy: 'confirm',
+      confirmState: 'pending',
+      relatedCommentIds: [],
+      source,
+      primaryFinding: f,
+    }
+    draft.ruleTag = ruleTag ?? REF_LLM_TAG
+    return draft
+  }
+
+  // 3) 规则 / 机械确定错且带确定性替换文本 → A 类 auto（必须有 suggestedEdit）
+  if (triage === 'error' && edit) {
+    const draft: G0Plan = {
+      anchor,
+      origin,
+      lane: 'proofreading',
+      triage: 'error',
+      severity,
+      category: f.category || 'typo',
+      confidence,
+      summary,
+      bodyMarkdown: `${summary}${edit.kind === 'replace' ? `\n\n建议改为「${edit.text}」。` : edit.kind === 'delete' ? '\n\n建议删除。' : `\n\n建议补入「${edit.text}」。`}`,
+      evidence,
+      basis,
+      suggestedEdit: edit,
+      advice: null,
+      actionPolicy: 'auto',
+      relatedCommentIds: [],
+      source,
+      primaryFinding: f,
+    }
+    if (ruleTag !== undefined) draft.ruleTag = ruleTag
+    return draft
+  }
+
+  // 3) 其余（机械核验无替换文本 / 规则 hint）→ C 类 advice：保留 triage / severity，只给方向
+  const draft: G0Plan = {
+    anchor,
+    origin,
+    lane: 'proofreading',
+    triage,
+    severity,
+    category: f.category || 'style',
+    confidence,
+    summary,
+    bodyMarkdown: summary,
+    evidence,
+    basis,
+    suggestedEdit: null,
+    advice: oneLine(f.message) || summary,
+    actionPolicy: 'advice',
+    relatedCommentIds: [],
+    source,
+    primaryFinding: f,
+  }
+  if (ruleTag !== undefined) draft.ruleTag = ruleTag
+  return draft
+}
+
+/** 同簇多条 G0：取最强 severity 者为主（同级 rule 优先、再按 ruleId / checkerId 字典序），合并 evidence。 */
+function mergeG0Plans(plans: G0Plan[]): G0Plan {
+  const sorted = plans.slice().sort((a, b) => {
+    const sa = severityRank(a.severity) - severityRank(b.severity)
+    if (sa !== 0) return sa
+    const oa = ORIGIN_RANK[a.origin] - ORIGIN_RANK[b.origin]
+    if (oa !== 0) return oa
+    const ra = a.primaryFinding.ruleId ?? a.primaryFinding.checkerId
+    const rb = b.primaryFinding.ruleId ?? b.primaryFinding.checkerId
+    return ra < rb ? -1 : ra > rb ? 1 : 0
+  })
+  const primary = sorted[0]!
+  if (sorted.length === 1) return primary
+  let severity = primary.severity
+  for (const p of sorted) severity = strongerSeverity(severity, p.severity)
+  const evidence: Evidence[] = []
+  for (const p of sorted) evidence.push(...p.evidence)
+  const bodyParts = uniq(sorted.map(p => p.bodyMarkdown).filter(s => s.length > 0))
+  return { ...primary, severity, evidence: uniqByEvidence(evidence), bodyMarkdown: bodyParts.join('\n\n') }
+}
+
+// ---------------------------------------------------------------- K 命中（rule_k）
+
+function planK(kb: KbFinding): CommentDraft {
+  // KbTriage 只有 'suspected' | 'risk'；hint 行的 rule_k 禁用词合理引用行（若上游给出）也按 hint 行口径处理
+  const hintRow = kb.ruleTag === 'banned_word_legit_quote' && (kb as { triage?: string }).triage === 'hint'
+  const triage: Triage = hintRow ? 'hint' : 'suspected'
+  const rawSev: Severity = isSeverityValue(kb.severity) ? kb.severity : 'MAJOR'
+  const severity: Severity = hintRow ? 'MINOR' : clampMaxSeverity(rawSev, 'MAJOR')
+  const confidence: Confidence = isConfidenceValue(kb.confidence) ? kb.confidence : 'certain'
+  const summary = oneLine(kb.message) || '知识包字面命中'
+  const evidence: Evidence[] = [{ claim: summary, support: kb.basis?.refText || kb.basis?.entryId || kb.packId || 'pack' }]
+  const edit = hintRow ? null : editFromNewText(kb.old ?? '', kb.newText)
+  const body = `${summary}${kb.note ? `\n\n${kb.note}` : ''}\n\n知识包条目：${kb.basis?.refText ?? ''}（${kb.basis?.packId ?? ''} ${kb.basis?.packVersion ?? ''} / ${kb.basis?.entryId ?? ''}）`
+  const draft: CommentDraft = {
+    anchor: kb.blockId ? { blockId: kb.blockId, charStart: kb.charStart, charEnd: kb.charEnd } : null,
+    origin: 'rule_k',
+    lane: 'proofreading',
+    triage,
+    severity,
+    category: kb.category || 'compliance',
+    confidence,
+    summary,
+    bodyMarkdown: body,
+    evidence,
+    basis: { pack: { ...kb.basis } },
+    suggestedEdit: edit,
+    advice: null,
+    actionPolicy: 'confirm',
+    confirmState: 'pending',
+    relatedCommentIds: [],
+    source: { passes: 1, agreed: 1, channel: 'kb' },
+  }
+  if (kb.ruleTag !== undefined) draft.ruleTag = kb.ruleTag
+  return draft
+}
+
+// ---------------------------------------------------------------- 模型候选
+
+const LONGTAIL_CATEGORY: Record<string, string> = {
+  typo: 'typo',
+  collocation: 'typo',
+  punct_ctx: 'punctuation',
+  concept: 'style',
+}
+
+function candidateEvidence(c: ModelCandidate): Evidence[] {
+  const ev = validEvidenceList(c.evidence)
+  if (ev.length > 0) return ev
+  const sum = oneLine(c.summary)
+  if (sum || c.quote) return [{ claim: sum || '原文引文', support: typeof c.quote === 'string' ? c.quote : '' }]
+  return []
+}
+
+/** 长尾候选是否「命中词表 / 规范表」（LLM 召回 + 词表确认）。 */
+function longtailHitsWordlist(c: ModelCandidate): boolean {
+  const b = c.basis
+  if (b && typeof b.lexiconEntry === 'string' && b.lexiconEntry.trim().length > 0) return true
+  if (c.ruleTag === 'wordlist' || c.ruleTag === 'lexicon_hit') return true
+  for (const e of c.evidence ?? []) {
+    const t = `${e?.claim ?? ''} ${e?.support ?? ''}`
+    if (/词表|规范表|lexicon/i.test(t)) return true
+  }
+  return false
+}
+
+/** 命中的长尾候选是否「影响语义」（简单化：score ≥ 0.85，或声称 MAJOR，或 evidence 提及语义影响）。 */
+function longtailAffectsSemantics(c: ModelCandidate): boolean {
+  if (typeof c.score === 'number' && Number.isFinite(c.score)) return c.score >= 0.85
+  if (c.suggestedSeverity === 'MAJOR') return true
+  for (const e of c.evidence ?? []) {
+    if (/影响语义|语义|歧义|误读|影响理解/.test(`${e?.claim ?? ''} ${e?.support ?? ''}`)) return true
+  }
+  return false
+}
+
+function planLongtail(c: ModelCandidate): CommentDraft {
+  const type = typeof c.candidateType === 'string' && c.candidateType.length > 0 ? c.candidateType : 'typo'
+  const hit = longtailHitsWordlist(c)
+  const origin: Origin = hit ? 'rule' : 'model'
+  const confidence: Confidence = hit ? 'certain' : 'single_pass'
+  const severity: Severity = hit && longtailAffectsSemantics(c) ? 'MAJOR' : 'MINOR'
+  // basis：去 pack（长尾候选不是 K 包依据），至少带 ruleId = PROOF_BOOK:<type>
+  const b: Basis = { ...(c.basis ?? {}) }
+  delete b.pack
+  if (!b.ruleId) b.ruleId = `PROOF_BOOK:${type}`
+  const summary = oneLine(c.summary) || `疑似${LONGTAIL_CATEGORY[type] ?? '用词'}问题`
+  const draft: CommentDraft = {
+    anchor: null, // 由调用方填簇锚点
+    origin,
+    lane: 'proofreading',
+    triage: 'suspected',
+    severity,
+    category: c.category || LONGTAIL_CATEGORY[type] || 'typo',
+    confidence,
+    summary,
+    bodyMarkdown: typeof c.bodyMarkdown === 'string' && c.bodyMarkdown.trim().length > 0 ? c.bodyMarkdown : summary,
+    evidence: candidateEvidence(c),
+    basis: b,
+    suggestedEdit: validSuggestedEdit(c.suggestedEdit),
+    advice: null,
+    actionPolicy: 'confirm',
+    confirmState: 'pending',
+    relatedCommentIds: [],
+    source: { passes: 1, agreed: 1, channel: channelOf(c) ?? 'proof' },
+  }
+  if (typeof c.ruleTag === 'string' && c.ruleTag.length > 0) draft.ruleTag = c.ruleTag
+  return draft
+}
+
+interface ModelPlan extends CommentDraft {
+  kind: 'longtail' | 'semantic' | 'advice'
+  pathsYes: string[]
+  pathsNo: string[]
+  disagreementOutcome?: 'upheld' | 'downgraded' | 'unadjudicated'
+}
+
+/** 模型候选簇（同锚点）→ 裁决草稿；辩论 rejected → null（丢弃）。 */
+function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPlan | null {
+  if (models.length === 0) return null
+
+  // —— 长尾候选：B 类 confirm（同簇多条取首条为主，合并 evidence）
+  const longtails = models.filter(c => isLongtailCandidate(c))
+  if (longtails.length > 0) {
+    const base = planLongtail(longtails[0]!)
+    const ev: Evidence[] = []
+    for (const c of models) ev.push(...candidateEvidence(c))
+    const related = models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : []))
+    return {
+      ...base,
+      anchor: { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd },
+      evidence: uniqByEvidence(ev),
+      relatedCommentIds: uniq(related),
+      kind: 'longtail',
+      pathsYes: uniq(models.map(c => pathLabel(c.path))),
+      pathsNo: [],
+    }
+  }
+
+  // —— 语义 / 风格候选：辩论 rejected → 丢弃
+  if (models.some(c => c.debate === 'rejected')) return null
+
+  const labels = uniq(models.map(c => pathLabel(c.path)))
+  const reproducible = models.some(c => c.reproducibleEvidence === true)
+  const unadjudicated = models.some(c => c.debate === 'unadjudicated')
+  const adviceOnly = models.every(c => c.suggestedTriage === 'hint' || c.suggestedSeverity === 'SUGGESTION')
+  const claimedSevere = models.some(c => c.suggestedSeverity === 'BLOCKER' || c.suggestedSeverity === 'CRITICAL')
+
+  const sorted = models.slice().sort((a, b) => {
+    const sa = severityRank(isSeverityValue(a.suggestedSeverity) ? a.suggestedSeverity : 'MAJOR')
+    const sb = severityRank(isSeverityValue(b.suggestedSeverity) ? b.suggestedSeverity : 'MAJOR')
+    if (sa !== sb) return sa - sb
+    return pathLabel(a.path) < pathLabel(b.path) ? -1 : pathLabel(a.path) > pathLabel(b.path) ? 1 : 0
+  })
+  const primary = sorted[0]!
+  const strongestClaim: Severity = isSeverityValue(primary.suggestedSeverity) ? primary.suggestedSeverity : 'MAJOR'
+
+  const ev: Evidence[] = []
+  for (const c of models) ev.push(...candidateEvidence(c))
+  const evidence = uniqByEvidence(ev)
+  const bodies = uniq(models.map(c => (typeof c.bodyMarkdown === 'string' ? c.bodyMarkdown.trim() : '')).filter(s => s.length > 0))
+  const summary = oneLine(primary.summary) || clip(oneLine(primary.bodyMarkdown), 120) || '语义问题候选'
+  const bodyMarkdown = bodies.length > 0 ? bodies.join('\n\n') : summary
+  const adviceText = oneLine(primary.advice) || summary
+  const related = models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : []))
+  const ch = channelOf(primary)
+  const source: SourceInfo = {
+    passes: labels.length,
+    agreed: labels.length,
+    debate: unadjudicated ? 'unadjudicated' : 'upheld',
+    ...(ch ? { channel: ch } : {}),
+  }
+  const base = {
+    anchor: { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd },
+    origin: 'model' as Origin,
+    lane: 'review' as Lane,
+    category: primary.category || 'logic',
+    summary,
+    bodyMarkdown,
+    evidence,
+    basis: primary.basis && typeof primary.basis === 'object' ? { ...primary.basis } : {},
+    suggestedEdit: null,
+    advice: adviceText,
+    relatedCommentIds: uniq(related),
+    source,
+    kind: (adviceOnly ? 'advice' : 'semantic') as ModelPlan['kind'],
+    pathsYes: labels,
+    pathsNo: [] as string[],
+  }
+
+  if (adviceOnly) {
+    return { ...base, triage: 'hint', severity: 'SUGGESTION', confidence: 'single_pass', actionPolicy: 'advice' }
+  }
+  if (unadjudicated) {
+    return {
+      ...base,
+      triage: 'suspected',
+      severity: 'MAJOR',
+      confidence: 'human',
+      actionPolicy: 'advice',
+      disagreementOutcome: 'unadjudicated',
+    }
+  }
+  if (labels.length >= 3 && reproducible) {
+    const plan: ModelPlan = { ...base, triage: 'error', severity: strongestClaim, confidence: 'multi_pass', actionPolicy: 'advice' }
+    if (claimedSevere) plan.disagreementOutcome = 'upheld'
+    return plan
+  }
+  const plan: ModelPlan = { ...base, triage: 'suspected', severity: 'MAJOR', confidence: 'single_pass', actionPolicy: 'advice' }
+  if (claimedSevere) plan.disagreementOutcome = 'downgraded'
+  return plan
+}
+
+// ---------------------------------------------------------------- risk 待核
+
+function planKbRisk(kb: KbFinding, anchor: AnchorSpan | null): CommentDraft {
+  const summary = oneLine(kb.message) || '知识包待核提示'
+  const basis: Basis = kb.basis ? { pack: { ...kb.basis } } : {}
+  return {
+    anchor,
+    origin: 'model',
+    lane: 'review',
+    triage: 'risk',
+    severity: 'SUGGESTION',
+    category: kb.category || 'compliance',
+    confidence: 'human',
+    summary,
+    bodyMarkdown: `${summary}${kb.note ? `\n\n${kb.note}` : ''}`,
+    evidence: [{ claim: summary, support: kb.basis?.refText || kb.basis?.entryId || kb.packId || 'pack' }],
+    basis,
+    suggestedEdit: null,
+    advice: kb.note || summary,
+    actionPolicy: 'risk',
+    relatedCommentIds: [],
+    source: { passes: 0, agreed: 0, channel: 'kb' },
+  }
+}
+
+function planModelRisk(c: ModelCandidate, anchor: AnchorSpan | null): CommentDraft {
+  const summary = oneLine(c.summary) || '待核候选'
+  const ch = channelOf(c)
+  return {
+    anchor,
+    origin: 'model',
+    lane: 'review',
+    triage: 'risk',
+    severity: 'SUGGESTION',
+    category: c.category || 'compliance',
+    confidence: 'human',
+    summary,
+    bodyMarkdown: typeof c.bodyMarkdown === 'string' && c.bodyMarkdown.trim().length > 0 ? c.bodyMarkdown : summary,
+    evidence: candidateEvidence(c),
+    basis: c.basis && typeof c.basis === 'object' ? { ...c.basis } : {},
+    suggestedEdit: null,
+    advice: oneLine(c.advice) || summary,
+    actionPolicy: 'risk',
+    relatedCommentIds: [],
+    source: { passes: 1, agreed: 1, ...(ch ? { channel: ch } : {}) },
+  }
+}
+
+// ---------------------------------------------------------------- disagreement
+
+function anchorKey(a: AnchorSpan): string {
+  return `${a.blockId}:${a.charStart}-${a.charEnd}`
+}
+
+function pushDisagreement(
+  md: { disagreementOutcome?: 'upheld' | 'downgraded' | 'unadjudicated'; pathsYes: string[]; pathsNo: string[] },
+  cl: { blockId: string; charStart: number; charEnd: number },
+  at: string,
+  taken: Set<string>,
+  out: DisagreementRecord[],
+  commentId?: string,
+): DisagreementRecord | null {
+  if (!md.disagreementOutcome) return null
+  const anchor = anchorKey({ blockId: cl.blockId, charStart: cl.charStart, charEnd: cl.charEnd })
+  const seed = `${anchor}|${md.disagreementOutcome}|${md.pathsYes.join('+')}|${md.pathsNo.join('+')}`
+  let id = `dg-${shortHash(seed, 8)}`
+  let n = 0
+  while (taken.has(id)) {
+    n += 1
+    id = `dg-${shortHash(`${seed}|${n}`, 8)}`
+  }
+  taken.add(id)
+  const rec: DisagreementRecord = {
+    disagreementId: id,
+    anchor,
+    pathsYes: md.pathsYes.slice(),
+    pathsNo: md.pathsNo.slice(),
+    outcome: md.disagreementOutcome,
+    at,
+  }
+  if (commentId) rec.commentId = commentId
+  out.push(rec)
+  return rec
+}
+
+// ---------------------------------------------------------------- 仲裁（主入口）
+
+interface Ctx {
+  bm: BookMap
+  blockMap: Map<string, { text: string }>
+  blockIndex: Map<string, number>
+  taken: Set<string>
+  dgTaken: Set<string>
+  disagreement: DisagreementRecord[]
+  at: string
+}
+
+/** risk 簇 → 草稿列表（主风险取首条，其余合并 evidence）。 */
+function buildRiskDrafts(risks: Unit[], anchor: AnchorSpan | null): CommentDraft[] {
+  const drafts: CommentDraft[] = []
+  if (risks.length === 0) return drafts
+  const first = risks[0]!
+  let plan: CommentDraft | null = null
+  if (first.kind === 'krisk' && first.k) plan = planKbRisk(first.k, anchor)
+  else if ((first.kind === 'mrisk' || first.kind === 'cite') && first.model) plan = planModelRisk(first.model, anchor)
+  if (!plan) return drafts
+  const extraEv: Evidence[] = []
+  for (const other of risks.slice(1)) {
+    if (other.kind === 'krisk' && other.k) extraEv.push(...planKbRisk(other.k, anchor).evidence)
+    else if ((other.kind === 'mrisk' || other.kind === 'cite') && other.model) extraEv.push(...candidateEvidence(other.model))
+  }
+  if (extraEv.length > 0) plan.evidence = uniqByEvidence([...plan.evidence, ...extraEv])
+  drafts.push(plan)
+  return drafts
+}
+
+/**
+ * 融合裁决：FuseInput → FuseOutput（ReviewDocument + disagreement 记录 + unanchored 候选）。
+ * 纯函数、确定性。
+ */
+export function arbitrate(input: FuseInput): FuseOutput {
+  const bm = input.bm
+  const blocks = Array.isArray(bm?.blocks) ? bm.blocks : []
+  const blockMap = new Map<string, { text: string }>()
+  for (const b of blocks) {
+    if (b && typeof b.blockId === 'string' && !blockMap.has(b.blockId)) {
+      blockMap.set(b.blockId, { text: typeof b.text === 'string' ? b.text : '' })
+    }
+  }
+  const blockIndex = new Map<string, number>()
+  blocks.forEach((b, i) => {
+    if (b && typeof b.blockId === 'string' && !blockIndex.has(b.blockId)) blockIndex.set(b.blockId, i)
+  })
+
+  const ctx: Ctx = {
+    bm,
+    blockMap,
+    blockIndex,
+    taken: new Set<string>(),
+    dgTaken: new Set<string>(),
+    disagreement: [],
+    at: typeof input.asOf === 'string' ? input.asOf : '',
+  }
+  const units: Unit[] = []
+  const unanchored: ModelCandidate[] = [...(input.unanchored ?? [])]
+  const built: BuiltComment[] = []
+
+  // ---- 1) 机械 / 规则（G0）
+  for (const f of input.mechanical ?? []) {
+    if (!f || typeof f.blockId !== 'string' || f.blockId.length === 0) continue
+    const block = blockMap.get(f.blockId)
+    if (!block) continue
+    if (!Number.isInteger(f.charStart) || !Number.isInteger(f.charEnd)) continue
+    if (f.charStart < 0 || f.charEnd > block.text.length || f.charEnd <= f.charStart) continue
+    if (block.text.slice(f.charStart, f.charEnd) !== f.old) continue
+    units.push({ kind: 'g0', blockId: f.blockId, charStart: f.charStart, charEnd: f.charEnd, g0: f })
+  }
+
+  // ---- 2) K 命中（rule_k）
+  for (const kb of input.kb ?? []) {
+    if (!kb || kb.origin !== 'rule_k') continue
+    if (typeof kb.blockId !== 'string' || kb.blockId.length === 0) continue
+    const block = blockMap.get(kb.blockId)
+    if (!block) continue
+    if (!Number.isInteger(kb.charStart) || !Number.isInteger(kb.charEnd)) continue
+    if (kb.charStart < 0 || kb.charEnd > block.text.length || kb.charEnd <= kb.charStart) continue
+    if (block.text.slice(kb.charStart, kb.charEnd) !== kb.old) continue
+    units.push({ kind: 'k', blockId: kb.blockId, charStart: kb.charStart, charEnd: kb.charEnd, k: kb })
+  }
+
+  // ---- 3) 模型候选（锚点校验失败 → unanchored）
+  for (const c of input.candidates ?? []) {
+    if (!c || typeof c !== 'object') continue
+    const anchor = resolveCandidateAnchor(bm, blockMap, c)
+    if (!anchor || !locateAnchor(bm, anchor.blockId, anchor.charStart, anchor.charEnd)) {
+      unanchored.push(c)
+      continue
+    }
+    const kind: UnitKind = c.candidateType === 'cite_suspect' ? 'cite' : c.suggestedTriage === 'risk' ? 'mrisk' : 'model'
+    units.push({ kind, ...anchor, model: c })
+  }
+
+  // ---- 4) kbRisk（risk 待核；允许无锚点 blockId ''）
+  for (const kb of input.kbRisk ?? []) {
+    if (!kb) continue
+    if (typeof kb.blockId === 'string' && kb.blockId.length > 0) {
+      const block = blockMap.get(kb.blockId)
+      if (block && Number.isInteger(kb.charStart) && Number.isInteger(kb.charEnd) && kb.charStart >= 0 && kb.charEnd > kb.charStart && kb.charEnd <= block.text.length && block.text.slice(kb.charStart, kb.charEnd) === kb.old) {
+        units.push({ kind: 'krisk', blockId: kb.blockId, charStart: kb.charStart, charEnd: kb.charEnd, k: kb })
+        continue
+      }
+    }
+    // 无锚点（或锚点不合法）risk：合法空 location，不参与聚类
+    units.push({ kind: 'krisk', blockId: '', charStart: 0, charEnd: 0, k: kb })
+  }
+
+  // ---- 5) 聚类（blockId + 区间重叠 或 exact 相同 → 同簇；空锚点 risk 各自成簇）
+  const clusterable = units.filter(u => u.blockId.length > 0)
+  const floating = units.filter(u => u.blockId.length === 0)
+  const clusters: AnchorCluster<Unit>[] = clusterByAnchor(clusterable, (blockId, s, e) => blockMap.get(blockId)?.text.slice(s, e))
+  for (const u of floating) clusters.push({ blockId: '', charStart: 0, charEnd: 0, items: [u] })
+
+  // ---- 6) 逐簇裁决
+  for (const cl of clusters) {
+    const items = cl.items
+    const ks = items.filter(u => u.kind === 'k' && u.k)
+    const g0s = items.filter(u => u.kind === 'g0' && u.g0)
+    const models = items.filter(u => u.kind === 'model' && u.model).map(u => u.model!)
+    const risks = items.filter(u => u.kind === 'krisk' || u.kind === 'mrisk' || u.kind === 'cite')
+    const clAnchor: AnchorSpan = { blockId: cl.blockId, charStart: cl.charStart, charEnd: cl.charEnd }
+    // 空锚点簇（无锚点 risk）→ 传 null 给 risk 草稿（走合法空 location）
+    const clRiskAnchor: AnchorSpan | null = cl.blockId.length > 0 ? clAnchor : null
+
+    // 6.1 rule_k 优先（同区间既有 rule_k 又有长尾 / 语义 / G0 → rule_k 胜出；其余吸收为 evidence）
+    if (ks.length > 0) {
+      const sortedKs = ks.map(u => u.k!).slice().sort((a, b) => {
+        const sa = severityRank(isSeverityValue(a.severity) ? a.severity : 'MAJOR') - severityRank(isSeverityValue(b.severity) ? b.severity : 'MAJOR')
+        if (sa !== 0) return sa
+        const ra = a.ruleId ?? ''
+        const rb = b.ruleId ?? ''
+        return ra < rb ? -1 : ra > rb ? 1 : 0
+      })
+      const plan = planK(sortedKs[0]!)
+      const extraEv: Evidence[] = []
+      for (const kb of sortedKs.slice(1)) extraEv.push(...planK(kb).evidence)
+      for (const u of g0s) extraEv.push(...evidenceOfMech(u.g0!))
+      for (const c of models) extraEv.push(...candidateEvidence(c))
+      if (extraEv.length > 0) plan.evidence = uniqByEvidence([...plan.evidence, ...extraEv])
+      plan.relatedCommentIds = uniq(models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : [])))
+      const b = buildComment(plan, bm, ctx.taken)
+      if (b) built.push(b)
+      // rule_k 命中已覆盖同锚点的 cite_suspect（不再单列 risk）；其它 risk 仍照常出条目
+      for (const d of buildRiskDrafts(risks.filter(u => u.kind !== 'cite'), clRiskAnchor)) {
+        const rb = buildComment(d, bm, ctx.taken)
+        if (rb) built.push(rb)
+      }
+      continue
+    }
+
+    // 6.2 G0 机械 / 规则直判（可与模型合并 origin both）
+    if (g0s.length > 0) {
+      const plan = mergeG0Plans(g0s.map(u => planG0(u.g0!)))
+      if (models.length > 0) {
+        const md = planModelCluster(models, clAnchor)
+        if (md) {
+          // origin both：严重度取高、triage 取确定性档；actionPolicy 沿用 G0（确定性结论）
+          plan.origin = 'both'
+          plan.severity = strongerSeverity(plan.severity, md.severity)
+          plan.evidence = uniqByEvidence([...plan.evidence, ...md.evidence])
+          plan.source = md.source
+          plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
+          pushDisagreement(md, cl, ctx.at, ctx.dgTaken, ctx.disagreement)
+        }
+      }
+      const b = buildComment(plan, bm, ctx.taken)
+      if (b) built.push(b)
+      for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
+        const rb = buildComment(d, bm, ctx.taken)
+        if (rb) built.push(rb)
+      }
+      continue
+    }
+
+    // 6.3 模型候选（长尾 / 语义 / 风格）
+    if (models.length > 0) {
+      const md = planModelCluster(models, clAnchor)
+      if (md) {
+        const b = buildComment(md, bm, ctx.taken)
+        if (!b) {
+          for (const c of models) unanchored.push(c)
+        } else {
+          pushDisagreement(md, cl, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
+          built.push(b)
+        }
+      }
+      for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
+        const rb = buildComment(d, bm, ctx.taken)
+        if (rb) built.push(rb)
+      }
+      continue
+    }
+
+    // 6.4 risk 待核
+    if (risks.length > 0) {
+      for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
+        const b = buildComment(d, bm, ctx.taken)
+        if (b) built.push(b)
+      }
+    }
+  }
+
+  // ---- 7) relatedCommentIds 过滤（只保留真实存在的 commentId，去重、保序）
+  const allIds = new Set(built.map(b => b.comment.commentId))
+  for (const b of built) {
+    b.comment.relatedCommentIds = uniq(
+      (b.comment.relatedCommentIds ?? []).filter(id => typeof id === 'string' && allIds.has(id) && id !== b.comment.commentId),
+    )
+  }
+
+  // ---- 8) 排序（确定性：块序 → 块内起止 → origin → commentId）；无锚点 risk 排最后
+  const maxIdx = blocks.length + 1
+  built.sort((x, y) => {
+    const ix = blockIndex.get(x.comment.location.book.blockId) ?? maxIdx
+    const iy = blockIndex.get(y.comment.location.book.blockId) ?? maxIdx
+    if (ix !== iy) return ix - iy
+    const bs = x.comment.location.book
+    const bt = y.comment.location.book
+    if (bs.charStart !== bt.charStart) return bs.charStart - bt.charStart
+    if (bs.charEnd !== bt.charEnd) return bs.charEnd - bt.charEnd
+    const ro = ORIGIN_RANK[x.comment.origin] - ORIGIN_RANK[y.comment.origin]
+    if (ro !== 0) return ro
+    return x.comment.commentId < y.comment.commentId ? -1 : x.comment.commentId > y.comment.commentId ? 1 : 0
+  })
+  const comments = built.map(b => b.comment)
+
+  // ---- 9) 文档（review.json 快照）
+  const doc: ReviewDocument = {
+    schemaVersion: SCHEMA_VERSION,
+    bookId: typeof input.bookId === 'string' && input.bookId.length > 0 ? input.bookId : (bm?.bookId ?? ''),
+    bookTitle: typeof input.bookTitle === 'string' && input.bookTitle.length > 0 ? input.bookTitle : (bm?.title ?? ''),
+    asOf: typeof input.asOf === 'string' ? input.asOf : '',
+    dataAsOf: input.dataAsOf ?? null,
+    staleAtReview: input.staleAtReview === true,
+    asOfStale: input.asOfStale === true,
+    verdict: { level: '可进入编校', confidence: '低', basis: [] },
+    comments,
+    stats: computeStats(comments),
+  }
+  doc.verdict = computeVerdict(doc)
+  doc.stats = computeStats(doc)
+
+  return { doc, disagreement: ctx.disagreement, unanchored }
+}
+
+export { LONGTAIL_TYPES }
