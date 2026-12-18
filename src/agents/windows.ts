@@ -95,6 +95,23 @@ export interface CoverageSummary {
   coveredRatio: number
 }
 
+/**
+ * 连续「评审不充分」区段：按**书稿顺序**把 `insufficient` 的块聚成连续段。
+ *
+ * 措辞纪律（借鉴 MIT 仓库 lcviovoiv-bot/deepreview 的 coverageStatement）：
+ * **「未产生批注」≠「未审阅」≠「无问题」**。本仓的 `insufficient` 是**覆盖次数不足**
+ * （coveredBy < 目标），因此只能说「覆盖不充分」，绝不能说「未审阅」或「无问题」。
+ */
+export interface InsufficientSegment {
+  /** 区段首块 / 末块（bookmap 顺序） */
+  firstBlockId: string
+  lastBlockId: string
+  /** 区段内的块数 */
+  blockCount: number
+  /** 区段占应评审块的比例（0–1） */
+  share: number
+}
+
 export interface Coverage {
   blocks: CoverageBlock[]
   uncovered: string[]
@@ -103,6 +120,8 @@ export interface Coverage {
   coveredByTarget: number
   passesPerWindow: number
   summary: CoverageSummary
+  /** 连续「评审不充分」区段（按书稿顺序；可为空） */
+  insufficientSegments?: InsufficientSegment[]
 }
 
 // ---------------------------------------------------------------- 内部工具
@@ -438,7 +457,49 @@ export function buildCoverage(bm: BookMap, windows: Window[], opts: CoverageOpti
     insufficientBlocks: insufficient.length,
     coveredRatio: evaluatedBlocks === 0 ? 1 : coveredBlocks / evaluatedBlocks,
   }
-  return { blocks, uncovered, insufficient, excluded, coveredByTarget, passesPerWindow, summary }
+  return {
+    blocks, uncovered, insufficient, excluded, coveredByTarget, passesPerWindow, summary,
+    insufficientSegments: insufficientSegmentsOf(bm, insufficient, evaluatedBlocks),
+  }
+}
+
+/**
+ * 把 `insufficient` 的块按 **bookmap 块序**聚成连续区段。
+ * 段内允许夹杂 excluded 块（它们不参与评审，不打断「连续」）；段长 ≥ `minLen`（默认 3）才报。
+ */
+export function insufficientSegmentsOf(
+  bm: BookMap,
+  insufficient: readonly string[],
+  evaluatedBlocks: number,
+  minLen = 3,
+): InsufficientSegment[] {
+  const bad = new Set(insufficient)
+  if (bad.size === 0) return []
+  const out: InsufficientSegment[] = []
+  let start: string | null = null
+  let last: string | null = null
+  let count = 0
+  const flush = (): void => {
+    if (start !== null && last !== null && count >= minLen) {
+      out.push({ firstBlockId: start, lastBlockId: last, blockCount: count, share: evaluatedBlocks > 0 ? count / evaluatedBlocks : 0 })
+    }
+    start = null
+    last = null
+    count = 0
+  }
+  for (const b of bm?.blocks ?? []) {
+    if (!b || typeof b.blockId !== 'string') continue
+    if (b.excluded) continue // 不打断连续性
+    if (bad.has(b.blockId)) {
+      if (start === null) start = b.blockId
+      last = b.blockId
+      count += 1
+    } else {
+      flush()
+    }
+  }
+  flush()
+  return out
 }
 
 /** 覆盖账本的已覆盖比例（`coveredBy ≥ 目标` 的块 / 非 excluded 块）；空书记 1。 */

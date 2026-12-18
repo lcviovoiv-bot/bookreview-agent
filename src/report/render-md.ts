@@ -704,6 +704,23 @@ function section12(c: Ctx): string {
     const ins = cov.insufficient ?? []
     if (ins.length === 0) out.push('（无）')
     else out.push(ins.slice(0, 50).map(id => '`' + id + '`').join('、') + (ins.length > 50 ? ` 等 ${ins.length} 块` : ''))
+    out.push('')
+    // 连续区段 + 措辞纪律（借鉴 MIT 仓库 lcviovoiv-bot/deepreview 的 coverageStatement）：
+    // 「覆盖不充分」≠「未审阅」≠「无问题」——本仓 insufficient 的含义是 coveredBy < 目标。
+    const segs = cov.insufficientSegments ?? []
+    if (segs.length > 0) {
+      out.push('#### 连续覆盖不充分区段')
+      out.push('')
+      out.push(mdTable(['区段（首块 → 末块）', '块数', '占应评审块'], segs.slice(0, 20).map(g => [
+        '`' + g.firstBlockId + '` → `' + g.lastBlockId + '`',
+        String(g.blockCount),
+        percent(g.blockCount, s.evaluatedBlocks),
+      ])))
+      if (segs.length > 20) out.push(`> 另有 ${segs.length - 20} 段未列出。`)
+      out.push('')
+      out.push('> 措辞说明：上表区段是**覆盖次数不足**（每块被覆盖次数低于目标），**不等于「未审阅」，也不等于「无问题」**——' +
+        '这些区块已纳入切片，只是独立审读路数不够。若该区段对您重要，建议单独送审。')
+    }
   }
   out.push('')
   out.push('### 12.2 编校层覆盖（机械层）')
