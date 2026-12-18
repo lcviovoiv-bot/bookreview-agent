@@ -1446,6 +1446,40 @@ test('S5 章级归并（path 末段 merge）是**再陈述**，不计入独立�
   assert.equal(threePlusMerge.doc.comments[0]!.source?.passes, 3, 'merge 不让 3 路变 4 路')
 })
 
+test('§12.6 报告：支持路含 merge 时须给出口径说明（避免把再陈述误读成独立路，D-042）', async () => {
+  const { renderReport } = await import('../src/report/render-md.ts')
+  const q = '一篇文章'
+  const a = at(T1_BLOCK, q)
+  const mk = (path: string): ModelCandidate =>
+    cand({
+      path, quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
+      summary: '严重逻辑矛盾', category: 'logic',
+      suggestedTriage: 'error', suggestedSeverity: 'CRITICAL', confidence: 'multi_pass',
+      evidence: [{ claim: '与第 2 章结论矛盾', support: '见第 2 章第 1 段' }],
+      debate: 'upheld', reproducibleEvidence: true,
+    })
+  // 前提：passes=2（独立路）而 pathsYes 含 merge（3 条表态）
+  const out = arbitrate(fuseInput({
+    candidates: [mk('window:ch01-w01:verifier#1'), mk('window:ch01-w01:verifier#2'), mk('chapter:ch01:merge')],
+  }))
+  assert.equal(out.doc.comments[0]!.source?.passes, 2, '前提：独立路 2 条')
+  assert.ok(out.disagreement[0]!.pathsYes.includes('merge'), '前提：支持路含 merge')
+
+  const md = renderReport(out.doc, { disagreement: out.disagreement })
+  const sec = md.slice(md.indexOf('### 12.6'), md.indexOf('### 12.7'))
+  assert.ok(sec.includes('口径说明'), '须有口径说明')
+  assert.ok(sec.includes('再陈述'), '须说明 merge 是再陈述')
+  assert.ok(sec.includes('source.passes'), '须指明判级用的是独立路数')
+
+  // 反例：不含 merge 时不出该说明（避免无谓噪音）
+  const out2 = arbitrate(fuseInput({
+    candidates: [mk('window:ch01-w01:verifier#1'), mk('window:ch01-w01:verifier#2')],
+  }))
+  const md2 = renderReport(out2.doc, { disagreement: out2.disagreement })
+  const sec2 = md2.slice(md2.indexOf('### 12.6'), md2.indexOf('### 12.7'))
+  assert.equal(sec2.includes('口径说明：「支持路」含章级归并'), false, '无 merge 时不出该说明')
+})
+
 test('computeStats：byTriage / bySeverity / byPolicy / total 与 comments 一致', () => {
   const a1 = at(T1_BLOCK, '“引号”')
   const out = arbitrate(fuseInput({

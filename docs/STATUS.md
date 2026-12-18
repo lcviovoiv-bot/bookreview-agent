@@ -14,13 +14,13 @@
 | --- | --- | --- |
 | DSH 配置 bundle `@local/dsh-bookreview-team` | DONE | 3 预设（总控/工程师/审查员）+ teams 默认开 + 并发 12；已装入 desktop profile |
 | 契约 / 手册 / WBS / contracts.ts / util | DONE | AGENTS.md、CONTRACTS.md、WBS.md、DECISIONS D-001…D-027 |
-| B0 底座（LLM / doc / mock-dsapi / 夹具 / 结构） | DONE | 审查员多轮对抗验收（llm 4 轮、doc 3 轮、structure 2 轮） |
+| B0 底座（LLM / doc / mock-dsapi / 夹具 / 结构） | DONE | 审查员多轮对抗验收（llm 5 轮、doc 3 轮、structure 2 轮）；rev-b0-01c **PASS**（D-044：realHttp 记账修正 + llm 层 auth 覆盖） |
 | B1 账本与存储 | DONE | store 2 轮、ledger/claims 4 轮验收 |
 | B2 确定性层 + packs | DONE | rules 6 轮、checkers 2 轮、kb 2 轮、pack 2 轮验收 |
-| B3 LLM 层 | DONE | prompts/windows/context/cards + verifier/proof/channels/run-review；rev-b3 PASS（3 条次要缺陷中「触顶未披露」已修，见 D-026） |
-| B4 裁决 + 报告 + 终检 | DONE | fuse（B4-01）+ report（B4-02）+ audit/replay-check（B4-03）；rev-b4 因 429 中断，rev-b4b 复验中 |
-| B5 改稿 + 工作台 | DONE | docx-track（多趟切分，同段同 run 多条改动全部应用）/errata/fidelity/export-from-actions（账本 == 成稿）/feedback/learn/diff-mine + viewer render/server/offsets；edit-a 15/15、edit-b 14/14、viewer 12/12、render 8/8；rev-b5d 验收中 |
-| B5F format | DONE | rules/scan/plan（15/15）+ apply/rollback/draft（13/13）；rev-b5fc FAIL 的 D1–D6 全部修复（D-029）+ 实际模式降级（D-030）；rev-b5fd 复验中 |
+| B3 LLM 层 | DONE | prompts/windows/context/cards + verifier/proof/channels/run-review + **S5 章级归并（D-040）**；rev-b3 PASS（D-026）；rev-s5b **PASS**（2 MAJOR 已修，D-043） |
+| B4 裁决 + 报告 + 终检 | DONE | fuse（B4-01）+ report（B4-02）+ audit/replay-check（B4-03）；rev-b4c **PASS**（2 条次要已修，D-028） |
+| B5 改稿 + 工作台 | DONE | docx-track（多趟切分）/errata/fidelity/export-from-actions（账本 == 成稿）/feedback/learn/diff-mine + viewer render/server/offsets；rev-b5c FAIL 的 D1–D6 全修（D-029）+ D-030；rev-b5d **PASS**（3 条次要已修，D-032） |
+| B5F format | DONE | rules/scan/plan（15/15）+ apply/rollback/draft（13/13）；rev-b5fc FAIL 的 D1–D6 全修（D-029）+ 实际模式降级（D-030）；rev-b5fd **PASS**（4 条非阻断已修，D-031） |
 | B6 评测 + 门禁 + 交付 | DONE | ci-assert、gate、eval.ts（13/13 阈值）、168 项夹具、20 段探针、README、ACCEPTANCE |
 | CLI 集成（lead） | DONE | src/cli.ts 全部子命令接线并实测（见下） |
 
@@ -29,7 +29,7 @@
 | 步骤 | 结果 |
 | --- | --- |
 | typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
-| unit-tests | PASS（`tests 793 / pass 793 / fail 0 / skipped 0`，30 个测试文件） |
+| unit-tests | PASS（`tests 801 / pass 801 / fail 0 / skipped 0`，31 个测试文件） |
 | ci-assert | PASS（10 项静态断言全 ok） |
 | fixtures | PASS（fixtures + mock packs 重建一致） |
 | e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |
@@ -40,7 +40,7 @@
 | 命令 | 结果 |
 | --- | --- |
 | `doctor` | ok，runtime.json 生成 |
-| `review fixtures/sample-book.md`（arm B） | exit 0，120 次调用，35 条批注，audit ok |
+| `review fixtures/sample-book.md`（arm B） | exit 0，**132 次调用**（3N+7W+12，含 S5 章级归并 12 次），audit ok |
 | `review fixtures/sample-planted.md`（arm A / arm B） | exit 0，26 条 / 全量 |
 | `audit-review` | 21/21 checks ok |
 | `fix --mode errata`（sample-planted） | applied 21 / skipped 3（未确认），勘误表 xlsx，audit-fix 11/11 |
@@ -59,7 +59,16 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 独立验收 rev-dr 首轮 **FAIL**（1 条阻断 + 9 条非阻断），已在 `92867bf` 全部修复并补回归测试（D-037）；
 其中 D-1 是真阻断：**S4 窗口中途凭证失效时该窗口被落检查点、`--resume` 永不再跑、报告却声称已评审 12/12**。
 修复后实测：第 40 次起 401 → 7 窗完成 / 5 窗未完成 / 无 partial 残留 / 账实相符 41=41；续跑后 12/12。
-**rev-dr2 复验：PASS**（10 条核心均成立），另留 4 条残留已在 `6415150` 全部修复（D-039）：
+**rev-dr2 复验：PASS
+
+### 后续独立验收（全部 PASS）
+
+| 审查员 | 范围 | 结论 | 记录 |
+| --- | --- | --- | --- |
+| rev-dr | deepreview 借鉴 6 项 | FAIL（1 阻断 + 9 非阻断）→ 全修 D-037 | ACCEPTANCE §7.1 |
+| rev-dr2 | 复验 D-1…D-10 | PASS（4 条残留已修 D-039） | ACCEPTANCE §7.1 |
+| rev-s5b | S5 章级归并 | PASS（2 MAJOR 已修 D-043） | ACCEPTANCE §7.2 |
+| rev-b0-01c | B0-01 LLM 层（含 D-034） | PASS（1 低已修 D-044） | ACCEPTANCE §7.3 |**（10 条核心均成立），另留 4 条残留已在 `6415150` 全部修复（D-039）：
 未完成窗口只按本次统计（不再被上次遗留的结果文件骗过）、S2 中止时 PARSE_REF 不进 `baseCalls`、
 `audit.json` 另记真实 HTTP 数、区段全未覆盖时的措辞。
 

@@ -830,6 +830,13 @@ function section12(c: Ctx): string {
     const byOutcome = countBy(dg, d => d.outcome, ['downgraded', 'upheld', 'unadjudicated'])
     out.push(`共 ${dg.length} 条：` + [...byOutcome.entries()].map(([k, v]) => `${outcomeLabel(k)} ${v} 条`).join('；') + '。')
     out.push('')
+    // 口径说明（D-042）：「支持路」列列出**所有表态的路**（含 S5 章级归并的 `merge`），
+    // 但裁决只按**独立审读路数**判级（`source.passes`）。两者不一致时不要误读成「路数够」。
+    if (dg.some(d => (d.pathsYes ?? []).includes('merge'))) {
+      out.push('> 口径说明：「支持路」含章级归并（S5）的 `merge`——归并是对各窗候选的**再陈述**，' +
+        '不计入独立审读路数（`source.passes`）。故本表路数可能多于判级所用的独立路数。')
+      out.push('')
+    }
     out.push(mdTable(['编号', '锚点', '条目编号', '结论', '支持路', '反对路'], dg.slice(0, 30).map(d => [
       safeText(d.disagreementId),
       safeText(clip(oneLine(d.anchor), 40)),
