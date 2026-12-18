@@ -205,3 +205,41 @@ export interface BookMap {
   blocks: BookBlock[]
   notes: string[]
 }
+
+// ---------------------------------------------------------------- model candidates (agents → fuse)
+/** 未裁决的模型候选（agents 层产出，fuse 层裁决）。 */
+export interface ModelCandidate {
+  /** 来源路径：'window:ch01-w01:verifier#1' | 'window:ch01-w01:debate' | 'window:ch01-w01:completeness' | 'window:ch01-w01:proof' | 'channel:C1' | ... */
+  path: string
+  /** 逐字引文（必须经 anchors.resolveQuote 回定位成功才进 fuse） */
+  quote: string
+  /** 回定位后的块与偏移（未回定位成功前可缺省） */
+  blockId?: string
+  charStart?: number
+  charEnd?: number
+  summary: string
+  bodyMarkdown: string
+  category: string
+  suggestedTriage: 'error' | 'suspected' | 'hint' | 'risk'
+  suggestedSeverity: Severity
+  confidence: Confidence
+  evidence: Evidence[]
+  suggestedEdit?: SuggestedEdit | null
+  advice?: string | null
+  authorNote?: string | null
+  relatedCommentIds?: string[]
+  /** proof 候选类型：typo | collocation | punct_ctx | concept | cite_suspect；以及 claim_suspect */
+  candidateType?: string
+  /** 辩论结果（仅 debate 合并后候选带） */
+  debate?: 'upheld' | 'rejected' | 'unadjudicated'
+  /** 是否有至少一路可复现证据（机械可复现） */
+  reproducibleEvidence?: boolean
+  /** PROOF_BOOK 的 confidence（0..1） */
+  score?: number
+  /** 原始任务/通道标识 */
+  channel?: string
+  /** 依据（可选，来自模型给出的规则/词表/台账引用） */
+  basis?: Basis
+  /** 候选的 ruleTag（如禁止词合理引用） */
+  ruleTag?: string
+}
