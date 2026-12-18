@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 770 / pass 770 / fail 0 / skipped 0`（29 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 776 / pass 776 / fail 0 / skipped 0`（29 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
@@ -126,4 +126,23 @@ Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS
 
 **未采纳**（并记录理由）：支付 / 配额 / 定价 / 同意书（与本项目无关）；`CitationReport` 的联网核查 `groundingUrls` /
 `searchVerdict`（本项目离线）；NestJS + React + PostgreSQL 技术栈（本项目零运行时依赖）；Google 品牌资产
-（`Google Sans` / 商标 / 页脚署名）。
+（`Google Sans` / 商标 / 页脚署名）；**语言指令设计**（`review-prompt.ts` 的 `LANGUAGE_INSTRUCTION` +
+`USER_PROMPT_SEPARATOR` 与 REPORT-LANGUAGE-DESIGN §5.3 的 E-1/E-2/E-3）——本仓 13 个模板的「quote 必须**逐字**来自正文」
+比「不翻译」更强，且 `run-review` 不向模型传任何用户自定义指令（无被带偏的入口），见 D-036。
+
+### 7.1 独立验收（rev-dr，FAIL → 修复 → rev-dr2 复验中）
+
+首轮独立验收判定 **FAIL**（1 条阻断 + 9 条非阻断），已在 `92867bf` 全部修复并补回归测试，决策见 D-037：
+
+| 编号 | 严重度 | 缺陷 | 修复 |
+| --- | --- | --- | --- |
+| D-1 | **阻断** | S4 窗口**中途**凭证失效 → 该窗口被落检查点、`--resume` 永不再跑、报告声称已评审 12/12 | `verifier`/`proof`/`channels`/`cards` 对 `isAuthError` 原样上抛；S4/S6 捕获 auth 后**不落检查点、不写 `window-results`**；未完成窗口按「本次真正评审完成」统计；§12.3 写明「凭证失效中止」+ `--resume`。实测：第 40 次起 401 → 7 窗完成 / 5 窗未完成 / 无 partial 残留 / 账实相符 41=41；续跑后 12/12 |
+| D-2 | 中 | 调用账把「未发出」的请求也计入（真实 40 次 HTTP，账上 46+7） | 改按 `llm.stats.calls` 增量（真实 HTTP）计；`parseRefCalls` 同理，auth 短路后停止逐条循环 |
+| D-3 | 中 | `review` 覆盖 `runtime.json` 顶层 `contextWindow`，同 outDir 第二次运行丢失 token 告警 | 顶层写回本次实际用于预检的值。实测两次运行均 `topCW=8192 / fits=false / warn=1` |
+| D-4 | 中 | 防御式取值只覆盖纯函数，服务路径仍崩（`createViewerServer` 起不来 / 正常编辑被坏条目连累） | `store/effective.ts` 新增 `pickWorkLoc`（空占位）+ `applyOffsets` 不写非法偏移；`viewer/server.ts` 的 `workLocOf` 返回 `null` 且坏条目不参与 `offsetsAfter` 重算。实测 7 种畸形：全部 200、坏条目写空占位 |
+| D-5 | 中 | `no-hardcoded-colors` 漏现代色彩函数与具名色 | 扩到 `oklch`/`oklab`/`lab`/`lch`/`hwb`/`color-mix`/`color` + CSS 属性位置的具名色（`transparent`/`currentcolor` 关键字豁免）。5 种形态逐一负例验证全部拦下；回归测试非空转已验证（破坏守卫 → 测试失败） |
+| D-6 | 中 | 路线图表「级别 / 判定」列（32 行）没有三重编码 | 表头匹配改为 `/级别/`，只给「级别」那一半套徽标。实测真实报告该列 10 个徽标、「判定」文本保留 |
+| D-7 | 中 | 区段注脚对「未覆盖」块说「已纳入切片」（自相矛盾） | 按 `uncovered` 拆分措辞：含未覆盖块时明写「N 块从未进入任何审读窗口」。实测 50 块未覆盖 → 注脚写 50 |
+| D-8 | 中 | `raw` 被空白归一化的题录：模型字段进了数据却没有确认卡 | 锚点改为「原区间归一化后等于 `raw`」或块内 `indexOf(raw)`；`old` 用块原文 |
+| D-9 | 轻 | `compareRefFields` 对非字符串 llm 值当空 | 数字按字符串比对（与 `parse-ref.ts` 的 `s()` 同口径） |
+| D-10 | 轻 | `tokens.ts` 头注释说「供 doctor 预检与报告披露」但实际未接 | 注释改为如实列出实际消费点 |

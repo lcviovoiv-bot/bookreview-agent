@@ -29,7 +29,7 @@
 | 步骤 | 结果 |
 | --- | --- |
 | typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
-| unit-tests | PASS（`tests 770 / pass 770 / fail 0 / skipped 0`，29 个测试文件） |
+| unit-tests | PASS（`tests 776 / pass 776 / fail 0 / skipped 0`，29 个测试文件） |
 | ci-assert | PASS（10 项静态断言全 ok） |
 | fixtures | PASS（fixtures + mock packs 重建一致） |
 | e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |
@@ -55,6 +55,11 @@
 token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 token + 严重度三重编码、
 覆盖措辞纪律 + 连续区段、LLM 凭证失效快速中止、题录逐字段比对（并**首次把 PARSE_REF 接入流水线**）。
 详见 `docs/ACCEPTANCE.md` §7 与 `docs/DECISIONS.md` D-033/D-034/D-035。
+
+独立验收 rev-dr 首轮 **FAIL**（1 条阻断 + 9 条非阻断），已在 `92867bf` 全部修复并补回归测试（D-037）；
+其中 D-1 是真阻断：**S4 窗口中途凭证失效时该窗口被落检查点、`--resume` 永不再跑、报告却声称已评审 12/12**。
+修复后实测：第 40 次起 401 → 7 窗完成 / 5 窗未完成 / 无 partial 残留 / 账实相符 41=41；续跑后 12/12。
+rev-dr2 复验中。
 
 ## 已知缺口（如实记录）
 
