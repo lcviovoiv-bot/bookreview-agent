@@ -9,7 +9,8 @@
  *  - 围栏代码块：``` 或 ~~~（≥3 个）起止，含信息串；内部原样保留为 `code` 块，excluded:'code'。
  *    未闭合的围栏 → 余下全文算代码块。
  *  - 管道表格（连续以 | 开头且以 | 结尾的行）→ `table` 块（原样行，\n 连接）。
- *  - 列表项行（`- ` / `* ` / `+ ` / `1. `）各自开启一个 paragraph 块（保留行首标记原文）。
+ *  - 列表项行（`- ` / `* ` / `+ ` / `1. `）各自开启一个 paragraph 块（保留行首标记原文）；
+ *    列表项后的缩进续行（≥2 空格或 \t 起头）并回该列表项，顶格行另起普通段落。
  *  - 标题文本为「参考文献 / References …」时，其后到下一个标题之间的段落 → `reference`。
  *  - 无章边界 → assembleChapters 给整本 1 章 title='正文'。
  */
@@ -116,7 +117,13 @@ export function parseMdText(src: string): DocParseResult {
       continue
     }
 
-    // 普通段落行：列表项之后的普通行不再并入列表块（列表块遇非列表行即 flush）
+    // 普通段落行：列表项之后的行——**缩进续行**（≥2 空格或制表符起头）仍属于上一列表项（并回同一段）；
+    // 其余（顶格）即 flush 列表块，另起普通段落（MAJOR-1 的 MINOR-1：`- 第一项\n  续行属于第一项\n- 第二项` → 2 块）
+    if (inList && /^(?: {2,}|\t)/.test(line)) {
+      para.push(line)
+      i++
+      continue
+    }
     if (inList) { flushPara(); inList = false }
     flushQuote(); flushTable()
     para.push(line)

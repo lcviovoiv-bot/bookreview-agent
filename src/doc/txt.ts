@@ -20,16 +20,45 @@ const SECTION_EN_RE = /^section\s+\d+\b.*$/i
 const SEP_OR_SPACE_RE = /[\s：:、.．·—-]/
 const SENTENCE_END_RE = /[。！？；.!?;]$/
 
+// ---- 无分隔符章题（「第一章绪论」）的「整行是标题」正面证据（MAJOR-1） ----
+// 没有分隔符时，`第X章` 后面紧跟的到底是题名还是正文句子，只能靠启发式：
+//   1) 尾巴必须短（≤ NO_SPACE_TAIL_MAX 字）；
+//   2) 尾巴不能是句子（不以句末标点收尾）；
+//   3) 尾巴不能以常见的动词 / 助词 / 连词 / 代词起头
+//      （「第一章介绍了研究背景」「第二章将讨论方法」「第三章是本文重点」这类正文行不认）。
+// 只要有一条不满足 → 不认（宁可不切章，也不能把正文行切成章标题把全书切碎）。
+const NO_SPACE_TAIL_MAX = 12
+const TAIL_STOP_WORDS = [
+  '介绍', '分析', '讨论', '论述', '描述', '说明', '概述', '阐述', '阐明', '阐释', '指出', '提出',
+  '解释', '界定', '梳理', '考察', '论证', '证明', '回顾', '总结', '展望', '举例', '给出', '讲述',
+  '叙述', '探讨', '包括', '主要', '通过', '关于', '对于', '由于', '为了', '根据', '按照', '依据',
+  '作为', '成为', '具有', '存在', '出现', '认为', '表示', '强调', '我们', '本文', '本书', '作者',
+  '笔者', '本节', '首先', '其次', '最后', '另外', '此外', '因此', '所以', '但是', '然而', '尽管',
+  '虽然', '如果', '即使', '不仅', '而且', '同时', '以及', '或者', '其中', '以上', '以下',
+]
+// 单字起头：常见助词 / 连词 / 介词 / 系动词 / 副词 / 代词 / 能愿动词
+const TAIL_STOP_CHARS = new Set('的了是在将对从为以及与和且而但也就都还又可都能会要需应该由把被让使给我这那此其之有没有不未无非如若虽因当每各某向往照按据依经向'.split(''))
+
+/** 无分隔符章题的尾巴是否「像标题」（正面证据）。 */
+function looksLikeNoSpaceTitle(tail: string): boolean {
+  if (tail.length > NO_SPACE_TAIL_MAX) return false
+  if (SENTENCE_END_RE.test(tail)) return false
+  if (TAIL_STOP_CHARS.has(tail.charAt(0))) return false
+  for (const w of TAIL_STOP_WORDS) if (tail.startsWith(w)) return false
+  return true
+}
+
 /**
  * 判断一行是否为章标题行；是则返回 headingLevel（1 章 / 2 节），否则 undefined。
  * 匹配前先把候选行 NFKC 归一（PDF 文本层里常见康熙部首「⼀」U+2F00 → 「一」，
  * 或全角数字 → 半角），但**不改块 text 本身**（原文照旧）。
  *
- * 中文标题的放宽与防误判：
- *  - `第一章 绪论`（分隔符 + 题名）→ 章；
- *  - `第一章绪论`（无分隔符，题名紧跟）→ 章（放宽，D7）；
+ * 中文标题的放宽与防误判（D7 + MAJOR-1）：
+ *  - `第一章 绪论`（分隔符 + 题名）→ 章（有分隔符就认，题名长短不限）；
+ *  - `第一章绪论`（无分隔符，题名紧跟）→ 章，但须通过 looksLikeNoSpaceTitle 的正面证据：
+ *    尾巴 ≤ 12 字、不以句末标点收尾、不以常见动词 / 助词 / 连词起头；
  *  - `第一章节` / `第一章程` / `第二章节目单` → 不认（「章 + 节/程」复合词，防误判）；
- *  - 无分隔符且以句末标点结尾 / 题名 >30 字的行（正文句子「第一章介绍了……」）→ 不认。
+ *  - `第一章介绍了研究背景` / `第二章将讨论方法` / `第三章是本文重点` → 不认（正文句子）。
  */
 export function txtChapterLevel(line: string): number | undefined {
   const raw = line.trim()
@@ -44,11 +73,10 @@ export function txtChapterLevel(line: string): number | undefined {
   const level = unit === '节' ? 2 : 1
   if (tail.length === 0) return level
   const first = tail.charAt(0)
-  if (SEP_OR_SPACE_RE.test(first)) return level // 分隔符 + 题名
-  // 无分隔符：防「章 + 节/程」复合词误判；且不接受句子 / 过长尾巴
+  if (SEP_OR_SPACE_RE.test(first)) return level // 分隔符 + 题名：认
+  // 无分隔符：防「章 + 节/程」复合词误判；并须通过「像标题」的正面证据
   if (unit !== '节' && (first === '节' || first === '程')) return undefined
-  if (SENTENCE_END_RE.test(tail) || tail.length > 30) return undefined
-  return level
+  return looksLikeNoSpaceTitle(tail) ? level : undefined
 }
 
 /** 解析 txt 文本 → 扁平块序（headingLevel 1 = 章边界）。 */

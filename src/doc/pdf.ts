@@ -197,7 +197,8 @@ export function extractTextFromContentStream(content: string, cmaps: CMap[]): st
   let pendingNums: number[] = []
   let lastY: number | null = null
   // TJ 的数组操作数 `[ (a) -20 (b) ] TJ`：按出现顺序收集 string | number，
-  // `]` 时按序展开回 pending（数字 < -250 视为词间空格）。`outer` 是 `[` 之前残留的 pending。
+  // `]` 时按序展开回 pending。`outer` 是 `[` 之前残留的 pending。
+  // 字距阈值 -250 是**经验阈值**（千分之一个 em 为单位；常见词间空格在 -200..-400）：不是规范常量，只影响是否补一个空格。
   const stack: { items: (string | number)[]; outer: string[] }[] = []
   let lineHasText = false
   const newline = (): void => { if (lineHasText && !out.endsWith('\n')) out += '\n'; lineHasText = false }
@@ -323,7 +324,15 @@ export function extractTextFromContentStream(content: string, cmaps: CMap[]): st
 
 // ---------------------------------------------------------------- 对象 / 流扫描（Buffer 层，latin1 视图）
 
-interface RawStream { dict: string; data: Buffer; objNum: number | null }
+interface RawStream {
+  dict: string
+  data: Buffer
+  objNum: number | null
+  /** 用 /Length 切出的候选（首选）；无 Length 或长度不合法时为 null */
+  dataByLength: Buffer | null
+  /** 用 endstream 回退切出的候选（不盲裁尾随 \r\n，保留末字节；旧版会误剪 0x0A 结尾的 Flate 数据） */
+  dataByEnd: Buffer
+}
 
 function findStreams(buf: Buffer): RawStream[] {
   const latin = buf.toString('latin1')
@@ -347,9 +356,22 @@ function findStreams(buf: Buffer): RawStream[] {
     if (latin.charAt(dataStart) === '\n') dataStart++
     const endIdx = latin.indexOf('endstream', dataStart)
     if (endIdx < 0) break
+
+    // 首选：字典里的直接整数 /Length（`/Length 54`）；间接引用 `/Length 7 0 R` 拿不到就退回 endstream。
+    // 注意：用 /Length 切流时，data 末字节 0x0A 是合法数据（Flate 压缩流很常见），**不能**再裁掉。
+    let dataByLength: Buffer | null = null
+    const lm = /\/Length\s+(\d+)(?![\s\d]*\d\s+R)/.exec(dict)
+    if (lm) {
+      const len = Number(lm[1])
+      if (Number.isFinite(len) && len >= 0 && dataStart + len <= endIdx) dataByLength = buf.subarray(dataStart, dataStart + len)
+    }
+    // 回退：endstream 定位；只去掉紧贴 endstream 之前的 EOL（\r\n 或单个 \n/\r），**不**连续裁剪
     let dataEnd = endIdx
-    while (dataEnd > dataStart && (latin.charAt(dataEnd - 1) === '\n' || latin.charAt(dataEnd - 1) === '\r')) dataEnd--
-    out.push({ dict, data: buf.subarray(dataStart, dataEnd), objNum })
+    if (dataEnd > dataStart && latin.charAt(dataEnd - 1) === '\n') dataEnd--
+    if (dataEnd > dataStart && latin.charAt(dataEnd - 1) === '\r') dataEnd--
+    const dataByEnd = buf.subarray(dataStart, dataEnd)
+
+    out.push({ dict, data: dataByLength ?? dataByEnd, objNum, dataByLength, dataByEnd })
     from = endIdx + 9
   }
   return out
@@ -363,27 +385,38 @@ function filterOf(dict: string): string[] {
   return out
 }
 
+function decodeOne(data: Buffer, filters: string[]): string | null {
+  let out: Buffer = data
+  if (filters.includes('FlateDecode')) {
+    try { out = inflateSync(out) } catch {
+      try { out = inflateRawSync(out) } catch { return null }
+    }
+  }
+  if (filters.includes('ASCIIHexDecode')) {
+    let hex = out.toString('latin1').replace(/[^0-9a-fA-F]/g, '')
+    if (hex.length % 2 === 1) hex += '0'
+    const b = Buffer.alloc(hex.length / 2)
+    for (let i = 0; i < b.length; i++) b[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+    out = b
+  }
+  return out.toString('latin1')
+}
+
 function decodeStream(s: RawStream): string | null {
   const filters = filterOf(s.dict)
   if (/\/Subtype\s*\/Image/.test(s.dict)) return null
   if (/\/Subtype\s*\/XML|XRef/i.test(s.dict)) return null
   if (filters.some(f => /DCTDecode|JPXDecode|JBIG2Decode|CCITTFaxDecode|RunLengthDecode|LZWDecode/.test(f))) return null
-  let data: Buffer = s.data
-  if (filters.includes('FlateDecode')) {
-    try { data = inflateSync(data) } catch {
-      try { data = inflateRawSync(data) } catch { return null }
-    }
-  } else if (filters.length > 0 && !filters.every(f => f === 'ASCIIHexDecode' || f === 'ASCII85Decode')) {
-    return null
+  if (filters.length > 0 && !filters.every(f => f === 'FlateDecode' || f === 'ASCIIHexDecode' || f === 'ASCII85Decode')) return null
+  // MAJOR-3：两种切法都试（/Length 优先；失败再试 endstream 回退；有 Length 时也拿回退切法兜底），成功即用。
+  const candidates: Buffer[] = []
+  if (s.dataByLength) candidates.push(s.dataByLength)
+  candidates.push(s.dataByEnd)
+  for (const c of candidates) {
+    const r = decodeOne(c, filters)
+    if (r !== null) return r
   }
-  if (filters.includes('ASCIIHexDecode')) {
-    let hex = data.toString('latin1').replace(/[^0-9a-fA-F]/g, '')
-    if (hex.length % 2 === 1) hex += '0'
-    const b = Buffer.alloc(hex.length / 2)
-    for (let i = 0; i < b.length; i++) b[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
-    data = b
-  }
-  return data.toString('latin1')
+  return null
 }
 
 function looksLikeContentStream(s: string): boolean {
@@ -423,6 +456,8 @@ export interface PdfExtract {
   textStreams: number
   /** 产出可读文本的内容流所在对象号（用于 页 → /Contents 映射） */
   textObjs: Set<number>
+  /** 每个流对象解压后的文本（object number → decoded stream text），供 XObject / Do 判定 */
+  decodedByObj: Map<number, string>
 }
 
 /** 抽取 PDF 文本层。永不抛（畸形输入 → 空文本）。 */
@@ -449,14 +484,24 @@ export function extractPdf(buf: Buffer): PdfExtract {
       if (d.objNum !== null) textObjs.add(d.objNum)
     }
   }
-  return { text: parts.join('\n'), cmaps, streams: streams.length, textStreams, textObjs }
+  const decodedByObj = new Map<number, string>()
+  for (const d of decoded) if (d.objNum !== null) decodedByObj.set(d.objNum, d.text)
+  return { text: parts.join('\n'), cmaps, streams: streams.length, textStreams, textObjs, decodedByObj }
 }
 
 // ---------------------------------------------------------------- 页 → 内容流 映射（scannedPages 用）
 
-interface PageRef { objNum: number; contents: number[] }
+export interface PageRef {
+  objNum: number
+  /** /Contents 指向的流对象号（`N 0 R` 或 `[..]`；`N 0 R` 指向数组时已解一层）；null = 无法判定 */
+  contents: number[] | null
+  /** /Contents 是内联流（pypdf 风格 `<< /Length N >> stream …`，不单独成对象） */
+  contentsInline: boolean
+  /** 该页对象的原文片段（供 /XObject 映射与内联流判定） */
+  seg: string
+}
 
-/** 扫出所有 /Type /Page 对象及其 /Contents 引用（`N 0 R` 或 `[N 0 R M 0 R ...]`）。 */
+/** 扫出所有 /Type /Page 对象及其 /Contents 操作数形态。 */
 export function parsePageObjects(latin: string): PageRef[] {
   const out: PageRef[] = []
   const re = /(\d+)\s+\d+\s+obj\b/g
@@ -466,28 +511,129 @@ export function parsePageObjects(latin: string): PageRef[] {
     const end = latin.indexOf('endobj', start)
     const seg = latin.slice(start, end < 0 ? Math.min(latin.length, start + 20000) : end)
     if (!/\/Type\s*\/Page(?![sA-Za-z])/.test(seg)) continue
-    const c = /\/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)/.exec(seg)
-    const refs: number[] = []
-    if (c) for (const r of c[1]!.matchAll(/(\d+)\s+\d+\s+R/g)) refs.push(Number(r[1]))
-    out.push({ objNum: Number(m[1]), contents: refs })
+    const ci = seg.search(/\/Contents\b/)
+    let contents: number[] | null = null
+    let contentsInline = false
+    if (ci >= 0) {
+      const rest = seg.slice(ci + 9)
+      const arr = /^\s*\[([^\]]*)\]/.exec(rest)
+      const ref = /^\s*(\d+)\s+(\d+)\s+R\b/.exec(rest)
+      if (arr) {
+        contents = []
+        for (const r of arr[1]!.matchAll(/(\d+)\s+\d+\s+R/g)) contents.push(Number(r[1]))
+      } else if (ref) {
+        contents = [Number(ref[1])] // 可能是间接数组，由 countTextPages 再解一层
+        contents = resolveContentsRef(latin, contents)
+      } else if (/^\s*<</.test(rest)) {
+        contentsInline = true
+        contents = []
+      } else {
+        contents = null // 形态不认识 → 未知
+      }
+    } else {
+      contents = [] // 没有 /Contents：空白页（Contents 不可继承）→ 确定无文本
+    }
+    out.push({ objNum: Number(m[1]), contents, contentsInline, seg })
   }
   return out
 }
 
+/** 对象号 → 对象原文（`N G obj … endobj`）；找不到返回 undefined。 */
+function objectBody(latin: string, num: number): string | undefined {
+  const re = new RegExp(`(?:^|[^0-9])${num}\\s+\\d+\\s+obj\\b`)
+  const m = re.exec(latin)
+  if (!m) return undefined
+  const start = m.index
+  const end = latin.indexOf('endobj', start)
+  return latin.slice(start, end < 0 ? Math.min(latin.length, start + 20000) : end)
+}
+
+/** `/Contents N 0 R` 指向的是流对象就用 [N]；指向数组 `[a 0 R b 0 R]` 则解一层成 [a, b]；找不到 → null（未知）。 */
+function resolveContentsRef(latin: string, refs: number[]): number[] | null {
+  if (refs.length !== 1) return refs
+  const body = objectBody(latin, refs[0]!)
+  if (body === undefined) return null
+  const arr = /obj\b\s*\[\s*([^\]]*)\]/.exec(body)
+  if (arr) {
+    const out: number[] = []
+    for (const r of arr[1]!.matchAll(/(\d+)\s+\d+\s+R/g)) out.push(Number(r[1]))
+    return out
+  }
+  if (/\bstream\b/.test(body)) return refs
+  return null
+}
+
+/** 内联内容流（pypdf 风格）是否含文本算子。 */
+function inlineContentHasText(seg: string): boolean | null {
+  const i = seg.search(/\/Contents\b/)
+  if (i < 0) return null
+  const sIdx = seg.indexOf('stream', i)
+  if (sIdx < 0) return null
+  let ds = sIdx + 6
+  if (seg.charAt(ds) === '\r') ds++
+  if (seg.charAt(ds) === '\n') ds++
+  const es = seg.indexOf('endstream', ds)
+  if (es < 0) return null
+  let data = seg.slice(ds, es)
+  const dict = seg.slice(i, sIdx)
+  if (/\/Filter\s*\/FlateDecode/.test(dict)) return null // 内联且压缩 → 不判（保守未知）
+  if (/\/Filter/.test(dict)) return null
+  if (/\b(BT|Tj|TJ)\b/.test(data)) return true
+  return false
+}
+
 /**
- * 有多少页「带文本层」：按每页 /Contents 引用映射页 → 流（同一流被多页引用时每页都算有文本）。
- * 映射不可用（解析不到页对象 / 页对象无 /Contents）→ 返回 -1 表示未知。
+ * 有多少页「带文本层」。
+ * 返回 number = 确定值；null = 有页面无法判定（→ 调用方应把 scannedPages 置 0，宁漏报不误拒）。
+ *
+ * 判定一页有文本的路径（按序）：
+ *  1) /Contents 是内联流（pypdf）→ 解出内容看有无 BT/Tj/TJ；
+ *  2) /Contents 引用（含 `N 0 R` → `N` 是数组的间接数组）指向的流对象在 textObjs 里；
+ *  3) 该页内容流里有 `/Name Do`（Form XObject 承载文本）→ 在页的 /XObject 映射（或全文字典）里
+ *     找到 /Name → objNum，若在 textObjs 里 → 有文本；映射不到 → 未知（null）。
+ * 任何一步得不出结论（对象找不到 / 形态不认识 / 内容压缩内联）→ 返回 null。
  */
-export function countTextPages(latin: string, textObjs: Set<number>): number {
+export function countTextPages(latin: string, textObjs: Set<number>, decodedByObj?: Map<number, string>): number | null {
   if (textObjs.size === 0) return 0
   const pages = parsePageObjects(latin)
-  if (pages.length === 0) return -1
+  if (pages.length === 0) return null
   let n = 0
   for (const pg of pages) {
-    if (pg.contents.length === 0) continue
-    if (pg.contents.some(o => textObjs.has(o))) n++
+    const verdict = pageHasText(latin, pg, textObjs, decodedByObj)
+    if (verdict === null) return null // 任一页无法判定 → 整个映射作废（保守置 0）
+    if (verdict) n++
   }
   return n
+}
+
+/**
+ * 单页是否有文本层：true / false / null（无法判定）。
+ * 路线：内联流 → 内容流对象号 ∈ textObjs → 内容流里的 `/Name Do` 指向的 XObject ∈ textObjs。
+ */
+function pageHasText(latin: string, pg: PageRef, textObjs: Set<number>, decodedByObj?: Map<number, string>): boolean | null {
+  if (pg.contentsInline) return inlineContentHasText(pg.seg)
+  if (pg.contents === null) return null
+  if (pg.contents.length === 0) return false // 无 /Contents 的空白页：确定无文本
+  if (pg.contents.some(o => textObjs.has(o))) return true
+  // Form XObject：页内容流里的 `/Name Do`，文本在 Form 流（该流对象号 ∈ textObjs）里
+  let anyDo = false
+  let anyTextXObject = false
+  for (const o of pg.contents) {
+    const dec = decodedByObj?.get(o)
+    if (dec === undefined) return null // 内容流解不出来 → 无法判定
+    for (const dm of dec.matchAll(/\/([^\s/<>\[\]()]+)\s+Do\b/g)) {
+      anyDo = true
+      const nm = dm[1]!
+      const re = new RegExp(`/${nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(\\d+)\\s+\\d+\\s+R\\b`)
+      const mm = re.exec(pg.seg) ?? re.exec(latin)
+      if (!mm) return null // XObject 名字映射不到对象号 → 无法判定
+      const xn = Number(mm[1])
+      if (textObjs.has(xn)) anyTextXObject = true
+    }
+  }
+  if (anyTextXObject) return true
+  if (anyDo) return false // 画了 XObject 但都不含文本（如纯图片）→ 该页无文本
+  return false // 内容流没有文本算子、也没画 XObject → 无文本
 }
 
 function countPages(buf: Buffer): number {
@@ -506,9 +652,10 @@ export function parsePdf(buf: Buffer): DocParseResult {
   const encrypted = /\/Encrypt\b/.test(raw)
   if (encrypted) notes.push('PDF 已加密（/Encrypt）：无法抽取文本层，按扫描件处理')
 
-  let extracted: PdfExtract = { text: '', cmaps: [], streams: 0, textStreams: 0, textObjs: new Set<number>() }
+  const emptyExtract = (): PdfExtract => ({ text: '', cmaps: [], streams: 0, textStreams: 0, textObjs: new Set<number>(), decodedByObj: new Map<number, string>() })
+  let extracted: PdfExtract = emptyExtract()
   if (!encrypted) {
-    try { extracted = extractPdf(buf) } catch { extracted = { text: '', cmaps: [], streams: 0, textStreams: 0, textObjs: new Set<number>() } }
+    try { extracted = extractPdf(buf) } catch { extracted = emptyExtract() }
   }
 
   // 页数：优先用 /Type /Page 对象个数（对象流压缩的 PDF 解析不到时退回正则计数 / 文本流数）
@@ -529,13 +676,11 @@ export function parsePdf(buf: Buffer): DocParseResult {
   // scannedPages = 页数 − 「有文本层的页数」。页 → 文本流 必须按 /Contents 引用映射：
   // 共享同一内容流的多页各算 1 页有文本（不能用「有文本的内容流数」直接当页数）；
   // 映射不可用（页对象是压缩对象流 / Form XObject 里的文本 / 无 /Contents）→ 保守置 0（有文本即不算扫描件）。
+  // 任一页无法判定（间接数组解不开 / Form XObject 映射不到 / 内联压缩流）→ textPages=null → scannedPages 置 0：
+  // 宁漏报（扫描页少算）也不误拒（把纯文本 PDF 判成 scannedRatio 超限 → acceptable=false）。
   let scannedPages = 0
-  const textPages = countTextPages(raw, extracted.textObjs)
-  if (textPages > 0) scannedPages = Math.max(0, pages - textPages)
-  else if (extracted.textObjs.size === 0 && pageObjs.length > 0) {
-    // 抽到文本但找不到产生文本的流对象号（极其罕见）→ 按有文本处理
-    scannedPages = 0
-  }
+  const textPages = countTextPages(raw, extracted.textObjs, extracted.decodedByObj)
+  if (textPages !== null) scannedPages = Math.max(0, pages - Math.min(pages, textPages))
 
   const result: DocParseResult = {
     blocks,

@@ -367,7 +367,7 @@ test('md: 无 # 标题 → 整本 1 章 title=正文；未闭合围栏吃掉余�
   assert.deepEqual(r.blocks.map(b => b.type), ['paragraph', 'paragraph', 'code'])
 })
 
-test('D7 md: 列表项后的普通行不再并入列表块（遇非列表行即 flush）', () => {
+test('D7 md: 顶格的普通行在列表之后另起普通段落（不再并入列表块）', () => {
   const src = ['- 第一项', '- 第二项', '普通段落紧跟列表之后。', '', '- 第三项', '紧接列表的段落。', '', '下一段。'].join('\n')
   const r = parseMdText(src)
   const texts = r.blocks.map(b => b.text)
@@ -378,6 +378,20 @@ test('D7 md: 列表项后的普通行不再并入列表块（遇非列表行即 
 test('D7 md: 列表项之后的行一律 flush（与「遇非列表行即 flush」一致）', () => {
   const r = parseMdText('- item one\n- item two\nNormal para.\nstill same paragraph.')
   assert.deepEqual(r.blocks.map(b => b.text), ['- item one', '- item two', 'Normal para.\nstill same paragraph.'])
+})
+
+test('MINOR-1 md: 列表缩进续行（至少 2 空格或制表符）并回上一列表项 → 2 块', () => {
+  const r = parseMdText('- 第一项\n  续行属于第一项\n- 第二项')
+  assert.deepEqual(r.blocks.map(b => b.text), ['- 第一项\n  续行属于第一项', '- 第二项'])
+  // 制表符续行同样并回
+  const r2 = parseMdText('- 第一项\n\t续行属于第一项\n- 第二项')
+  assert.deepEqual(r2.blocks.map(b => b.text), ['- 第一项\n\t续行属于第一项', '- 第二项'])
+  // 有序列表续行
+  const r3 = parseMdText('1. 第一项\n   续行属于第一项\n2. 第二项\n普通段落。')
+  assert.deepEqual(r3.blocks.map(b => b.text), ['1. 第一项\n   续行属于第一项', '2. 第二项', '普通段落。'])
+  // 单空格缩进不算续行 → flush 后另起一段
+  const r4 = parseMdText('- 第一项\n 只缩进一个空格\n- 第二项')
+  assert.deepEqual(r4.blocks.map(b => b.text), ['- 第一项', '只缩进一个空格', '- 第二项'])
 })
 
 // ------------------------------------------------------------------ txt
@@ -449,6 +463,76 @@ test('D7 txt: 无空格章题「第一章绪论」识别；「第一章节」/�
   const chs = assembleChapters(r.blocks)
   assert.deepEqual(chs.map(c => c.title), ['第一章绪论', '第二章方法'])
   assert.equal(chs[0]!.blocks[0]!.headingLevel, 1)
+})
+
+test('MAJOR-1 txt: 无空格章题放宽不再误判正文行（「第一章介绍了研究背景」等 → 非 heading）', () => {
+  // 复验员反例：这三句过去被当成章标题，把全书切碎
+  assert.equal(txtChapterLevel('第一章介绍了研究背景'), undefined)
+  assert.equal(txtChapterLevel('第二章将讨论方法'), undefined)
+  assert.equal(txtChapterLevel('第三章是本文重点'), undefined)
+  // 更多正文句（常见动词/助词/连词起头）
+  assert.equal(txtChapterLevel('第一章分析了数据来源'), undefined)
+  assert.equal(txtChapterLevel('第二章的文献综述'), undefined)
+  assert.equal(txtChapterLevel('第三章主要包括三节'), undefined)
+  assert.equal(txtChapterLevel('第一章通过实验验证'), undefined)
+  assert.equal(txtChapterLevel('第二章与第三章的关系'), undefined)
+  // 正例仍中
+  assert.equal(txtChapterLevel('第一章绪论'), 1)
+  assert.equal(txtChapterLevel('第一章 绪论'), 1)
+  assert.equal(txtChapterLevel('第一章\u3000绪论'), 1, '全角空格也是分隔符')
+  assert.equal(txtChapterLevel('第一章：绪论'), 1)
+  assert.equal(txtChapterLevel('第二章研究方法'), 1)
+  assert.equal(txtChapterLevel('第三章结论'), 1)
+
+  // parseTxtText 端到端：正文句不切章 → 整本 1 章「正文」
+  const r = parseTxtText('第一章介绍了研究背景\n第二章分析了数据来源\n')
+  assert.equal(r.blocks.every(b => b.type === 'paragraph'), true, JSON.stringify(r.blocks.map(b => [b.type, b.text])))
+  const chs = assembleChapters(r.blocks)
+  assert.equal(chs.length, 1)
+  assert.equal(chs[0]!.title, '正文')
+  // 真章题 + 正文句混合：只有真章题切章
+  const r2 = parseTxtText('第一章 绪论\n第一章介绍了研究背景\n第二章 方法\n第二章将讨论方法\n')
+  const chs2 = assembleChapters(r2.blocks)
+  assert.deepEqual(chs2.map(c => c.title), ['第一章 绪论', '第二章 方法'])
+  assert.ok(chs2[0]!.blocks.some(b => b.type === 'paragraph' && b.text === '第一章介绍了研究背景'))
+})
+
+// 用 ToUnicode CMap 的 PDF 助手：任意中文行 → 文本层（pdfTextStream 只支持 latin1）
+function pdfWithCmapLines(lines: string[]): Buffer {
+  const charset: string[] = []
+  const codeOf = new Map<string, number>()
+  for (const l of lines) for (const ch of l) if (!codeOf.has(ch)) { codeOf.set(ch, 0x0001 + codeOf.size); charset.push(ch) }
+  const bf = [...codeOf.entries()].map(([ch, c]) => `<${c.toString(16).padStart(4, '0')}> <${ch.charCodeAt(0).toString(16).padStart(4, '0')}>`).join(' ')
+  const cmap = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar ${bf} endbfchar endcmap end end`
+  let content = ''
+  let y = 700
+  for (const l of lines) {
+    const hex = [...l].map(ch => codeOf.get(ch)!.toString(16).padStart(4, '0')).join('')
+    content += `BT /F1 12 Tf 72 ${y} Td <${hex}> Tj ET\n`
+    y -= 14
+  }
+  const parts = ['%PDF-1.4\n']
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n')
+  parts.push('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n')
+  parts.push(`4 0 obj\n<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`)
+  parts.push(`5 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R >>\nendobj\n`)
+  parts.push(`6 0 obj\n<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream\nendobj\n`)
+  return joinPdf(parts)
+}
+
+test('MAJOR-1 pdf: 正文里以「第X章…」开头的行不被当作标题（blocksFromPdfText 同用 txtChapterLevel）', () => {
+  // 中文正文行（CMap 文本层）：两句都不出 heading
+  const r = parsePdf(pdfWithCmapLines(['第一章介绍了研究背景', '第二章将讨论方法', '第三章是本文重点', '这是普通正文。']))
+  const headings = r.blocks.filter(b => b.type === 'heading')
+  assert.deepEqual(headings.map(b => b.text), [], '中文正文句不是 heading')
+  const all = r.blocks.map(b => b.text).join('\n')
+  assert.ok(all.includes('第一章介绍了研究背景'))
+  // 真章题「第一章绪论」仍是 heading level 1；随后正文句不是
+  const r2 = parsePdf(pdfWithCmapLines(['第一章绪论', '第一章介绍了研究背景', '第二章方法', '第二章将讨论方法']))
+  assert.deepEqual(r2.blocks.filter(b => b.type === 'heading').map(b => b.text), ['第一章绪论', '第二章方法'])
+  const chs2 = assembleChapters(r2.blocks)
+  assert.deepEqual(chs2.map(c => c.title), ['第一章绪论', '第二章方法'])
 })
 
 // ------------------------------------------------------------------ epub
@@ -617,6 +701,88 @@ test('D2 pdf: 一页多流（/Contents [a b]）+ 空白页 → scannedPages 按�
   assert.equal(r.diagnostics!.scannedPages, 1)
 })
 
+// ---- MAJOR-2: scannedPages 映射不到时必须保守为 0（宁漏报不误拒） ----
+
+function qualityOfPdfRaw(r: { blocks: { type: string; text: string }[]; diagnostics?: any }): ReturnType<typeof assessQuality> {
+  const d = r.diagnostics ?? {}
+  return assessQuality({
+    source: 'pdf', sourcePath: 'x.pdf', sourceSha256: '0'.repeat(64), title: 't',
+    chapters: [{ title: '正文', blocks: r.blocks as never[] }], blocks: r.blocks as never[],
+    diagnostics: { pages: d.pages ?? 1, scannedPages: d.scannedPages ?? 0, fontDamage: Boolean(d.fontDamage), notes: d.notes ?? [] },
+  })
+}
+
+function joinPdf(parts: string[]): Buffer {
+  return Buffer.from('%PDF-1.4\n' + parts.join('') + 'trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1')
+}
+
+function streamObj(num: number, content: string): string {
+  return `${num} 0 obj\n<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream\nendobj\n`
+}
+
+test('MAJOR-2A pdf: /Contents 指向间接数组（8 0 obj [ 6 0 R ]）→ 20 页不算扫描页', () => {
+  const content = 'BT /F1 12 Tf 72 700 Td (Text on page) Tj ET'
+  const parts: string[] = []
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 20 >>\nendobj\n')
+  for (let i = 0; i < 4; i++) parts.push(`${20 + i} 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>\nendobj\n`)
+  for (let i = 0; i < 16; i++) parts.push(`${40 + i} 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>\nendobj\n`)
+  parts.push('8 0 obj\n[ 6 0 R ]\nendobj\n')
+  parts.push(streamObj(6, content))
+  const r = parsePdf(joinPdf(parts))
+  assert.equal(r.diagnostics!.pages, 20)
+  assert.equal(r.diagnostics!.scannedPages, 0, '间接数组的 4 页也指向有文本的流 → 不是扫描页')
+  const q = qualityOfPdfRaw(r)
+  assert.equal(q.scannedRatio, 0)
+  assert.equal(q.acceptable, true)
+})
+
+test('MAJOR-2B pdf: 页 /Contents 是 `q /Fm1 Do Q`、文本在 Form XObject → scannedPages 0', () => {
+  const pageContent = 'q /Fm1 Do Q'
+  const form = 'BT /F1 12 Tf 72 700 Td (Form text content) Tj ET'
+  const parts: string[] = []
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 2 >>\nendobj\n')
+  for (let i = 0; i < 2; i++) parts.push(`${3 + i} 0 obj\n<< /Type /Page /Parent 2 0 R /Contents ${5 + i} 0 R /Resources << /XObject << /Fm1 7 0 R >> >> >>\nendobj\n`)
+  parts.push(streamObj(5, pageContent))
+  parts.push(streamObj(6, pageContent))
+  parts.push(`7 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length ${Buffer.byteLength(form, 'latin1')} >>\nstream\n${form}\nendstream\nendobj\n`)
+  const r = parsePdf(joinPdf(parts))
+  assert.equal(r.diagnostics!.pages, 2)
+  assert.equal(r.diagnostics!.scannedPages, 0, 'Form XObject 里的文本 → 2 页都有文本层')
+  assert.equal(r.diagnostics!.scannedPages, 0)
+  assert.ok(r.blocks.some(b => b.text.includes('Form text content')))
+  assert.equal(qualityOfPdfRaw(r).acceptable, true)
+})
+
+test('MAJOR-2C pdf: pypdf 风格内联 /Contents << /Length N >> stream… → 不算扫描页', () => {
+  const content = 'BT /F1 12 Tf 72 700 Td (Inline content text) Tj ET'
+  const parts: string[] = []
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n')
+  parts.push(`3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents << /Length ${content.length} >> stream\n${content}\nendstream >>\nendobj\n`)
+  const r = parsePdf(joinPdf(parts))
+  assert.equal(r.diagnostics!.pages, 1)
+  assert.equal(r.diagnostics!.scannedPages, 0, '内联内容流（pypdf 写法）不应当作无内容页')
+  assert.ok(r.blocks.some(b => b.text.includes('Inline content text')))
+})
+
+test('MAJOR-2 pdf: 映射无法判定时宁可 scannedPages=0（不把纯文本 PDF 误判 scannedRatio 超限）', () => {
+  // /Contents 4 0 R 指向的对象根本不存在（找不到 → 未知）→ 不能计成扫描页
+  const content = 'BT /F1 12 Tf 72 700 Td (Some extractable text) Tj ET'
+  const parts: string[] = []
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 2 >>\nendobj\n')
+  parts.push('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n')
+  parts.push('5 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>\nendobj\n')
+  parts.push(streamObj(6, content))
+  // 4 0 obj 缺失
+  const r = parsePdf(joinPdf(parts))
+  assert.equal(r.diagnostics!.pages, 2)
+  assert.equal(r.diagnostics!.scannedPages, 0, '有一页 /Contents 解析不到 → 未知 → 全部保守置 0')
+  assert.equal(qualityOfPdfRaw(r).acceptable, true)
+})
+
 test('pdf: ToUnicode CMap（2 字节码）→ 中文文本层可抽出', () => {
   // 给「第一章 导论」的每个字符分配 0x0001.. 的 2 字节码
   const text = '第一章 导论'
@@ -684,6 +850,42 @@ test('D5 pdf: 康熙部首汉字（第⼀章 U+2F00）经 NFKC 认章 → headin
   // 同样地 txtChapterLevel 对康熙部首行做 NFKC 判定
   assert.equal(txtChapterLevel('第\u2F00章 导论'), 1)
   assert.equal(txtChapterLevel('第\u2F00节 小节'), 2)
+})
+
+test('MAJOR-3 pdf: Flate 数据末字节恰是 0x0A → 用 /Length 切流完整解压，不再静默丢页', () => {
+  // 构造一段内容，其 deflate 输出最后一字节恰为 0x0A（旧版把尾随 \n 剪掉 → inflate 失败 → 整页丢）
+  let content = ''
+  let data: Buffer | null = null
+  for (let k = 0; k < 20000; k++) {
+    const candidate = 'BT /F1 12 Tf 72 700 Td (Page with trailing newline byte) Tj ET' + ' '.repeat(k % 7) + '%' + k
+    const d = deflateSync(Buffer.from(candidate, 'latin1'))
+    if (d[d.length - 1] === 0x0a) { content = candidate; data = d; break }
+  }
+  assert.ok(data !== null, '应能找到 deflate 末字节为 0x0A 的样本')
+  const parts: string[] = []
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n')
+  parts.push('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n')
+  parts.push('4 0 obj\n<< /Filter /FlateDecode /Length ' + data!.length + ' >>\nstream\n')
+  const tail = Buffer.from('\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1')
+  const buf = Buffer.concat([Buffer.from('%PDF-1.4\n' + parts.join(''), 'latin1'), data!, tail])
+  const r = parsePdf(buf)
+  assert.equal(r.scanned, undefined)
+  assert.ok(r.blocks.some(b => b.text.includes('Page with trailing newline byte')), '末字节 0x0A 的流应完整解压：' + JSON.stringify(r.blocks.map(b => b.text.slice(0, 40))))
+  assert.equal(r.diagnostics!.scannedPages, 0)
+  assert.equal(qualityOfPdfRaw(r).acceptable, true)
+})
+
+test('MAJOR-3 pdf: 无 /Length 的旧式流仍可解（endstream 回退只去掉紧贴的一个 EOL）', () => {
+  const content = 'BT /F1 12 Tf 72 700 Td (Legacy stream without Length) Tj ET'
+  const parts: string[] = []
+  parts.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  parts.push('2 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n')
+  parts.push('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n')
+  parts.push(`4 0 obj\n<< >>\nstream\n${content}\nendstream\nendobj\n`)
+  const r = parsePdf(joinPdf(parts))
+  assert.ok(r.blocks.some(b => b.text.includes('Legacy stream without Length')))
+  assert.equal(r.diagnostics!.scannedPages, 0)
 })
 
 test('pdf: 无文本层（纯图片/空流）→ scanned 标记、blocks 空、不抛', () => {
