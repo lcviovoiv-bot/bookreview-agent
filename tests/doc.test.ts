@@ -1,0 +1,643 @@
+/**
+ * tests/doc.test.ts —— B0-02 文档解析验收测试（src/doc/*）。
+ * 只用 node:test + node:assert；docx / epub 夹具用 src/util/zip.ts 的 zipWrite 现场造在临时目录。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zipWrite } from '../src/util/zip.ts'
+import { deflateSync } from 'node:zlib'
+import { parseDocument, detectFormat } from '../src/doc/index.ts'
+import { parseDocx } from '../src/doc/docx.ts'
+import { parseMdText } from '../src/doc/md.ts'
+import { parseTxtText } from '../src/doc/txt.ts'
+import { parseEpub } from '../src/doc/epub.ts'
+import { parsePdf } from '../src/doc/pdf.ts'
+import { assessQuality, qualityGate } from '../src/doc/quality.ts'
+import { assembleChapters } from '../src/doc/assemble.ts'
+import { parseXml, textOf } from '../src/doc/xml.ts'
+import { BrError } from '../src/util/errors.ts'
+import type { ParsedDoc } from '../src/doc/index.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'bookreview-doc-test-'))
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+
+const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+const RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`
+
+function docx(parts: Record<string, string>): Buffer {
+  const entries = Object.entries(parts).map(([name, xml]) => ({ name, data: Buffer.from(xml, 'utf8') }))
+  return zipWrite([{ name: '[Content_Types].xml', data: Buffer.from('<Types/>', 'utf8') }, { name: '_rels/.rels', data: Buffer.from(RELS, 'utf8') }, ...entries])
+}
+
+function docXml(body: string): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W_NS}><w:body>${body}</w:body></w:document>`
+}
+
+function para(text: string, opts: { style?: string; outline?: number; runs?: string } = {}): string {
+  const ppr = opts.style || opts.outline !== undefined
+    ? `<w:pPr>${opts.style ? `<w:pStyle w:val="${opts.style}"/>` : ''}${opts.outline !== undefined ? `<w:outlineLvl w:val="${opts.outline}"/>` : ''}</w:pPr>`
+    : ''
+  const runs = opts.runs ?? `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
+  return `<w:p>${ppr}${runs}</w:p>`
+}
+
+// ------------------------------------------------------------------ XML 扫描器
+
+test('xml: 解析元素 / 属性 / 实体 / CDATA / 自闭合 / 注释', () => {
+  const root = parseXml('<?xml version="1.0"?><!-- c --><a x="1" y=\'2&\'><b>hi &amp; &lt;x&gt; &#x4e2d;&#25991;</b><c/><![CDATA[raw <tag>]]></a>')
+  const a = root.children[0]!
+  assert.equal(a.name, 'a')
+  assert.equal(a.attrs.x, '1')
+  assert.equal(a.attrs.y, '2&')
+  assert.equal(textOf(a), 'hi & <x> 中文raw <tag>')
+  assert.equal(a.children.filter(c => c.name === 'c').length, 1)
+})
+
+// ------------------------------------------------------------------ docx
+
+const DOCX_MAIN = docXml([
+  para('书名：测试样书', { style: 'Title' }),
+  para('序言段落：这是前置文字。'),
+  // 第 1 章：Heading1
+  para('第一章 导论', { style: 'Heading1' }),
+  para('这是第一章的正文第一段。'),
+  // 多 run 段落
+  para('', { runs: '<w:r><w:t>第一</w:t></w:r><w:r><w:t xml:space="preserve">个 run</w:t></w:r><w:r><w:t>拼成的句子。</w:t></w:r>' }),
+  // 表格：1 行 2 列；表内段落也会占用 docxParagraph 序号
+  `<w:tbl><w:tblPr/><w:tr><w:tc>${para('表 1-1 数据')}</w:tc><w:tc>${para('数值')}</w:tc></w:tr><w:tr><w:tc>${para('甲')}</w:tc><w:tc>${para('12')}</w:tc></w:tr></w:tbl>`,
+  // 脚注引用段
+  `<w:p><w:r><w:t>带脚注的句子。</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>`,
+  // 修订：w:ins 包装的整段
+  `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:ins w:id="9" w:author="a"><w:r><w:t>被修订插入的标题不应开新章</w:t></w:r></w:ins></w:p>`,
+  `<w:p><w:del w:id="10" w:author="a"><w:r><w:delText>被删除的文字</w:delText></w:r></w:del><w:r><w:t>保留的文字。</w:t></w:r></w:p>`,
+  // 域代码：fldSimple 与 instrText
+  '<w:p><w:fldSimple w:instr=" PAGE "><w:r><w:t>3</w:t></w:r></w:fldSimple><w:r><w:t>页码域段落</w:t></w:r></w:p>',
+  '<w:p><w:r><w:instrText> REF x </w:instrText></w:r><w:r><w:t>域代码段落</w:t></w:r></w:p>',
+  // 文本框：宿主段 + txbxContent
+  `<w:p><w:r><w:t>宿主段落文字</w:t></w:r><w:r><w:pict><w:txbxContent>${para('文本框里的文字')}</w:txbxContent></w:pict></w:r></w:p>`,
+  // 第 2 章：outlineLvl 0 的可见标题（不靠样式）
+  para('第二章 方法', { outline: 0 }),
+  para('第二章正文。'),
+  // 节标题（Heading 2）
+  para('2.1 小节', { style: 'Heading2' }),
+  para('小节正文。'),
+  // 批注引用
+  `<w:p><w:r><w:t>被批注的句子。</w:t></w:r><w:commentRangeStart w:id="0"/><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>`,
+  // 参考文献标题 + 条目
+  para('参考文献', { style: 'Heading1' }),
+  para('[1] 张三. 测试书[M]. 北京: 测试出版社, 2020.'),
+].join(''))
+
+const DOCX_FOOTNOTES = `<?xml version="1.0" encoding="UTF-8"?><w:footnotes ${W_NS}>
+<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>分隔符</w:t></w:r></w:p></w:footnote>
+<w:footnote w:id="1"><w:p><w:r><w:t>这是脚注 1 的文本。</w:t></w:r></w:p></w:footnote>
+</w:footnotes>`
+
+const DOCX_COMMENTS = `<?xml version="1.0" encoding="UTF-8"?><w:comments ${W_NS}>
+<w:comment w:id="0" w:author="编辑" w:date="2026-01-01T00:00:00Z"><w:p><w:r><w:t>这条批注请核实。</w:t></w:r></w:p></w:comment>
+</w:comments>`
+
+const DOCX_STYLES = `<?xml version="1.0" encoding="UTF-8"?><w:styles ${W_NS}>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/></w:style>
+<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>
+</w:styles>`
+
+const DOCX_HEADER = `<?xml version="1.0" encoding="UTF-8"?><w:hdr ${W_NS}><w:p><w:r><w:t>测试样书 · 页眉</w:t></w:r></w:p></w:hdr>`
+const DOCX_FOOTER = `<?xml version="1.0" encoding="UTF-8"?><w:ftr ${W_NS}><w:p><w:r><w:t>页脚 - 1 -</w:t></w:r></w:p></w:ftr>`
+const DOCX_CORE = `<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>测试样书的书名</dc:title></cp:coreProperties>`
+
+function buildDocxFile(): string {
+  const buf = docx({
+    'word/document.xml': DOCX_MAIN,
+    'word/footnotes.xml': DOCX_FOOTNOTES,
+    'word/comments.xml': DOCX_COMMENTS,
+    'word/styles.xml': DOCX_STYLES,
+    'word/header1.xml': DOCX_HEADER,
+    'word/footer1.xml': DOCX_FOOTER,
+    'docProps/core.xml': DOCX_CORE,
+  })
+  const p = join(tmp, 'sample.docx')
+  writeFileSync(p, buf)
+  return p
+}
+
+test('docx: 段落 / 多 run 拼接 / 标题层级 / 表格 / 脚注 / 批注 / 页眉页脚 / 排除标记 / docxParagraph', async () => {
+  const p = buildDocxFile()
+  const doc = await parseDocument(p)
+
+  assert.equal(doc.source, 'docx')
+  assert.equal(doc.sourcePath, p)
+  assert.match(doc.sourceSha256, /^[0-9a-f]{64}$/)
+  assert.equal(doc.title, '测试样书的书名')
+
+  const b = doc.blocks
+  const find = (text: string) => b.find(x => x.text === text)
+
+  // 多 run 拼接
+  assert.ok(find('第一个 run拼成的句子。'), '多 run 应拼成一块')
+
+  // 标题
+  const h1 = find('第一章 导论')!
+  assert.equal(h1.type, 'heading')
+  assert.equal(h1.headingLevel, 1)
+  const h2 = b.find(x => x.type === 'heading' && x.headingLevel === 2)!
+  assert.equal(h2.text, '2.1 小节')
+  const outlineH1 = find('第二章 方法')!
+  assert.equal(outlineH1.type, 'heading')
+  assert.equal(outlineH1.headingLevel, 1)
+
+  // 表格块：行 \n、单元格 \t；docxParagraph = -1
+  const tbl = b.find(x => x.type === 'table')!
+  assert.equal(tbl.text, '表 1-1 数据\t数值\n甲\t12')
+  assert.equal(tbl.docxParagraph, -1)
+
+  // 脚注紧随引用段、批注紧随批注引用段
+  const fn = b.find(x => x.type === 'footnote')!
+  assert.equal(fn.text, '这是脚注 1 的文本。')
+  assert.equal(fn.docxParagraph, -1)
+  assert.ok(b.findIndex(x => x.type === 'footnote') === b.findIndex(x => x.text === '带脚注的句子。') + 1, '脚注应紧随引用它的段落')
+  assert.equal(b.find(x => x.type === 'footnote' && x.text === '分隔符'), undefined, '分隔符脚注应跳过')
+  const cm = b.find(x => x.type === 'comment')!
+  assert.equal(cm.text, '这条批注请核实。')
+  assert.equal(cm.docxParagraph, -1)
+
+  // 页眉页脚
+  assert.equal(b.find(x => x.type === 'header')!.text, '测试样书 · 页眉')
+  assert.equal(b.find(x => x.type === 'footer')!.text, '页脚 - 1 -')
+
+  // 修订 / 域 / 文本框
+  const revIns = find('被修订插入的标题不应开新章')!
+  assert.equal(revIns.excluded, 'revision')
+  assert.notEqual(revIns.type, 'heading', '被排除的块不做标题识别')
+  const revDel = find('保留的文字。')!
+  assert.equal(revDel.excluded, 'revision')
+  assert.equal(revDel.text.includes('被删除的文字'), false, 'w:delText 不参与 w:t 拼接')
+  assert.equal(find('3页码域段落')!.excluded, 'field', 'w:fldSimple 段：w:t 拼接（含域结果 3），excluded=field')
+  assert.equal(find('域代码段落')!.excluded, 'field')
+  assert.equal(find('宿主段落文字')!.excluded, undefined)
+  const tb = find('文本框里的文字')!
+  assert.equal(tb.excluded, 'textbox')
+  assert.equal(tb.docxParagraph, 15, '文本框内段落按 w:p 文档序取号（宿主段 14，文本框段 15）')
+
+  // 参考文献区
+  assert.equal(find('[1] 张三. 测试书[M]. 北京: 测试出版社, 2020.')!.type, 'reference')
+
+  // docxParagraph = document.xml 中 w:p 的文档序（深度优先、0 起、含表内/文本框）
+  // 明细：0 书名、1 序言、2 第一章、3 正文第一段、4 多run、5 表内p、6 表内p、7 表内p、8 表内p、9 脚注引用段、10 修订插入、11 删除段、
+  // 12 fldSimple 段、13 instrText 段、14 宿主段、15 文本框段、16 第二章、17 第二章正文、18 2.1、19 小节正文、20 批注段、21 参考文献、22 [1] 条目
+  assert.equal(h1.docxParagraph, 2)
+  assert.equal(find('这是第一章的正文第一段。')!.docxParagraph, 3)
+  assert.equal(find('第一个 run拼成的句子。')!.docxParagraph, 4)
+  assert.equal(find('带脚注的句子。')!.docxParagraph, 9)
+  assert.equal(revIns.docxParagraph, 10)
+  assert.equal(outlineH1.docxParagraph, 16)
+  assert.equal(find('[1] 张三. 测试书[M]. 北京: 测试出版社, 2020.')!.docxParagraph, 22)
+  // docxParagraph 严格递增（正文流内）
+  let last = -1
+  for (const x of b) if ((x.docxParagraph ?? -1) >= 0) { assert.ok(x.docxParagraph! > last, `docxParagraph 应递增: ${x.text}`); last = x.docxParagraph! }
+
+  // 分章：前置 → '正文'；第一章；第二章；参考文献（headingLevel==1 开新章）
+  assert.deepEqual(doc.chapters.map(c => c.title), ['正文', '第一章 导论', '第二章 方法', '参考文献'])
+  assert.equal(doc.chapters[0]!.blocks[0]!.text, '书名：测试样书')
+  // 修订插入的 Heading1 不得开新章（否则会多出一章）
+  assert.equal(doc.chapters.length, 4)
+  // blocks === chapters 展开
+  const flat = doc.chapters.flatMap(c => c.blocks)
+  assert.equal(doc.blocks.length, flat.length)
+  assert.deepEqual(doc.blocks.map(x => x.text), flat.map(x => x.text))
+})
+
+test('docx: 同输入两次解析结果逐字节一致（确定性）', async () => {
+  const p = buildDocxFile()
+  const a = await parseDocument(p)
+  const b = await parseDocument(p)
+  assert.equal(JSON.stringify(a), JSON.stringify(b))
+})
+
+test('docx: 无标题样式的文档 → 整本 1 章 title=正文；空段不产生块；w:tab/w:br 不进文本', () => {
+  const buf = docx({
+    'word/document.xml': docXml('<w:p><w:r><w:t>第一段</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>第二段</w:t></w:r></w:p><w:p><w:r><w:t>前</w:t><w:tab/><w:t>后</w:t><w:br/><w:t>尾</w:t></w:r></w:p>'),
+  })
+  const r = parseDocx(buf)
+  assert.deepEqual(r.blocks.map(b => b.text), ['第一段', '第二段', '前后尾'])
+  const chapters = assembleChapters(r.blocks)
+  assert.equal(chapters.length, 1)
+  assert.equal(chapters[0]!.title, '正文')
+})
+
+test('docx: 无 document.xml 抛 BrError(DOCX_INVALID)；样式表名 标题 1 也能识别', () => {
+  assert.throws(() => parseDocx(zipWrite([{ name: 'a.txt', data: Buffer.from('x') }])), (e: unknown) => e instanceof BrError && e.code === 'DOCX_INVALID')
+  const styles = `<w:styles ${W_NS}><w:style w:type="paragraph" w:styleId="a1"><w:name w:val="标题 1"/></w:style></w:styles>`
+  const buf = docx({
+    'word/styles.xml': `<?xml version="1.0"?>${styles}`,
+    'word/document.xml': docXml(para('第一章 中文样式标题', { style: 'a1' }) + para('正文。')),
+  })
+  const r = parseDocx(buf)
+  assert.equal(r.blocks[0]!.type, 'heading')
+  assert.equal(r.blocks[0]!.headingLevel, 1)
+})
+
+// ------------------------------------------------------------------ md
+
+const MD = `# 第一章 导论
+
+这是第一段正文第一行，
+第二行仍在同一段。
+
+## 1.1 小节
+
+小节正文。
+
+> 这是一段引用文字。
+> 引用第二行。
+
+\`\`\`ts
+const a = 1 // 代码不进正文
+\`\`\`
+
+# 第二章 方法
+
+| 列A | 列B |
+| --- | --- |
+| a | b |
+
+- 列表项一
+- 列表项二
+
+# 参考文献
+
+[1] 李四. 测试书[M]. 2021.
+`
+
+test('md: # 分章 / 引用块 excluded:quote / 围栏代码 excluded:code / 表格 / 参考文献', async () => {
+  const p = join(tmp, 'sample.md')
+  writeFileSync(p, MD)
+  const doc = await parseDocument(p)
+  assert.equal(doc.source, 'md')
+  assert.deepEqual(doc.chapters.map(c => c.title), ['第一章 导论', '第二章 方法', '参考文献'])
+
+  const quote = doc.blocks.find(b => b.type === 'quote')!
+  assert.equal(quote.excluded, 'quote')
+  assert.equal(quote.text, '这是一段引用文字。\n引用第二行。')
+
+  const code = doc.blocks.find(b => b.type === 'code')!
+  assert.equal(code.excluded, 'code')
+  assert.equal(code.text, 'const a = 1 // 代码不进正文')
+
+  const h2 = doc.blocks.find(b => b.type === 'heading' && b.headingLevel === 2)!
+  assert.equal(h2.text, '1.1 小节')
+
+  const paraBlock = doc.blocks.find(b => b.type === 'paragraph' && b.text.startsWith('这是第一段正文第一行'))!
+  assert.equal(paraBlock.text, '这是第一段正文第一行，\n第二行仍在同一段。')
+
+  assert.ok(doc.blocks.some(b => b.type === 'table' && b.text.includes('| a | b |')))
+  assert.ok(doc.blocks.some(b => b.type === 'reference' && b.text === '[1] 李四. 测试书[M]. 2021.'))
+  // md 块不带 docxParagraph
+  assert.equal(doc.blocks.every(b => b.docxParagraph === undefined), true)
+})
+
+test('md: 无 # 标题 → 整本 1 章 title=正文；未闭合围栏吃掉余下内容', () => {
+  const r = parseMdText('普通段落一。\n\n普通段落二。\n\n```\n未闭合的代码\n')
+  const chapters = assembleChapters(r.blocks)
+  assert.equal(chapters.length, 1)
+  assert.equal(chapters[0]!.title, '正文')
+  assert.deepEqual(r.blocks.map(b => b.type), ['paragraph', 'paragraph', 'code'])
+})
+
+// ------------------------------------------------------------------ txt
+
+const TXT = `前言部分文字。
+
+第一章 总论
+
+第一段正文。
+第一段续行。
+
+第二段正文。
+
+第一节 小节标题
+
+小节内容。
+
+Chapter 2 Methods
+
+Chapter two text.
+
+第二章 结果
+结果文字。
+`
+
+test('txt: 空行分段 / 第X章 与 Chapter N 分章 / 第X节 只做二级标题', async () => {
+  const p = join(tmp, 'sample.txt')
+  writeFileSync(p, TXT)
+  const doc = await parseDocument(p)
+  assert.equal(doc.source, 'txt')
+  // 前置 → 正文；第一章；Chapter 2 Methods；第二章 结果
+  assert.deepEqual(doc.chapters.map(c => c.title), ['正文', '第一章 总论', 'Chapter 2 Methods', '第二章 结果'])
+
+  const first = doc.chapters[1]!
+  assert.equal(first.blocks[0]!.type, 'heading')
+  assert.equal(first.blocks[0]!.headingLevel, 1)
+  assert.equal(first.blocks[1]!.type, 'paragraph')
+  assert.equal(first.blocks[1]!.text, '第一段正文。\n第一段续行。')
+  // 第X节 → heading 2，不切章
+  const sec = doc.blocks.find(b => b.text === '第一节 小节标题')!
+  assert.equal(sec.type, 'heading')
+  assert.equal(sec.headingLevel, 2)
+
+  assert.equal(doc.title, '第一章 总论', '无显式书名时 title 取首章标题')
+})
+
+test('txt: 普通文本无章节行 → 1 章 title=正文，段落按空行切', () => {
+  const r = parseTxtText('第一段。\n继续。\n\n第二段。\n\n\n第三段。')
+  const chapters = assembleChapters(r.blocks)
+  assert.equal(chapters.length, 1)
+  assert.equal(chapters[0]!.title, '正文')
+  assert.deepEqual(r.blocks.map(b => b.text), ['第一段。\n继续。', '第二段。', '第三段。'])
+  assert.equal(r.blocks.every(b => b.type === 'paragraph'), true)
+})
+
+// ------------------------------------------------------------------ epub
+
+function buildEpub(): Buffer {
+  const container = `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+  const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>EPUB 样书</dc:title></metadata><manifest><item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>`
+  const ch1 = `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章 起点</h1><p>第一段文字。</p><blockquote>引用文字。</blockquote></body></html>`
+  const ch2 = `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 终点</h1><p>第二段文字&nbsp;带实体。</p><table><tr><td>甲</td><td>乙</td></tr></table><pre>code line</pre></body></html>`
+  return zipWrite([
+    { name: 'mimetype', data: Buffer.from('application/epub+zip') },
+    { name: 'META-INF/container.xml', data: Buffer.from(container) },
+    { name: 'OEBPS/content.opf', data: Buffer.from(opf) },
+    { name: 'OEBPS/text/ch1.xhtml', data: Buffer.from(ch1) },
+    { name: 'OEBPS/text/ch2.xhtml', data: Buffer.from(ch2) },
+  ])
+}
+
+test('epub: zip 读 OPF + spine 顺序 XHTML 去标签 → 块与章', async () => {
+  const p = join(tmp, 'sample.epub')
+  writeFileSync(p, buildEpub())
+  const doc = await parseDocument(p)
+  assert.equal(doc.source, 'epub')
+  assert.equal(doc.title, 'EPUB 样书')
+  assert.deepEqual(doc.chapters.map(c => c.title), ['第一章 起点', '第二章 终点'])
+  const b = doc.blocks
+  assert.equal(b.find(x => x.text === '第一段文字。')!.type, 'paragraph')
+  assert.equal(b.find(x => x.text === '引用文字。')!.excluded, 'quote')
+  assert.equal(b.find(x => x.text === '第二段文字 带实体。')!.type, 'paragraph', 'nbsp 归一为空格')
+  assert.equal(b.find(x => x.type === 'table')!.text, '甲\t乙')
+  assert.equal(b.find(x => x.type === 'code')!.excluded, 'code')
+  assert.equal(b.find(x => x.text === '第一章 起点')!.headingLevel, 1)
+})
+
+test('epub: 缺 OPF 抛 BrError(EPUB_INVALID)', () => {
+  const buf = zipWrite([{ name: 'mimetype', data: Buffer.from('application/epub+zip') }])
+  assert.throws(() => parseEpub(buf), (e: unknown) => e instanceof BrError && e.code === 'EPUB_INVALID')
+})
+
+// ------------------------------------------------------------------ pdf
+
+function buildPdf(contentStream: string, opts: { compress?: boolean; pages?: number; encrypt?: boolean } = {}): Buffer {
+  const body = Buffer.from(contentStream, 'latin1')
+  const data = opts.compress ? deflateSync(body) : body
+  const filter = opts.compress ? '/Filter /FlateDecode ' : ''
+  const pages = opts.pages ?? 1
+  const kids = Array.from({ length: pages }, (_, i) => `${3 + i} 0 R`).join(' ')
+  const parts: Buffer[] = []
+  parts.push(Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'latin1'))
+  parts.push(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${pages} >>\nendobj\n`, 'latin1'))
+  const firstPageObj = 3 + pages
+  for (let i = 0; i < pages; i++) {
+    parts.push(Buffer.from(`${3 + i} 0 obj\n<< /Type /Page /Parent 2 0 R /Contents ${firstPageObj} 0 R >>\nendobj\n`, 'latin1'))
+  }
+  parts.push(Buffer.concat([
+    Buffer.from(`${firstPageObj} 0 obj\n<< /Length ${data.length} ${filter}>>\nstream\n`, 'latin1'),
+    data,
+    Buffer.from('\nendstream\nendobj\n', 'latin1'),
+  ]))
+  if (opts.encrypt) parts.push(Buffer.from('99 0 obj\n<< /Filter /Standard /V 1 >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('trailer\n<< /Root 1 0 R /Size 10 >>\n%%EOF\n', 'latin1'))
+  return Buffer.concat(parts)
+}
+
+function pdfTextStream(lines: string[]): string {
+  // 每行：BT /F1 12 Tf 72 y Td (text) Tj ET —— Td 带 y 偏移 → 换行
+  let s = ''
+  let y = 700
+  for (const l of lines) {
+    const esc = l.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+    s += `BT /F1 12 Tf 72 ${y} Td (${esc}) Tj ET\n`
+    y -= 14
+  }
+  return s
+}
+
+test('pdf: 有文本层 → 抽取为块（可解压 FlateDecode 流；ASCII 文本层）', () => {
+  const content = pdfTextStream(['Chapter 1 Introduction', 'This is the first paragraph.', 'This is the second paragraph.', 'Chapter 2 Conclusion', 'Ending paragraph.'])
+  const buf = buildPdf(content, { compress: true })
+  const r = parsePdf(buf)
+  assert.equal(r.scanned, undefined)
+  const chapters = assembleChapters(r.blocks)
+  assert.deepEqual(chapters.map(c => c.title), ['Chapter 1 Introduction', 'Chapter 2 Conclusion'])
+  assert.ok(r.blocks.some(b => b.type === 'paragraph' && b.text.includes('This is the first paragraph.')))
+  assert.equal(r.diagnostics!.pages, 1)
+  assert.equal(r.diagnostics!.scannedPages, 0)
+})
+
+test('pdf: ToUnicode CMap（2 字节码）→ 中文文本层可抽出', () => {
+  // 给「第一章 导论」的每个字符分配 0x0001.. 的 2 字节码
+  const text = '第一章 导论'
+  const codes: number[] = []
+  const bf: string[] = []
+  const seen = new Map<string, number>()
+  for (const ch of text) {
+    let c = seen.get(ch)
+    if (c === undefined) { c = 0x0001 + seen.size; seen.set(ch, c) }
+    codes.push(c)
+    bf.push(`<${c.toString(16).padStart(4, '0')}> <${ch.charCodeAt(0).toString(16).padStart(4, '0')}>`)
+  }
+  const cmapStream = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange ${bf.length} beginbfchar ${bf.join(' ')} endbfchar endcmap end end`
+  const hexStr = codes.map(c => c.toString(16).padStart(4, '0')).join('')
+  const content = `BT /F1 12 Tf 72 700 Td <${hexStr}> Tj ET`
+  const data = Buffer.from(content, 'latin1')
+  const cmapData = Buffer.from(cmapStream, 'latin1')
+  const parts: Buffer[] = []
+  parts.push(Buffer.from('%PDF-1.4\n', 'latin1'))
+  parts.push(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.from('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n', 'latin1'))
+  parts.push(Buffer.concat([Buffer.from(`4 0 obj\n<< /Length ${data.length} >>\nstream\n`, 'latin1'), data, Buffer.from('\nendstream\nendobj\n', 'latin1')]))
+  parts.push(Buffer.concat([Buffer.from(`5 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R >>\nendobj\n`, 'latin1')]))
+  parts.push(Buffer.concat([Buffer.from(`6 0 obj\n<< /Length ${cmapData.length} >>\nstream\n`, 'latin1'), cmapData, Buffer.from('\nendstream\nendobj\n', 'latin1')]))
+  parts.push(Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1'))
+  const r = parsePdf(Buffer.concat(parts))
+  assert.equal(r.scanned, undefined)
+  assert.equal(r.blocks.length, 1)
+  assert.equal(r.blocks[0]!.type, 'heading')
+  assert.equal(r.blocks[0]!.headingLevel, 1)
+  assert.equal(r.blocks[0]!.text, '第一章 导论')
+})
+
+test('pdf: 无文本层（纯图片/空流）→ scanned 标记、blocks 空、不抛', () => {
+  const empty = buildPdf('0 0 m 100 100 l S', { pages: 3 })
+  const r = parsePdf(empty)
+  assert.equal(r.scanned, true)
+  assert.deepEqual(r.blocks, [])
+  const chapters = assembleChapters(r.blocks)
+  assert.equal(chapters.length, 1)
+  assert.equal(chapters[0]!.title, '正文')
+
+  // 完全没有 stream 的最小 PDF
+  const minimal = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<<>>\n%%EOF\n', 'latin1')
+  const r2 = parsePdf(minimal)
+  assert.equal(r2.scanned, true)
+  assert.deepEqual(r2.blocks, [])
+})
+
+test('pdf: 非 PDF 头抛 BrError(PDF_INVALID)；%PDF 头但垃圾内容 → scanned 不抛', () => {
+  assert.throws(() => parsePdf(Buffer.from('not a pdf at all', 'latin1')), (e: unknown) => e instanceof BrError && e.code === 'PDF_INVALID')
+  const junk = Buffer.concat([Buffer.from('%PDF-1.7\n', 'latin1'), Buffer.from([0, 1, 2, 3, 255, 254, 253])])
+  const r = parsePdf(junk)
+  assert.equal(r.scanned, true)
+})
+
+test('pdf: parseDocument(.pdf) 端到端 + 扫描件 quality.scannedRatio=1 不可接受', async () => {
+  const p = join(tmp, 'sample.pdf')
+  writeFileSync(p, buildPdf(pdfTextStream(['第一段文字。', '第二段文字。'])))
+  const doc = await parseDocument(p)
+  assert.equal(doc.source, 'pdf')
+  assert.ok(doc.blocks.length >= 1)
+
+  const sp = join(tmp, 'scanned.pdf')
+  writeFileSync(sp, buildPdf('0 0 m 10 10 l S', { pages: 4 }))
+  const sdoc = await parseDocument(sp)
+  assert.equal(sdoc.scanned, true)
+  assert.equal(sdoc.blocks.length, 0)
+  const q = assessQuality(sdoc)
+  assert.equal(q.scannedRatio, 1)
+  assert.equal(q.acceptable, false)
+  assert.equal(qualityGate(q).ok, false)
+})
+
+// ------------------------------------------------------------------ quality
+
+function mkParsed(blocks: { type?: 'paragraph' | 'heading'; text: string }[], diag: Partial<NonNullable<ParsedDoc['diagnostics']>> = {}): ParsedDoc {
+  const bs = blocks.map(b => ({ type: b.type ?? 'paragraph' as const, text: b.text }))
+  return {
+    source: 'txt', sourcePath: 'x.txt', sourceSha256: '0'.repeat(64), title: 't',
+    chapters: [{ title: '正文', blocks: bs }], blocks: bs,
+    diagnostics: { pages: 10, scannedPages: 0, fontDamage: false, notes: [], ...diag },
+  }
+}
+
+test('quality: garbledRate = 含 U+FFFD/控制字符的块字数 / 总字数；阈值 2% / 10%', () => {
+  const clean = mkParsed([{ text: '正常文字十个字'.repeat(10) }])
+  const q0 = assessQuality(clean)
+  assert.equal(q0.garbledRate, 0)
+  assert.equal(q0.acceptable, true)
+  assert.equal(q0.emptyBlocks, 0)
+  assert.equal(q0.warnings.length, 0)
+
+  // 1 个乱码块 10 字 + 正常 990 字 → 1% ≤ 2% → 可接受
+  const ten = '正常文字十个字'.repeat(99) // 693 chars
+  const ok = assessQuality(mkParsed([{ text: 'a\uFFFDb\uFFFDc\uFFFDd\uFFFDe\uFFFD'.repeat(1) }, { text: ten }]))
+  assert.ok(ok.garbledRate <= 0.02 && ok.acceptable && ok.garbledRate > 0)
+
+  // 大量乱码块 → 不可接受
+  const bad = assessQuality(mkParsed([{ text: '乱码\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD' }, { text: '正常文字'.repeat(5) }]))
+  assert.ok(bad.garbledRate > 0.02)
+  assert.equal(bad.acceptable, false)
+  assert.ok(bad.warnings.some(w => w.includes('乱码率')))
+
+  // 控制字符也算乱码
+  const ctrl = assessQuality(mkParsed([{ text: 'abc\u0001def'.repeat(30) }]))
+  assert.equal(ctrl.garbledRate, 1)
+  assert.equal(ctrl.acceptable, false)
+})
+
+test('quality: scannedRatio 阈值 10%；严格等于阈值视为通过；emptyBlocks 与 fontDamage 进 warnings', () => {
+  const base = [{ text: '正常文字'.repeat(10) }]
+  assert.equal(assessQuality(mkParsed(base, { pages: 100, scannedPages: 10 })).acceptable, true, '恰好 10% 应通过')
+  const over = assessQuality(mkParsed(base, { pages: 100, scannedPages: 11 }))
+  assert.equal(over.acceptable, false)
+  assert.equal(over.scannedRatio, 0.11)
+  assert.ok(over.warnings.some(w => w.includes('扫描页')))
+
+  const e = assessQuality(mkParsed([{ text: '正常' }, { text: '   ' }]))
+  assert.equal(e.emptyBlocks, 1)
+  assert.ok(e.warnings.some(w => w.includes('空文本块')))
+  assert.equal(e.acceptable, true)
+
+  const fd = assessQuality(mkParsed(base, { fontDamage: true }))
+  assert.equal(fd.fontDamage, true)
+  assert.ok(fd.warnings.some(w => w.includes('U+FFFD')))
+
+  // 空文档：0 字 0 乱码 → garbledRate 0，acceptable 取决于扫描比
+  const emptyDoc = assessQuality(mkParsed([]))
+  assert.equal(emptyDoc.garbledRate, 0)
+  assert.equal(emptyDoc.acceptable, true)
+})
+
+test('quality: 纯文本解析结果可直接评估（端到端 md 乱码）', async () => {
+  const p = join(tmp, 'garbled.md')
+  writeFileSync(p, '# 第一章\n\n' + '\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\n')
+  const doc = await parseDocument(p)
+  const q = assessQuality(doc)
+  assert.ok(q.garbledRate > 0.02)
+  assert.equal(q.acceptable, false)
+  assert.equal(qualityGate(q).exitCode, 2)
+})
+
+// ------------------------------------------------------------------ detectFormat / parseDocument 边界
+
+test('detectFormat: 扩展名判定（大小写不敏感）+ 魔数兜底 + 未知抛错', () => {
+  assert.equal(detectFormat('a/b/c.DOCX'), 'docx')
+  assert.equal(detectFormat('x.md'), 'md')
+  assert.equal(detectFormat('x.markdown'), 'md')
+  assert.equal(detectFormat('x.txt'), 'txt')
+  assert.equal(detectFormat('x.epub'), 'epub')
+  assert.equal(detectFormat('x.pdf'), 'pdf')
+  const bare = join(tmp, 'noext')
+  writeFileSync(bare, '%PDF-1.4\n%%EOF\n')
+  assert.equal(detectFormat(bare), 'pdf')
+  assert.throws(() => detectFormat(join(tmp, 'nothing.bin')), (e: unknown) => e instanceof BrError && e.code === 'DOC_FORMAT_UNKNOWN')
+})
+
+test('parseDocument: 不存在的文件抛 BrError(DOC_NOT_FOUND)；支持的格式都能从 path 解析', async () => {
+  await assert.rejects(() => parseDocument(join(tmp, 'nope.docx')), (e: unknown) => e instanceof BrError && e.code === 'DOC_NOT_FOUND')
+  assert.equal(detectFormat(join(tmp, 'sample.docx')), 'docx')
+})
+
+test('assembleChapters: 无章边界 → 1 章 正文；空输入 → 1 章 0 块；前置块单独成章', () => {
+  assert.equal(assembleChapters([]).length, 1)
+  assert.equal(assembleChapters([])[0]!.title, '正文')
+  const chs = assembleChapters([
+    { type: 'paragraph', text: '前言' },
+    { type: 'heading', headingLevel: 1, text: '第一章' },
+    { type: 'paragraph', text: '正文' },
+    { type: 'heading', headingLevel: 2, text: '1.1 节' },
+    { type: 'paragraph', text: '小节正文' },
+  ])
+  assert.deepEqual(chs.map(c => c.title), ['正文', '第一章'])
+  assert.equal(chs[1]!.blocks.length, 4, '章内：h1 + p + h2 + p')
+  // 排除的 heading 不开章
+  const chs2 = assembleChapters([
+    { type: 'heading', headingLevel: 1, text: '第一章' },
+    { type: 'heading', headingLevel: 1, text: '修订标题', excluded: 'revision' },
+  ])
+  assert.equal(chs2.length, 1)
+})
+
+test('assembleChapters: 首块就是章标题时不会多出「正文」章', () => {
+  const chs = assembleChapters([
+    { type: 'heading', headingLevel: 1, text: '第一章' },
+    { type: 'paragraph', text: 'x' },
+    { type: 'heading', headingLevel: 1, text: '第二章' },
+  ])
+  assert.deepEqual(chs.map(c => c.title), ['第一章', '第二章'])
+})

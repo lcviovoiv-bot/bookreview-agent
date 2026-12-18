@@ -129,8 +129,9 @@ export async function parseDocument(path: string): Promise<ParsedDoc> {
   const flat: RawBlock[] = []
   for (const c of chapters) for (const b of c.blocks) flat.push(b)
 
-  const firstChapterTitle = chapters.length > 1 || (chapters[0] && chapters[0].title !== '正文') ? chapters[0]!.title : undefined
-  const title = (result.title && result.title.trim()) || firstChapterTitle || stripExt(basename(path)) || '未命名'
+  // 无显式书名：取第一个「有名字」的章标题（跳过 fallback '正文'）；再没有 → 文件名
+  const firstNamedChapter = chapters.find(c => c.title && c.title !== '正文' && c.title.trim().length > 0)
+  const title = (result.title && result.title.trim()) || firstNamedChapter?.title.trim() || stripExt(basename(path)) || '未命名'
 
   const parsed: ParsedDoc = {
     source,

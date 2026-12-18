@@ -110,13 +110,8 @@ export function installPack(file: string, dir: string, trust: TrustFile, opts: I
     if (compareVersions(manifest.version, existing.version) <= 0) {
       throw new BrError('PACK_ROLLBACK', `rollback rejected: ${packId} ${manifest.version} <= installed ${existing.version}`)
     }
-    if (compareVersions(existing.version, manifest.minPrevVersion) < 0) {
-      throw new BrError('PACK_ROLLBACK', `installed ${packId} ${existing.version} is below minPrevVersion ${manifest.minPrevVersion}; intermediate upgrade required`)
-    }
   }
-  if (compareVersions(manifest.version, manifest.minPrevVersion) < 0) {
-    throw new BrError('PACK_ROLLBACK', `version ${manifest.version} is below minPrevVersion ${manifest.minPrevVersion}`)
-  }
+  // 契约口径：新 version 必须严格大于已装且 >= minPrevVersion（verifyPack 已拒 version < minPrevVersion）
 
   mkdirSync(dir, { recursive: true })
   const fileName = `${packId}-${manifest.version}.bpkg`

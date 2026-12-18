@@ -38,6 +38,8 @@ export interface VerifyResult {
   ok: boolean
   /** 第一条失败原因（ok:false 时必填） */
   reason?: string
+  /** 机器可判的失败类别（用于 installPack 区分回滚与验签失败） */
+  code?: 'ZIP' | 'MISSING_MEMBER' | 'MANIFEST' | 'SHA' | 'SIGNATURE' | 'ENTRIES' | 'ORIGINS' | 'VERSION_BELOW_MIN' | 'READ'
   manifest?: PackManifest
   entries?: PackEntry[]
   origins?: PackOrigin[]
@@ -112,14 +114,14 @@ function validateManifestShape(m: unknown): string | null {
 
 /** 对已读入内存的 .bpkg 字节做全部校验。 */
 export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'): VerifyResult {
-  const fail = (reason: string): VerifyResult => ({ ok: false, reason, sha256: sha256(buf) })
+  const fail = (reason: string, code: VerifyResult['code'] = 'MANIFEST'): VerifyResult => ({ ok: false, code, reason, sha256: sha256(buf) })
   let members: Map<string, Buffer>
   try {
     members = new Map(zipRead(buf).map((e) => [e.name, e.data]))
   } catch (e) {
-    return fail(`not a valid .bpkg zip (${file}): ${e instanceof Error ? e.message : String(e)}`)
+    return fail(`not a valid .bpkg zip (${file}): ${e instanceof Error ? e.message : String(e)}`, 'ZIP')
   }
-  for (const name of PACK_MEMBERS) if (!members.has(name)) return fail(`missing member: ${name}`)
+  for (const name of PACK_MEMBERS) if (!members.has(name)) return fail(`missing member: ${name}`, 'MISSING_MEMBER')
 
   const manifestRaw = members.get(MEMBER_MANIFEST)!
   let parsedManifest: unknown
@@ -137,13 +139,13 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
     const declared = manifest.sha[name]
     if (typeof declared !== 'string' || declared.length === 0) return fail(`manifest.sha['${name}'] missing`)
     const actual = sha256(members.get(name)!)
-    if (declared !== actual) return fail(`sha256 mismatch for ${name}: manifest ${declared} != actual ${actual}`)
+    if (declared !== actual) return fail(`sha256 mismatch for ${name}: manifest ${declared} != actual ${actual}`, 'SHA')
   }
   for (const [name, declared] of Object.entries(manifest.sha)) {
     if (name === MEMBER_MANIFEST) continue
     const data = members.get(name)
     if (!data) return fail(`manifest.sha declares unknown member '${name}'`)
-    if (sha256(data) !== declared) return fail(`sha256 mismatch for ${name}`)
+    if (sha256(data) !== declared) return fail(`sha256 mismatch for ${name}`, 'SHA')
   }
 
   // 签名：trust.current 公钥对 manifest.json 原始字节验签
@@ -154,43 +156,44 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
     return fail(`trust: ${e instanceof Error ? e.message : String(e)}`)
   }
   const sig = members.get(MEMBER_SIGNATURE)!.toString('utf8').trim()
-  if (sig.length === 0) return fail('signature.bin is empty')
-  if (!verifySignature(pub, manifestRaw, sig)) return fail(`signature invalid: manifest.json is not signed by trust.current ('${String(trust?.current)}')`)
+  if (sig.length === 0) return fail('signature.bin is empty', 'SIGNATURE')
+  if (!verifySignature(pub, manifestRaw, sig)) return fail(`signature invalid: manifest.json is not signed by trust.current ('${String(trust?.current)}')`, 'SIGNATURE')
 
   // entries.jsonl.gz
   let entriesRaw: Buffer
   try {
     entriesRaw = gunzipSync(members.get(MEMBER_ENTRIES)!)
   } catch (e) {
-    return fail(`entries.jsonl.gz: gunzip failed (${e instanceof Error ? e.message : String(e)})`)
+    return fail(`entries.jsonl.gz: gunzip failed (${e instanceof Error ? e.message : String(e)})`, 'ENTRIES')
   }
   const entriesText = entriesRaw.toString('utf8')
   const entriesParsed = parseJsonl(entriesText)
-  if (entriesParsed.error) return fail(`entries.jsonl: invalid JSON at ${entriesParsed.error}`)
+  if (entriesParsed.error) return fail(`entries.jsonl: invalid JSON at ${entriesParsed.error}`, 'ENTRIES')
   const seen = new Set<string>()
   for (let i = 0; i < entriesParsed.rows.length; i++) {
     const r = entriesParsed.rows[i]
     const bad = validateEntryRow(r, manifest.packId, i)
-    if (bad) return fail(bad)
+    if (bad) return fail(bad, 'ENTRIES')
     const id = (r as PackEntry).entryId
-    if (seen.has(id)) return fail(`entries.jsonl: duplicate entryId '${id}'`)
+    if (seen.has(id)) return fail(`entries.jsonl: duplicate entryId '${id}'`, 'ENTRIES')
     seen.add(id)
   }
   if (entriesParsed.rows.length !== manifest.entries) {
-    return fail(`manifest.entries (${manifest.entries}) != actual entries (${entriesParsed.rows.length})`)
+    return fail(`manifest.entries (${manifest.entries}) != actual entries (${entriesParsed.rows.length})`, 'ENTRIES')
   }
 
   // origins.jsonl
   const originsText = members.get(MEMBER_ORIGINS)!.toString('utf8')
   const originsParsed = parseJsonl(originsText)
-  if (originsParsed.error) return fail(`origins.jsonl: invalid JSON at ${originsParsed.error}`)
+  if (originsParsed.error) return fail(`origins.jsonl: invalid JSON at ${originsParsed.error}`, 'ORIGINS')
   for (let i = 0; i < originsParsed.rows.length; i++) {
-    if (!isPlainObject(originsParsed.rows[i])) return fail(`origins.jsonl: line ${i + 1} is not an object`)
+    if (!isPlainObject(originsParsed.rows[i])) return fail(`origins.jsonl: line ${i + 1} is not an object`, 'ORIGINS')
   }
 
   // 版本合法：version >= minPrevVersion
   if (compareVersions(manifest.version, manifest.minPrevVersion) < 0) {
-    return fail(`version ${manifest.version} is below minPrevVersion ${manifest.minPrevVersion}`)
+    const reason = `version ${manifest.version} is below minPrevVersion ${manifest.minPrevVersion}`
+    return { ok: false, code: 'VERSION_BELOW_MIN', reason, sha256: sha256(buf) }
   }
 
   const signedOff = signedOffProblem(manifest, entriesText, originsText) === null
@@ -212,7 +215,7 @@ export function verifyPack(file: string, trust: TrustFile): VerifyResult {
   try {
     buf = readFileSync(file)
   } catch (e) {
-    return { ok: false, reason: `cannot read pack file ${file}: ${e instanceof Error ? e.message : String(e)}` }
+    return { ok: false, code: 'READ', reason: `cannot read pack file ${file}: ${e instanceof Error ? e.message : String(e)}` }
   }
   return verifyPackBytes(buf, trust, file)
 }

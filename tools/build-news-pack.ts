@@ -1,0 +1,440 @@
+/**
+ * tools/build-news-pack.ts —— M-K2N 时政增量包：校验 + 审签 + 打包（B2-03；v1.7 §5 / §5.1 / §5.2）。
+ *
+ * 输入（news.json）：数组，每条
+ *   { eventId, date, category(会议|文件|讲话|人事|口径), entityRefs?, exactText, effectiveFrom,
+ *     supersedes?, sourceUrl,
+ *     appointments?: [{ person, position?, org, title, validFrom, validTo?, predecessor }],
+ *     formulations?: [{ oldPattern, newPattern, effectiveFrom, sourceEventId }] }
+ *   至少一项结构化字段（appointments 或 formulations 非空）。
+ *
+ * 校验（任一不过 → 拒打包，退出码 1 + stderr 列全部问题；不写任何文件）：
+ *   1. eventId 唯一；date / effectiveFrom 是合法 YYYY-MM-DD；category ∈ 五类；exactText 非空；sourceUrl 非空
+ *   2. appointments：person 非空；org、title 均非空（position 归一 = org·title，不能为空）；
+ *      validFrom 合法、validTo 可选但须 ≥ validFrom；
+ *      **重大职务变动必带 predecessor**：字段必须存在；可为 null（首任显式 null）或非空人名；
+ *      缺字段（undefined）或空串 → 拒
+ *   3. formulations：oldPattern / newPattern 非空且不同；effectiveFrom 合法；sourceEventId 非空
+ *   4. 每日条目量 ≤40：按 date 分组 appointments + formulations 合计 ≤40 条/日（AFFAIRS.dailyEntryLimit）
+ *   5. 审签（A/B 角双签，全必填）：
+ *        signedOffBy（A 角）、countersignedBy（B 角，必须与 A 角不同）、signedOffAt（ISO 时间）、
+ *        signedOffSha256 === 内容 sha256（用与 src/pack/verify.ts 相同的 packContentSha256 计算）
+ *      审签字段可在 CLI 传入（--signed-by / --countersigned-by / --signed-at / --sha）；
+ *      或写在 sidecar 文件（默认 <news.json 去 .json>.signoff.json）：{ signedOffBy, countersignedBy, signedOffAt, signedOffSha256? }；
+ *      给了 signedOffSha256 就必须与计算值一致。
+ *
+ * CLI：
+ *   node tools/build-news-pack.ts <news.json> --out <file.bpkg> --key <priv.pem> --key-id <id>
+ *        --version <v> --pack-id M-K2N --built-at <iso> [--min-prev-version <v>]
+ *        [--signed-by A] [--countersigned-by B] [--signed-at iso] [--sha hex] [--signoff <file>] [--verify-only] [--dump-sha]
+ *   --dump-sha：只打印计算结果（内容 sha256 / 审签 sha256）并退出。
+ *
+ * 也导出 buildNewsPack(opts) / validateNews(...) 给测试与 build-mock-packs 用。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
+import { BrError } from '../src/util/errors.ts'
+import { sha256 } from '../src/util/hash.ts'
+import { PACK_IDS } from '../src/pack/types.ts'
+import type { PackEntry, PackOrigin, PackId } from '../src/pack/types.ts'
+import { isValidVersion } from '../src/pack/version.ts'
+import { isIsoDate, isIsoDateTime, isPlainObject } from '../src/pack/validate.ts'
+import { packContentSha256 } from '../src/pack/verify.ts'
+import { buildPack, entriesToJsonl, originsToJsonl } from '../src/tools/build-pack.ts'
+import { AFFAIRS } from '../src/config/constants.ts'
+
+export const NEWS_CATEGORIES = ['会议', '文件', '讲话', '人事', '口径'] as const
+export const DAILY_ENTRY_LIMIT = AFFAIRS.dailyEntryLimit
+
+export interface NewsAppointment {
+  person: string
+  position?: string
+  org: string
+  title: string
+  validFrom: string
+  validTo?: string | null
+  /** 前任人名；首任显式 null */
+  predecessor: string | null
+}
+
+export interface NewsFormulation {
+  oldPattern: string
+  newPattern: string
+  effectiveFrom: string
+  sourceEventId: string
+}
+
+export interface NewsItem {
+  eventId: string
+  date: string
+  category: string
+  entityRefs?: string[]
+  exactText: string
+  effectiveFrom: string
+  supersedes?: string | null
+  sourceUrl: string
+  appointments?: NewsAppointment[]
+  formulations?: NewsFormulation[]
+  /** 可选：录入人 / 复核人（写入 origins） */
+  enteredBy?: string
+  reviewedBy?: string
+  reviewedAt?: string
+  [k: string]: unknown
+}
+
+/** position 归一：NFKC + 去空白 + 全半角统一后 `org·title`。 */
+export function normalizePosition(org: unknown, title: unknown): string {
+  const norm = (s: unknown): string =>
+    typeof s === 'string'
+      ? s.normalize('NFKC').replace(/\s+/g, '').replace(/[・•･]/g, '·').trim()
+      : ''
+  const o = norm(org)
+  const t = norm(title)
+  if (!o || !t) return ''
+  return `${o}·${t}`
+}
+
+export interface NewsValidation {
+  ok: boolean
+  errors: string[]
+  warnings: string[]
+  items: NewsItem[]
+}
+
+/** 逐条校验 news.json 的数组（返回全部错误，不抛）。 */
+export function validateNews(input: unknown): NewsValidation {
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (!Array.isArray(input)) return { ok: false, errors: ['news.json: root must be an array of events'], warnings, items: [] }
+  const items: NewsItem[] = []
+  const seenEvent = new Set<string>()
+  const perDay = new Map<string, { count: number; fields: { eventId: string; field: string; index: number }[] }>()
+
+  input.forEach((raw, i) => {
+    const where = `event #${i}${isPlainObject(raw) && typeof raw.eventId === 'string' ? ` (${raw.eventId})` : ''}`
+    if (!isPlainObject(raw)) { errors.push(`${where}: not an object`); return }
+    const item = raw as unknown as NewsItem
+    if (typeof raw.eventId !== 'string' || raw.eventId.trim() === '') errors.push(`${where}: eventId missing`)
+    else if (seenEvent.has(raw.eventId)) errors.push(`${where}: duplicate eventId '${raw.eventId}'`)
+    else seenEvent.add(raw.eventId)
+
+    if (!isIsoDate(raw.date)) errors.push(`${where}: date invalid ('${String(raw.date)}', need YYYY-MM-DD)`)
+    if (!(NEWS_CATEGORIES as readonly string[]).includes(String(raw.category))) {
+      errors.push(`${where}: category invalid ('${String(raw.category)}', must be one of ${NEWS_CATEGORIES.join('/')})`)
+    }
+    if (typeof raw.exactText !== 'string' || raw.exactText.trim() === '') errors.push(`${where}: exactText missing`)
+    if (!isIsoDate(raw.effectiveFrom)) errors.push(`${where}: effectiveFrom invalid ('${String(raw.effectiveFrom)}', need YYYY-MM-DD)`)
+    if (typeof raw.sourceUrl !== 'string' || raw.sourceUrl.trim() === '') errors.push(`${where}: sourceUrl missing`)
+    if (raw.supersedes !== undefined && raw.supersedes !== null && typeof raw.supersedes !== 'string') errors.push(`${where}: supersedes must be a string or null`)
+    if (raw.entityRefs !== undefined && (!Array.isArray(raw.entityRefs) || raw.entityRefs.some((x) => typeof x !== 'string'))) errors.push(`${where}: entityRefs must be string[]`)
+
+    const appointments = raw.appointments === undefined ? [] : raw.appointments
+    const formulations = raw.formulations === undefined ? [] : raw.formulations
+    if (!Array.isArray(appointments)) { errors.push(`${where}: appointments must be an array`); }
+    if (!Array.isArray(formulations)) { errors.push(`${where}: formulations must be an array`) }
+
+    if (Array.isArray(appointments)) {
+      appointments.forEach((a, j) => {
+        const w = `${where} appointments[${j}]`
+        if (!isPlainObject(a)) { errors.push(`${w}: not an object`); return }
+        const ap = a as unknown as NewsAppointment
+        if (typeof ap.person !== 'string' || ap.person.trim() === '') errors.push(`${w}: person missing`)
+        if (typeof ap.org !== 'string' || ap.org.trim() === '') errors.push(`${w}: org missing (position = org·title)`)
+        if (typeof ap.title !== 'string' || ap.title.trim() === '') errors.push(`${w}: title missing (position = org·title)`)
+        if (normalizePosition(ap.org, ap.title) === '') errors.push(`${w}: position (org·title) is empty`)
+        if (ap.position !== undefined) {
+          const want = normalizePosition(ap.org, ap.title)
+          const given = typeof ap.position === 'string' ? ap.position.normalize('NFKC').replace(/\s+/g, '').replace(/[・•･]/g, '·').trim() : ''
+          if (typeof ap.position !== 'string' || given === '') errors.push(`${w}: position must be a non-empty string when given`)
+          else if (want !== '' && given !== want) errors.push(`${w}: position '${ap.position}' != org·title '${want}'`)
+        }
+        if (!isIsoDate(ap.validFrom)) errors.push(`${w}: validFrom invalid ('${String(ap.validFrom)}')`)
+        if (ap.validTo !== undefined && ap.validTo !== null) {
+          if (!isIsoDate(ap.validTo)) errors.push(`${w}: validTo invalid ('${String(ap.validTo)}')`)
+          else if (isIsoDate(ap.validFrom) && ap.validTo < ap.validFrom) errors.push(`${w}: validTo ${ap.validTo} < validFrom ${ap.validFrom}`)
+        }
+        // 重大职务变动必带 predecessor：字段必须存在；首任显式 null；非首任给非空人名
+        if (!Object.prototype.hasOwnProperty.call(a, 'predecessor') || ap.predecessor === undefined) {
+          errors.push(`${w}: missing predecessor — major appointment must carry predecessor (first holder: explicit null)`)
+        } else if (ap.predecessor !== null && (typeof ap.predecessor !== 'string' || ap.predecessor.trim() === '')) {
+          errors.push(`${w}: predecessor must be a non-empty name or explicit null (first holder)`)
+        }
+      })
+    }
+    if (Array.isArray(formulations)) {
+      formulations.forEach((f, j) => {
+        const w = `${where} formulations[${j}]`
+        if (!isPlainObject(f)) { errors.push(`${w}: not an object`); return }
+        const fo = f as unknown as NewsFormulation
+        if (typeof fo.oldPattern !== 'string' || fo.oldPattern.trim() === '') errors.push(`${w}: oldPattern missing`)
+        if (typeof fo.newPattern !== 'string' || fo.newPattern.trim() === '') errors.push(`${w}: newPattern missing`)
+        if (typeof fo.oldPattern === 'string' && typeof fo.newPattern === 'string' && fo.oldPattern === fo.newPattern) errors.push(`${w}: oldPattern == newPattern (no change)`)
+        if (!isIsoDate(fo.effectiveFrom)) errors.push(`${w}: effectiveFrom invalid ('${String(fo.effectiveFrom)}')`)
+        if (typeof fo.sourceEventId !== 'string' || fo.sourceEventId.trim() === '') errors.push(`${w}: sourceEventId missing`)
+      })
+    }
+
+    const nStructured = (Array.isArray(appointments) ? appointments.length : 0) + (Array.isArray(formulations) ? formulations.length : 0)
+    if (nStructured === 0) errors.push(`${where}: needs at least one structured field (appointments[] or formulations[])`)
+
+    if (isIsoDate(raw.date) && nStructured > 0) {
+      const d = perDay.get(raw.date) ?? { count: 0, fields: [] }
+      d.count += nStructured
+      d.fields.push({ eventId: String(raw.eventId), field: 'structured', index: nStructured })
+      perDay.set(raw.date, d)
+    }
+    items.push(item)
+  })
+
+  for (const [day, v] of [...perDay.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    if (v.count > DAILY_ENTRY_LIMIT) {
+      errors.push(`daily entry limit exceeded on ${day}: ${v.count} appointments+formulations > ${DAILY_ENTRY_LIMIT} (defer the rest to the next day)`)
+    }
+  }
+  return { ok: errors.length === 0, errors, warnings, items }
+}
+
+/** news.json 数组 → 条目数组（每条事件一个 PackEntry，kind='affairs'，结构化字段放 meta 与顶层字段）。 */
+export function newsToEntries(items: NewsItem[]): PackEntry[] {
+  return items.map((it) => {
+    const meta: Record<string, unknown> = {
+      eventId: it.eventId,
+      date: it.date,
+      category: it.category,
+      effectiveFrom: it.effectiveFrom,
+      sourceUrl: it.sourceUrl,
+      exactText: it.exactText,
+    }
+    if (it.entityRefs !== undefined) meta.entityRefs = it.entityRefs
+    if (it.supersedes !== undefined) meta.supersedes = it.supersedes
+    if (Array.isArray(it.appointments) && it.appointments.length > 0) {
+      meta.appointments = it.appointments.map((a) => ({
+        person: a.person,
+        position: normalizePosition(a.org, a.title),
+        org: a.org,
+        title: a.title,
+        validFrom: a.validFrom,
+        validTo: a.validTo ?? null,
+        predecessor: a.predecessor,
+      }))
+    }
+    if (Array.isArray(it.formulations) && it.formulations.length > 0) {
+      meta.formulations = it.formulations.map((f) => ({
+        oldPattern: f.oldPattern,
+        newPattern: f.newPattern,
+        effectiveFrom: f.effectiveFrom,
+        sourceEventId: f.sourceEventId,
+      }))
+    }
+    const entry: PackEntry = {
+      entryId: `mk2n:${it.eventId}`,
+      packId: 'M-K2N',
+      kind: 'affairs',
+      text: it.exactText,
+      meta,
+    }
+    return entry
+  })
+}
+
+/** news 数组 → origins.jsonl 行（每事件一行：enteredBy / reviewedBy / reviewedAt / sourceUrl）。 */
+export function newsToOrigins(items: NewsItem[], fallback: { enteredBy?: string; reviewedBy?: string; reviewedAt?: string } = {}): PackOrigin[] {
+  return items.map((it) => {
+    const o: PackOrigin = { entryId: `mk2n:${it.eventId}`, packId: 'M-K2N' }
+    if (it.sourceUrl) o.sourceUrl = it.sourceUrl
+    const enteredBy = (typeof it.enteredBy === 'string' && it.enteredBy) || fallback.enteredBy
+    const reviewedBy = (typeof it.reviewedBy === 'string' && it.reviewedBy) || fallback.reviewedBy
+    const reviewedAt = (typeof it.reviewedAt === 'string' && it.reviewedAt) || fallback.reviewedAt
+    if (enteredBy) o.enteredBy = enteredBy
+    if (reviewedBy) o.reviewedBy = reviewedBy
+    if (reviewedAt) o.reviewedAt = reviewedAt
+    return o
+  })
+}
+
+export interface Signoff {
+  signedOffBy: string
+  countersignedBy: string
+  signedOffAt: string
+  signedOffSha256?: string
+}
+
+/** 审签校验（A/B 角双签 + 时间 + 内容 sha）。返回错误列表。 */
+export function validateSignoff(signoff: Partial<Signoff> | undefined | null, contentSha256: string): string[] {
+  const errors: string[] = []
+  const s = (signoff ?? {}) as Partial<Signoff>
+  const by = typeof s.signedOffBy === 'string' ? s.signedOffBy.trim() : ''
+  const co = typeof s.countersignedBy === 'string' ? s.countersignedBy.trim() : ''
+  if (!by) errors.push('signoff: signedOffBy missing (A 角审签人必填)')
+  if (!co) errors.push('signoff: countersignedBy missing (B 角复核人必填，A/B 角双签)')
+  if (by && co && by === co) errors.push('signoff: countersignedBy must differ from signedOffBy (A/B 角不能是同一人)')
+  if (!isIsoDateTime(s.signedOffAt)) errors.push(`signoff: signedOffAt invalid ('${String(s.signedOffAt)}', need ISO datetime)`)
+  if (s.signedOffSha256 !== undefined && s.signedOffSha256 !== contentSha256) {
+    errors.push(`signoff: signedOffSha256 mismatch (given ${String(s.signedOffSha256)} != content ${contentSha256})`)
+  }
+  return errors
+}
+
+export interface BuildNewsPackOptions {
+  /** news.json 路径（或已读入的数组，用 items） */
+  newsFile?: string
+  items?: unknown
+  outFile: string
+  privateKeyPem: string
+  keyId: string
+  version: string
+  minPrevVersion?: string
+  packId?: PackId
+  builtAt: string
+  signoff?: Partial<Signoff>
+}
+
+export interface BuildNewsPackResult {
+  file: string
+  sha256: string
+  contentSha256: string
+  entries: number
+  manifest: unknown
+}
+
+/**
+ * 校验 + 审签校验 + 打包。任何校验失败抛 BrError('PACK_NEWS'), message 内含全部问题（以 '; ' 连接）。
+ * 通过则返回 { file, sha256, contentSha256, entries, manifest }。
+ */
+export async function buildNewsPack(opts: BuildNewsPackOptions): Promise<BuildNewsPackResult> {
+  const input = opts.items !== undefined ? opts.items : JSON.parse(readFileSync(opts.newsFile!, 'utf8'))
+  const v = validateNews(input)
+  const items = v.items
+  const entries = newsToEntries(items)
+  const entriesText = entriesToJsonl(entries)
+  const originsText = originsToJsonl(newsToOrigins(items, { enteredBy: opts.signoff?.signedOffBy }))
+  const contentSha = packContentSha256(entriesText, originsText)
+  const signErrors = validateSignoff(opts.signoff, contentSha)
+  const all = [...v.errors, ...signErrors]
+  if (all.length > 0) {
+    throw new BrError('PACK_NEWS', `news pack rejected (${all.length} problem(s)): ${all.join('; ')}`)
+  }
+  const signoff = opts.signoff as Signoff
+  if (!isValidVersion(opts.version)) throw new BrError('PACK_NEWS', `invalid version '${opts.version}'`)
+  const built = await buildPack('', {
+    outFile: opts.outFile,
+    keyId: opts.keyId,
+    privateKeyPem: opts.privateKeyPem,
+    version: opts.version,
+    minPrevVersion: opts.minPrevVersion ?? '0.0.0',
+    packId: 'M-K2N',
+    builtAt: opts.builtAt,
+    entries,
+    origins: originsText,
+    kind: 'affairs',
+    signedOffBy: signoff.signedOffBy.trim(),
+    countersignedBy: signoff.countersignedBy.trim(),
+    signedOffAt: signoff.signedOffAt,
+    signedOffSha256: contentSha,
+  })
+  return { file: built.file, sha256: built.sha256, contentSha256: contentSha, entries: entries.length, manifest: built.manifest }
+}
+
+// ---------------------------------------------------------------- CLI
+
+function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
+  const positional: string[] = []
+  const flags: Record<string, string | boolean> = {}
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      if (eq > 0) { flags[a.slice(2, eq)] = a.slice(eq + 1); continue }
+      const name = a.slice(2)
+      const next = argv[i + 1]
+      if (next !== undefined && !next.startsWith('--')) { flags[name] = next; i++ } else flags[name] = true
+    } else positional.push(a)
+  }
+  return { positional, flags }
+}
+
+function isMain(): boolean {
+  const entry = process.argv[1]
+  if (!entry) return false
+  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+}
+
+async function main(argv: string[]): Promise<number> {
+  const { positional, flags } = parseArgs(argv)
+  const newsFile = typeof flags['news'] === 'string' ? flags['news'] : positional[0]
+  if (!newsFile) {
+    process.stderr.write('usage: node tools/build-news-pack.ts <news.json> --out <file.bpkg> --key <priv.pem> --key-id <id> --version <v> --built-at <iso> [--signoff <file>] [--signed-by A --countersigned-by B --signed-at iso] [--dump-sha]\n')
+    return 2
+  }
+  const items = JSON.parse(readFileSync(newsFile, 'utf8'))
+  const v = validateNews(items)
+  let signoff: Partial<Signoff> = {}
+  if (typeof flags['signoff'] === 'string') {
+    signoff = JSON.parse(readFileSync(flags['signoff'], 'utf8')) as Partial<Signoff>
+  } else if (flags['no-signoff-sidecar'] !== true) {
+    const sidecar = newsFile.replace(/\.json$/, '.signoff.json')
+    if (existsSync(sidecar)) signoff = { ...(JSON.parse(readFileSync(sidecar, 'utf8')) as object), ...signoff }
+  }
+  for (const [k, f] of [['signedOffBy', 'signed-by'], ['countersignedBy', 'countersigned-by'], ['signedOffAt', 'signed-at'], ['signedOffSha256', 'sha']] as const) {
+    if (typeof flags[f] === 'string') (signoff as Record<string, unknown>)[k] = flags[f]
+  }
+  // 先算内容 sha（需要归一后的 entries/origins）
+  const entries = newsToEntries(v.items)
+  const entriesText = entriesToJsonl(entries)
+  const originsText = originsToJsonl(newsToOrigins(v.items, { enteredBy: signoff.signedOffBy }))
+  const contentSha = packContentSha256(entriesText, originsText)
+
+  if (flags['dump-sha'] === true) {
+    process.stdout.write(JSON.stringify({ contentSha256: contentSha, validationErrors: v.errors }, null, 2) + '\n')
+    return v.errors.length === 0 ? 0 : 1
+  }
+
+  const signErrors = validateSignoff(signoff, contentSha)
+  const all = [...v.errors, ...signErrors]
+  if (all.length > 0) {
+    process.stderr.write(`build-news-pack: REJECTED (${all.length} problem(s)):\n` + all.map((e) => `  - ${e}`).join('\n') + '\n')
+    return 1
+  }
+
+  const outFile = typeof flags['out'] === 'string' ? flags['out'] : null
+  const keyFile = typeof flags['key'] === 'string' ? flags['key'] : null
+  if (!outFile || !keyFile) {
+    process.stderr.write('build-news-pack: --out and --key are required when packing\n')
+    return 2
+  }
+  const version = typeof flags['version'] === 'string' ? flags['version'] : '1.0.0'
+  const builtAt = typeof flags['built-at'] === 'string' ? flags['built-at'] : new Date().toISOString()
+  const keyId = typeof flags['key-id'] === 'string' ? flags['key-id'] : 'release-key-1'
+  const minPrevVersion = typeof flags['min-prev-version'] === 'string' ? flags['min-prev-version'] : '0.0.0'
+  const packId = (typeof flags['pack-id'] === 'string' ? flags['pack-id'] : 'M-K2N') as PackId
+  if (!(PACK_IDS as readonly string[]).includes(packId)) {
+    process.stderr.write(`build-news-pack: invalid --pack-id '${packId}'\n`)
+    return 2
+  }
+  try {
+    const r = await buildNewsPack({
+      newsFile,
+      outFile,
+      privateKeyPem: readFileSync(keyFile, 'utf8'),
+      keyId,
+      version,
+      minPrevVersion,
+      builtAt,
+      signoff: signoff as Signoff,
+    })
+    process.stdout.write(JSON.stringify({ ok: true, file: r.file, sha256: r.sha256, contentSha256: r.contentSha256, entries: r.entries }, null, 2) + '\n')
+    return 0
+  } catch (e) {
+    process.stderr.write(`build-news-pack: ${e instanceof Error ? e.message : String(e)}\n`)
+    return 1
+  }
+}
+
+if (isMain()) {
+  main(process.argv.slice(2)).then((code) => { if (code !== 0) process.exitCode = code }, (e: unknown) => {
+    process.stderr.write(`build-news-pack: unexpected: ${e instanceof Error ? e.message : String(e)}\n`)
+    process.exitCode = 1
+  })
+}

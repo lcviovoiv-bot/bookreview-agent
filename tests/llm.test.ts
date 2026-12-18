@@ -99,7 +99,6 @@ function completion(content: string, o: { finishReason?: string; reasoning?: str
   return out
 }
 
-function isChatPath(url: string): boolean { return url.replace(/\/+$/, '').endsWith('/chat/completions') }
 function isModelsPath(url: string): boolean { return url.replace(/\/+$/, '').endsWith('/models') }
 
 function assertBrCode(sync: () => unknown, code: string): void {
@@ -509,14 +508,12 @@ test('client：503 可重试（failFirstN 类故障）；400（非 json 模式�
     assert.equal(client.stats.calls, 3)
     assert.equal(client.stats.retries, 2)
 
-    const c2 = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1 })
-    await withStub(() => ({ status: 400, json: { error: { message: 'invalid request' } } }), async (stub400) => {
-      const c3 = new LlmClient({ baseUrl: stub400.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1 })
-      await assertRejectsCode(c3.chat(MSG, { json: false }), 'LLM_HTTP')
-      assert.equal(c3.stats.calls, 1) // 400 不重试
-      assert.equal(c3.stats.retries, 0)
-    })
-    assert.ok(c2.stats.calls === 0)
+  })
+  await withStub(() => ({ status: 400, json: { error: { message: 'invalid request' } } }), async (stub400) => {
+    const c3 = new LlmClient({ baseUrl: stub400.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1 })
+    await assertRejectsCode(c3.chat(MSG, { json: false }), 'LLM_HTTP')
+    assert.equal(c3.stats.calls, 1) // 400 不重试
+    assert.equal(c3.stats.retries, 0)
   })
 })
 
@@ -784,5 +781,41 @@ test('runtime：doctor 产出的 RuntimeInfo 直接可写 runtime.json（source:
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------- 与 B0-03 mock-dsapi 的协议适配（端到端）
+
+test('端到端（mock-dsapi）：noJsonMode 400 降级 + truncateOnce 截断续写 → chatJson 拿到完整 JSON', async () => {
+  const { startMockDsapi } = await import('../tools/mock-dsapi.ts')
+  const answer = {
+    candidates: [
+      { quote: '第一处引文', type: 'typo', wrong: '做为', right: '作为', reason: '混淆对', confidence: 0.9 },
+      { quote: '第二处引文', type: 'typo', wrong: '其它', right: '其他', reason: '异形词', confidence: 0.8 },
+    ],
+  }
+  const mock = await startMockDsapi({ quiet: true, scenario: { answers: { VERIFIER: answer } }, noJsonMode: true, truncateOnce: true })
+  try {
+    const client = new LlmClient({ baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1, timeoutMs: 5000 })
+    const prompt: ChatMessage[] = [
+      { role: 'system', content: '你是审读员，只输出 JSON。' },
+      { role: 'user', content: 'TASK: VERIFIER\n请审读下方窗口：第一处引文……第二处引文。' },
+    ]
+    const { value, result } = await client.chatJson<{ candidates: { quote: string }[] }>(prompt)
+    assert.equal(value.candidates.length, 2)
+    assert.equal(value.candidates[0]!.quote, '第一处引文')
+    assert.equal(result.continued, 1)
+    // 3 次 HTTP：json 模式 400 → 降级成功但被截断（length）→ 续写拿到剩余部分
+    assert.equal(client.stats.calls, 3)
+    assert.equal(client.stats.retries, 1)
+    assert.equal(client.stats.reruns, 0)
+    assert.equal(client.jsonModeSupported, false)
+    assert.equal(mock.stats.faults.noJsonMode, 1)
+    assert.equal(mock.stats.faults.truncateOnce, 1)
+    assert.equal(mock.log.filter(l => l.continued).length, 1)
+    assert.equal(mock.log[0]!.jsonMode, true)
+    assert.equal(mock.log[1]!.jsonMode, false)
+  } finally {
+    await mock.close()
   }
 })

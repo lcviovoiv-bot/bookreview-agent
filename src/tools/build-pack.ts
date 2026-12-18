@@ -43,6 +43,8 @@ export interface BuildPackOptions {
   builtAt: string
   /** entries 文件名（相对 inputDir；缺省依次找 entries.jsonl / entries.json） */
   entriesFile?: string
+  /** 直接给条目数组（内存路径：build-news-pack / mock packs 用；给了就不读 inputDir） */
+  entries?: unknown[]
   /** origins：数组（PackOrigin[]）或已序列化 JSONL 文本；缺省读 inputDir/origins.jsonl（无则空） */
   origins?: PackOrigin[] | string
   /** 可选包形态标记 */
@@ -108,9 +110,11 @@ export function normalizeEntry(row: unknown, packId: string, index: number): Pac
   if (row.pattern !== undefined && typeof row.pattern !== 'string') throw new BrError('PACK_BUILD', `entry #${index} (${entryId}): pattern must be a string`)
   const meta = row.meta === undefined ? {} : row.meta
   if (!isPlainObject(meta)) throw new BrError('PACK_BUILD', `entry #${index} (${entryId}): meta must be an object`)
-  const out: PackEntry = { entryId, packId, kind: row.kind, meta: meta as Record<string, unknown> }
+  // 字段序固定：entryId, packId, kind, text?, pattern?, meta（与 entriesToJsonl / newsToEntries 一致，保证 content sha 稳定）
+  const out: PackEntry = { entryId, packId, kind: row.kind }
   if (typeof row.text === 'string') out.text = row.text
   if (typeof row.pattern === 'string') out.pattern = row.pattern
+  out.meta = meta as Record<string, unknown>
   return out
 }
 
@@ -153,7 +157,7 @@ export async function buildPack(inputDir: string, opts: BuildPackOptions): Promi
   if (typeof opts.privateKeyPem !== 'string' || opts.privateKeyPem.length === 0) throw new BrError('PACK_BUILD', 'privateKeyPem is required')
   if (typeof opts.keyId !== 'string' || opts.keyId.length === 0) throw new BrError('PACK_BUILD', 'keyId is required')
 
-  const rawRows = readEntriesInput(inputDir, opts.entriesFile)
+  const rawRows = opts.entries !== undefined ? opts.entries : readEntriesInput(inputDir, opts.entriesFile ?? '')
   const entries = rawRows.map((r, i) => normalizeEntry(r, opts.packId, i))
   const ids = new Set<string>()
   for (const e of entries) {
