@@ -179,4 +179,10 @@ node eval/eval.ts --mock --as-of 2026-01-20   # 评测指标（as-of 取 mock �
    含模型字段的题录一律 `ref_llm` → B 类 confirm / pending / suspected / MAJOR（不得自动改）。
 8. **视觉 token 借鉴自 MIT 仓库 `lcviovoiv-bot/deepreview`**（Material 3 系统色 + 严重度形状）：只复刻视觉语言，
    不搬品牌资产（不用 Google Sans、无商标、无署名），见 `docs/DECISIONS.md` D-033。
-7. 无真实 dsapi 与真实书稿：全部验收在 `tools/mock-dsapi.ts` + 合成样书上完成（方案 §11「开工零外部输入」）。
+9. **S5 归并候选是「再陈述」，不参与判级**（D-042 / D-047）：`passes` / `agreed` / 「≥3 路」升级判定、
+   `clusterHasReproducibleEvidence`、`strongestClaim` 全部只取**独立审读路**；`pathsYes` 与 `evidence` 展示仍保留
+   `merge` 留痕（报告 §12.6 有口径说明，D-045）。
+10. **B1-02 职务声明的人名边界**（D-048）：`陈出`/`王兼`/`赵现` 这类「姓 + 动词首字」仍会被当人名——与 D-016
+    明确要保留的真名（`李现`+`任`）结构完全相同，不引入人名用字词典无法区分；`周受聘`/`吴获`/`郑被` 等
+    **可证明是动词片段**的已作废。1 字真名（`王任…`）、`现为`/`当选` 等谓词漏抽（不产生假数据）。
+11. 无真实 dsapi 与真实书稿：全部验收在 `tools/mock-dsapi.ts` + 合成样书上完成（方案 §11「开工零外部输入」）。
