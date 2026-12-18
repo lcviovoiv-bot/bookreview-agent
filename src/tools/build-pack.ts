@@ -111,11 +111,14 @@ export function normalizeEntry(row: unknown, packId: string, index: number): Pac
   const meta = row.meta === undefined ? {} : row.meta
   if (!isPlainObject(meta)) throw new BrError('PACK_BUILD', `entry #${index} (${entryId}): meta must be an object`)
   // 字段序固定：entryId, packId, kind, text?, pattern?, meta（与 entriesToJsonl / newsToEntries 一致，保证 content sha 稳定）
-  const out: PackEntry = { entryId, packId, kind: row.kind }
-  if (typeof row.text === 'string') out.text = row.text
-  if (typeof row.pattern === 'string') out.pattern = row.pattern
-  out.meta = meta as Record<string, unknown>
-  return out
+  return {
+    entryId,
+    packId,
+    kind: row.kind,
+    ...(typeof row.text === 'string' ? { text: row.text } : {}),
+    ...(typeof row.pattern === 'string' ? { pattern: row.pattern } : {}),
+    meta: meta as Record<string, unknown>,
+  }
 }
 
 /** 条目数组 → entries.jsonl 文本（每条一行，字段序固定）。 */

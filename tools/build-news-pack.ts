@@ -338,6 +338,17 @@ export async function buildNewsPack(opts: BuildNewsPackOptions): Promise<BuildNe
 }
 
 // ---------------------------------------------------------------- CLI
+/** 读私钥文件：接受裸 PEM，也接受 build-mock-packs 写的 keys/<keyId>.json（{ privateKeyPem }）。 */
+export function readPrivateKeyFile(file: string): string {
+  const text = readFileSync(file, 'utf8')
+  if (text.trimStart().startsWith('{')) {
+    const j = JSON.parse(text) as { privateKeyPem?: unknown }
+    if (typeof j.privateKeyPem !== 'string') throw new BrError('PACK_NEWS', `${file}: JSON key file has no privateKeyPem`)
+    return j.privateKeyPem
+  }
+  return text
+}
+
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
   const positional: string[] = []
@@ -417,7 +428,7 @@ async function main(argv: string[]): Promise<number> {
     const r = await buildNewsPack({
       newsFile,
       outFile,
-      privateKeyPem: readFileSync(keyFile, 'utf8'),
+      privateKeyPem: readPrivateKeyFile(keyFile),
       keyId,
       version,
       minPrevVersion,

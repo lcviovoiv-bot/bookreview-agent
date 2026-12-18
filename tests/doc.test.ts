@@ -212,6 +212,15 @@ test('docx: 段落 / 多 run 拼接 / 标题层级 / 表格 / 脚注 / 批注 / 
   assert.deepEqual(doc.blocks.map(x => x.text), flat.map(x => x.text))
 })
 
+test('docx: mc:AlternateContent 的 Choice/Fallback 只取一支 → 文本框不重复成块', () => {
+  const tb = (t: string, tag: string) => `<w:txbxContent><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:txbxContent>`
+  const body = `<w:p><w:r><w:t>宿主</w:t></w:r><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps"><w:drawing><wps:txbx>${tb('文本框文字X', 'choice')}</wps:txbx></w:drawing></mc:Choice><mc:Fallback><w:pict><v:textbox>${tb('文本框文字X', 'fallback')}</v:textbox></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`
+  const r = parseDocx(docx({ 'word/document.xml': docXml(body) }))
+  const tbs = r.blocks.filter(b => b.excluded === 'textbox')
+  assert.equal(tbs.length, 1, 'Choice 与 Fallback 的同一文本框只能出一个块')
+  assert.equal(tbs[0]!.text, '文本框文字X')
+})
+
 test('docx: 同输入两次解析结果逐字节一致（确定性）', async () => {
   const p = buildDocxFile()
   const a = await parseDocument(p)
@@ -640,4 +649,29 @@ test('assembleChapters: 首块就是章标题时不会多出「正文」章', ()
     { type: 'heading', headingLevel: 1, text: '第二章' },
   ])
   assert.deepEqual(chs.map(c => c.title), ['第一章', '第二章'])
+})
+
+// ------------------------------------------------------------------ B0-04 合成样书夹具回归（存在才跑）
+
+test('fixtures: B0-04 合成样书 .docx/.md/.txt 均可被 doc 层解析（≥12 章、质量可接受）', async (t) => {
+  const { existsSync } = await import('node:fs')
+  const candidates = ['fixtures/sample-book.docx', 'fixtures/sample-book.md', 'fixtures/sample-book.txt']
+  if (!candidates.every(p => existsSync(p))) { t.skip('fixtures/ 尚未生成（B0-04）'); return }
+  for (const p of candidates) {
+    const doc = await parseDocument(p)
+    assert.ok(doc.chapters.length >= 12, `${p}: 应 ≥12 章，实际 ${doc.chapters.length}`)
+    assert.ok(doc.blocks.length > 50, `${p}: 块数过少 ${doc.blocks.length}`)
+    assert.equal(doc.blocks.length, doc.chapters.flatMap(c => c.blocks).length, `${p}: blocks 应等于 chapters 展开`)
+    assert.equal(doc.chapters.every(c => c.blocks.length > 0), true, `${p}: 不应有空章`)
+    const q = assessQuality(doc)
+    assert.equal(q.acceptable, true, `${p}: 质量应可接受 ${JSON.stringify(q.warnings)}`)
+    assert.equal(q.garbledRate, 0, `${p}: 不应有乱码`)
+  }
+  const docxDoc = await parseDocument('fixtures/sample-book.docx')
+  assert.ok(docxDoc.blocks.some(b => b.type === 'footnote'), 'docx 样书应有脚注块')
+  assert.ok(docxDoc.blocks.some(b => b.type === 'table'), 'docx 样书应有表格块')
+  assert.ok(docxDoc.blocks.some(b => b.type === 'heading' && b.headingLevel === 1), 'docx 样书应有一级标题')
+  assert.ok(docxDoc.blocks.every(b => b.docxParagraph !== undefined), 'docx 块应带 docxParagraph')
+  const mdDoc = await parseDocument('fixtures/sample-book.md')
+  assert.ok(mdDoc.blocks.some(b => b.excluded === 'quote'), 'md 样书应有引用块')
 })

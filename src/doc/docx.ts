@@ -190,6 +190,12 @@ function scanSubtree(root: XmlNode): ScanInfo {
       if (c.name === '#text') continue
       const ln = localName(c.name)
       if (ln === 'txbxContent') { info.textboxRoots.push(c); continue }
+      if (ln === 'AlternateContent') {
+        // Word 对同一文本框会同时写 mc:Choice 与 mc:Fallback（两份同样的文字）→ 只取第一个分支，避免重复块
+        const first = c.children.find(x => x.name !== '#text')
+        if (first) walk(first)
+        continue
+      }
       if (ln === 'ins' || ln === 'del' || ln === 'moveFrom' || ln === 'moveTo') info.hasRevision = true
       else if (ln === 'fldSimple' || ln === 'instrText') info.hasField = true
       else if (ln === 'footnoteReference') { const id = attr(c, 'id'); if (id !== undefined) info.footnoteRefs.push(id) }

@@ -40,11 +40,15 @@ const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
 /** 确定性的 entryId：`mk1:<kind>:<n>`。 */
 function e(packId: PackId, kind: string, n: number, text: string, pattern: string | undefined, meta: Record<string, unknown>): PackEntry {
-  const out: PackEntry = { entryId: `${packId.toLowerCase().replace(/-/g, '')}:${kind}:${String(n).padStart(3, '0')}`, packId, kind }
-  if (text !== '') out.text = text
-  if (pattern !== undefined) out.pattern = pattern
-  out.meta = meta
-  return out
+  // 字段序固定：entryId, packId, kind, text?, pattern?, meta
+  return {
+    entryId: `${packId.toLowerCase().replace(/-/g, '')}:${kind}:${String(n).padStart(3, '0')}`,
+    packId,
+    kind,
+    ...(text !== '' ? { text } : {}),
+    ...(pattern !== undefined ? { pattern } : {}),
+    meta,
+  }
 }
 
 export function mockK1Entries(): PackEntry[] {
