@@ -433,7 +433,7 @@ test('R-LITERAL-PAIR 正例：params.pairs 块内字面替换；不传 pairs 不
 
 // ------------------------------------------------------------ R-TYPO-PAIR
 
-test('R-TYPO-PAIR 正例：做为→作为、既使→即使、帐号→账号（来自 lexicon TSV）', () => {
+test('R-TYPO-PAIR 正例：做为→作为、既使→即使、帐号→账号（来自 lexicon TSV）；2 字词条降为 hint 不自动改', () => {
   const a = assertConverges('R-TYPO-PAIR', '他做为代表发言')
   assert.deepEqual(olds(a.hits), ['做为'])
   assert.deepEqual(news(a.hits), ['作为'])
@@ -445,13 +445,37 @@ test('R-TYPO-PAIR 正例：做为→作为、既使→即使、帐号→账号�
   assert.equal(c[0]!.newText, '账号')
   // detail 带 lexiconEntry（白名单键用）
   assert.equal(a.hits[0]!.detail?.lexiconEntry, '做为→作为')
+  // D3：高置信 2 字白名单（做为/既使/帐号…）仍为 error；不在白名单的 2 字词条降为 hint
   assert.equal(a.hits[0]!.triage, 'error')
+  assert.equal(a.hits[0]!.detail?.short, false)
+  assert.equal(c[0]!.triage, 'error')
+  // 3 字及以上词条仍是 error（高置信）
+  const d = scan('R-TYPO-PAIR', '许多读者迫不急待地想要查阅')
+  assert.equal(d[0]!.old, '迫不急待')
+  assert.equal(d[0]!.newText, '迫不及待')
+  assert.equal(d[0]!.triage, 'error')
+  assert.equal(d[0]!.detail?.short, false)
+  // 非白名单 2 字词条：hint（如 异形词 笔划/成份/简炼…）
+  const e = scan('R-TYPO-PAIR', '文章笔划清楚，成份复杂')
+  assert.deepEqual(olds(e), ['笔划', '成份'])
+  for (const h of e) {
+    assert.equal(h.triage, 'hint')
+    assert.equal(h.detail?.short, true)
+  }
 })
 
-test('R-TYPO-PAIR 反例：正确写法、URL、代码内不报', () => {
+test('R-TYPO-PAIR 反例：正确写法、URL、代码内不报；D3 的 2 字词条不再撞正常词', () => {
   assert.deepEqual(scan('R-TYPO-PAIR', '他作为代表发言，已然如此'), [])
   assert.deepEqual(scan('R-TYPO-PAIR', '访问 http://a.b/做为 不报'), [])
   assert.deepEqual(scan('R-TYPO-PAIR', '代码 `做为` 内不报'), [])
+  // D3 复现的全部负例（2 字词条已从词库移除）
+  for (const t of [
+    '现在坐落于', '时刻划分', '统计画面', '设计画面', '天赋于他', '处分付款',
+    '烟火伴随', '忘记念叨', '究竟争取', '感冒然后', '原故事情节', '这末日',
+    '那末来', '设想像现在',
+  ]) {
+    assert.deepEqual(scan('R-TYPO-PAIR', t), [], `2 字词条不应撞正常词：${t}`)
+  }
 })
 
 // ------------------------------------------------------------ R-LEXICON-BANNED
@@ -548,6 +572,246 @@ test('MechFinding 类型形状：可由 RuleHit + 默认裁决提示转换（B2-
   assert.equal(finding.triage, 'error')
   assert.equal(finding.severity, 'MINOR')
   assert.equal(finding.confidence, 'certain')
+})
+
+// ------------------------------------------------------------ rev-b2-01 回归用例（D1–D20）
+
+test('D1 R-QUOTE-CURLY：数字内容引号配对不丢（"3.14" / "5.20"）', () => {
+  const a = assertConverges('R-QUOTE-CURLY', '他写了"3.14"和"5.20"两个数')
+  assert.equal(a.after, '他写了“3.14”和“5.20”两个数')
+  const b = assertConverges('R-QUOTE-CURLY', '文中"3.14"这个数很重要')
+  assert.equal(b.after, '文中“3.14”这个数很重要')
+  const c = assertConverges('R-QUOTE-CURLY', '区间"1.41"到"2.71"之间')
+  assert.equal(c.after, '区间“1.41”到“2.71”之间')
+  // 英寸仍不报：无开启引号 + 前为数字 + 右邻空白/标点
+  assert.deepEqual(scan('R-QUOTE-CURLY', '屏幕 5" 与 7" 两种'), [])
+})
+
+test('D2 词库 lint：混淆对/异形词里 reason 的「成语作「X」」必须 === right；wrong !== right', () => {
+  const lex = loadLexicon()
+  for (const p of lex.typoPairs) {
+    assert.notEqual(p.wrong, p.right)
+    const mm = /成语作「(.+?)」/.exec(p.reason)
+    if (mm) assert.equal(mm[1], p.right, `reason 指向错：${p.wrong} -> ${p.right} | ${p.reason}`)
+  }
+  const pingxin = lex.typoPairs.find((p) => p.wrong === '凭心而论')
+  assert.ok(pingxin, '应有 凭心而论→平心而论')
+  assert.equal(pingxin!.right, '平心而论')
+  assert.equal(lex.typoPairs.some((p) => p.wrong === '平心而论'), false, '不能反过来把 平心而论 改掉')
+})
+
+test('D3/口径 R-TYPO-PAIR：「的地得」子表（定语+de+名词）命中 error/MINOR', () => {
+  const a = assertConverges('R-TYPO-PAIR', '取得了显著地成果')
+  assert.equal(a.after, '取得了显著的成果')
+  assert.equal(a.hits[0]!.triage, 'error')
+  const b = assertConverges('R-TYPO-PAIR', '以认真得态度对待每一道工序')
+  assert.equal(b.after, '以认真的态度对待每一道工序')
+})
+
+test('D4 R-PUNCT-WIDTH 不在题录行上动手（规范题录 0 命中；与 R-REF-GBT7714 不打架）', () => {
+  const refs = [
+    '[1] 陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.',
+    '[2] 林若谷. 地方文献的类型体系与史料价值[J]. 图书情报工作, 2022, 66(3): 45-53.',
+    '[3] 周明德, 何晓岚. 地方文献数字化著录规范初探[J]. 图书馆杂志, 2023, 42(2): 18-25.',
+    '[4] 苏文清. 知识组织视角下的地方文献元数据研究[M]. 上海: 上海科学技术文献出版社, 2020.',
+    '[5] 赵一鸣. 地方文献知识图谱构建方法研究[D]. 武汉: 武汉大学, 2024.',
+    '[6] 国家图书馆. 地方文献著录规则: 试行稿[S]. 北京: 国家图书馆, 2019.',
+  ]
+  for (const line of refs) {
+    assert.deepEqual(scan('R-PUNCT-WIDTH', line), [], `题录行不应被 R-PUNCT-WIDTH 改：${line}`)
+    assert.deepEqual(scan('R-REF-GBT7714', line), [], `规范题录 R-REF-GBT7714 应 0 命中：${line}`)
+  }
+  // 题录块按 blockType=reference 整块跳过
+  assert.deepEqual(scan('R-PUNCT-WIDTH', '第一,部分题录不规范。', { blockType: 'reference' }), [])
+  // 混合文本：题录行跳过，散文行照报
+  const mixed = '这是散文,要改。\n[1] 陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.'
+  const hits = scan('R-PUNCT-WIDTH', mixed)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.old, ',')
+  // markdown 脚注标签 [^1]: 的冒号不动
+  assert.deepEqual(scan('R-PUNCT-WIDTH', '[^1]: 这是一条脚注。'), [])
+})
+
+test('D5 R-PUNCT-WIDTH 相邻半角标点幂等（中文!; / 中文.; / 那么,: / 是的不?: / 他问:为什么?!）', () => {
+  for (const t of ['中文!;', '中文.;', '那么,:', '是的不?:', '他问:为什么?!']) {
+    const { hits, after } = assertConverges('R-PUNCT-WIDTH', t)
+    assert.ok(hits.length >= 2, `${t} 应一次改多枚相邻标点`)
+    assert.ok(!/[,.!?;:]/.test(after), `改后不应残留半角标点：${after}`)
+  }
+})
+
+test('D6 R-NUM-THOUSAND：册/项/名/条 是量词不豁免（128000 册 / 1000000 名读者 / 128000 条）', () => {
+  for (const [t, want] of [
+    ['全省共整理地方文献 128000 册（件）', '128,000'],
+    ['共 128000 册', '128,000'],
+    ['共 1000000 名读者', '1,000,000'],
+    ['共 128000 条记录', '128,000'],
+    ['共 128000 项', '128,000'],
+    ['分享给 1922 位读者', '1,922'],
+  ] as const) {
+    const { hits, after } = assertConverges('R-NUM-THOUSAND', t)
+    assert.equal(hits[0]!.newText, want, t)
+    assert.ok(after.includes(want))
+  }
+  // 仍豁免的硬信号
+  assert.deepEqual(scan('R-NUM-THOUSAND', '2026 年'), [])
+  assert.deepEqual(scan('R-NUM-THOUSAND', '第 1234 号'), [])
+  assert.deepEqual(scan('R-NUM-THOUSAND', '第 12 页'), [])
+  // 「共 1922 个」是普通数量 → 应报（年份豁免只在后接「年」时）
+  assert.equal(scan('R-NUM-THOUSAND', '共 1922 个')[0]?.newText, '1,922')
+})
+
+test('D7 R-NUM-THOUSAND：标准号（RFC 7231 / ISO 9001 / GB/T 7714 / GB 3100）不报', () => {
+  for (const t of [
+    'RFC 7231 是 HTTP 规范',
+    'ISO 9001 质量管理体系',
+    'GB/T 7714 是参考文献著录规则',
+    'GB 3100 量和单位',
+    'IEC 60068 环境试验',
+    'IEEE 802.11 无线局域网',
+  ]) {
+    assert.deepEqual(scan('R-NUM-THOUSAND', t), [], t)
+  }
+  // 标准号后面跟普通数量时仍要报（不连累）
+  assert.equal(scan('R-NUM-THOUSAND', 'RFC 7231 规定了 128000 字节')[0]?.newText, '128,000')
+  // 「共 1922 个」要报（年份豁免只在后接「年」时）
+  const h = scan('R-NUM-THOUSAND', '共享 1922 辆')
+  assert.equal(h[0]?.newText, '1,922')
+})
+
+test('D8 R-UNIT-SPACE：4K / 5A / 1990s / 100m2 不误伤；hit 区间含完整数字', () => {
+  const lex = loadLexicon()
+  for (const t of ['4K 视频', '5A 级景区', 'the 1990s', '1990s 年代', '100m2 的样本', 'x10m 变量']) {
+    assert.deepEqual(scan('R-UNIT-SPACE', t, { lexicon: lex }), [], t)
+  }
+  const { hits } = assertConverges('R-UNIT-SPACE', '距离10km', { lexicon: lex })
+  assert.equal(hits[0]!.old, '10km') // 完整数字串，不是 '0km'
+  assert.equal(hits[0]!.newText, '10 km')
+  const b = assertConverges('R-UNIT-SPACE', '占比50 %，温度20 ℃', { lexicon: lex })
+  assert.equal(b.hits[0]!.old, '50 %')
+  assert.equal(b.hits[0]!.newText, '50%')
+  assert.equal(b.hits[1]!.old, '20 ℃')
+  assert.equal(b.hits[1]!.newText, '20℃')
+})
+
+test('D9 R-DASH：数字区间（2020—2026 / 20—30% / 第 3—5 章 / 3—5 个）不改成 ——', () => {
+  for (const t of ['2020—2026 年', '20—30%', '第 3—5 章', '3—5 个', '2020--2026']) {
+    const hits = scan('R-DASH', t)
+    assert.equal(hits.some((h) => h.newText.includes('——')), false, t)
+  }
+  // 真破折号仍报
+  const ok = scan('R-DASH', '研究--实践')
+  assert.equal(ok[0]?.newText, '——')
+})
+
+test('D10 R-DATE-FORMAT：已带 年/月/日 后缀不重复补（2026.12.18日 → 不报）', () => {
+  for (const t of ['2026.12.18日', '2026.12.18 日', '2026/12/18日', '2026.12.18年']) {
+    assert.deepEqual(scan('R-DATE-FORMAT', t), [], t)
+  }
+  assert.equal(scan('R-DATE-FORMAT', '2026.12.18 发布')[0]?.newText, '2026年12月18日')
+})
+
+test('D11 R-REF-GBT7714：全角逗号后不双补空格；题名内全角 ： ， 不改；无空格缺逗号也报；全角 ． 转半角', () => {
+  // ① 全角逗号后已有空格 → 只换字符不补空格（不能 , ,）
+  const a = scan('R-REF-GBT7714', '[1] 张三. 题名[M]. 北京：出版社， 2020.')
+  assert.equal(a.some((h) => h.newText === ', ' && h.old === '，'), false)
+  assert.equal(a.find((h) => h.old === '，')?.newText, ',')
+  // ② 题名区（[X] 前）的全角 ：， 是题名原貌，不动
+  assert.deepEqual(scan('R-REF-GBT7714', '[1] 张三. 文化：传承与创新[M]. 北京: 出版社, 2020.'), [])
+  assert.deepEqual(scan('R-REF-GBT7714', '[2] 张三. 多元，共治[M]. 北京: 出版社, 2020.'), [])
+  // ③ 出版社2020. 无空格也报
+  const c = assertConverges('R-REF-GBT7714', '[1] 张三. 题名[M]. 北京: 出版社2020.')
+  assert.ok(c.after.includes('出版社, 2020'), c.after)
+  // ④ 全角句点 ．
+  const d = assertConverges('R-REF-GBT7714', '[1] 张三．题名[M]．北京: 出版社, 2020.')
+  assert.ok(d.after.includes('张三. 题名[M]. 北京'), d.after)
+})
+
+test('D12 R-BRACKET-HALF2FULL：嵌套一次收敛；英文作者-年份夹注 (2020) 豁免', () => {
+  const a = assertConverges('R-BRACKET-HALF2FULL', '嵌套((a))括号')
+  assert.equal(a.after, '嵌套（（a））括号')
+  const b = assertConverges('R-BRACKET-HALF2FULL', '中文(外(内))文')
+  assert.equal(b.after, '中文（外（内））文')
+  assert.deepEqual(scan('R-BRACKET-HALF2FULL', '见 Smith and Jones (2020) 的论文'), [])
+  assert.deepEqual(scan('R-BRACKET-HALF2FULL', '如 Miller (1999, 2004) 所述'), [])
+})
+
+test('D13 R-SPACE-REDUNDANT：含 \\t 的表格行跳过；blockType=table 跳过', () => {
+  const tbl = '文献类型\t数量（种）\t占比\n地方志\t1,280\t32.0%'
+  assert.deepEqual(scan('R-SPACE-REDUNDANT', tbl), [])
+  assert.deepEqual(scan('R-SPACE-REDUNDANT', '句中  多空格', { blockType: 'table' }), [])
+  assert.equal(scan('R-SPACE-REDUNDANT', '句中  多空格')[0]?.newText, ' ')
+})
+
+test('D14 R-DASH：markdown 表格分隔行 | --- | --- | 不动', () => {
+  for (const t of ['| --- | --- | --- |', '|:---|---:|---|', '---', '| ---- |']) {
+    assert.deepEqual(scan('R-DASH', t), [], t)
+  }
+  const md = '| 文献类型 | 数量 |\n| --- | --- |\n| 地方志 | 1,280 |'
+  assert.deepEqual(scan('R-DASH', md), [])
+  assert.equal(scan('R-DASH', '研究--实践')[0]?.newText, '——')
+})
+
+test('D15 R-SPACE-CJK-LATIN：〔注1〕不拆；第3章ABC 数字后接英文要点空格', () => {
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '〔注1〕与〔注2〕'), [])
+  const h = scan('R-SPACE-CJK-LATIN', '第3章ABC')
+  assert.ok(h.length >= 1)
+  assert.ok(h.some((x) => x.old.includes('章A') || x.newText.includes('章 A')), JSON.stringify(h.map((x) => [x.old, x.newText])))
+})
+
+test('D16 R-LITERAL-PAIR：a→aa 幂等（不把 aa 改成 aaa）', () => {
+  const params = { pairs: [{ from: 'a', to: 'aa' }] }
+  const hits = scan('R-LITERAL-PAIR', 'aa', params)
+  assert.deepEqual(hits, [])
+  const hits2 = scan('R-LITERAL-PAIR', 'ab a', params)
+  assert.deepEqual(olds(hits2), ['a', 'a'])
+  const after = applyRuleHits('ab a', hits2)
+  assert.equal(scan('R-LITERAL-PAIR', after, params).length, 0)
+})
+
+test('D17 R-LEXICON-BANNED 尊重 params.exclude；describe().params 含 exclude', () => {
+  assert.equal(scan('R-LEXICON-BANNED', '我们进行讨论', { exclude: ['进行'] }).length, 0)
+  assert.ok(scan('R-LEXICON-BANNED', '我们进行讨论', { exclude: ['进行'] }).length === 0)
+  assert.ok(getRule('R-LEXICON-BANNED')!.describe().params.includes('exclude'))
+})
+
+test('D19/D20 lexicon：stateFile:null 真正关闭社内词库；clearLexiconCache 清默认词库', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'br-lex3-'))
+  try {
+    writeFileSync(join(dir, '混淆对表.tsv'), '错字甲\t正字甲\t测试\n')
+    writeFileSync(join(dir, '社内词库.tsv'), 'typo\t社内错\t社内对\t测试\n')
+    clearLexiconCache()
+    const withState = loadLexicon(dir)
+    assert.ok(withState.typoPairs.some((p) => p.wrong === '社内错'))
+    const noState = loadLexicon(dir, { stateFile: null })
+    assert.equal(noState.typoPairs.some((p) => p.wrong === '社内错'), false, 'stateFile:null 应关闭社内词库')
+  } finally {
+    clearLexiconCache()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('补充：无序号题录行（含 [M] 且以年份结尾）不被 R-PUNCT-WIDTH / R-NUM-THOUSAND 改', () => {
+  const line = '参考文献：张三. 地方文献研究[M]. 北京: 国家图书馆出版社, 2021.'
+  assert.deepEqual(scan('R-PUNCT-WIDTH', line), [])
+  assert.deepEqual(scan('R-NUM-THOUSAND', line), [])
+  // 含 [M] 但非题录的普通句（年份不在行尾）仍照常处理
+  assert.equal(scan('R-PUNCT-WIDTH', '该标[M]记在 2020 年使用,然后有逗号。')[0]?.old, ',')
+})
+
+test('补充：年份区间 2020—2026 年 不报千分位；纯文本 JSON 块整块受保护', () => {
+  assert.deepEqual(scan('R-NUM-THOUSAND', '该区间为 2020—2026 年，占比 20—30%。'), [])
+  const json = '{\n  "bookId": "sample-book",\n  "chapters": 12\n}'
+  for (const r of RULES) assert.deepEqual(r.scan(json), [], `${r.ruleId} 不应改 JSON 块`)
+})
+
+test('补充：全角量词/编号写法不拆空格（共12章 / (共12章) / 第3章ABC 仅拆章A）', () => {
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '(共12章)'), [])
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '共12个样本'), [])
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '在2020年至2025年间'), [])
+  const h = scan('R-SPACE-CJK-LATIN', '第3章ABC')
+  assert.equal(h.length, 1)
+  assert.equal(h[0]!.old, '章A')
 })
 
 // ------------------------------------------------------------ lexicon

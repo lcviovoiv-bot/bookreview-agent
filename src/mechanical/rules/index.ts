@@ -84,6 +84,7 @@ export const RULE_DEFAULTS: Record<string, RuleDefaultMeta> = {
   'R-DATE-FORMAT': { triage: 'error', severity: 'MINOR' },
   'R-REF-GBT7714': { triage: 'error', severity: 'MINOR' },
   'R-LITERAL-PAIR': { triage: 'error', severity: 'MINOR' },
+  // R-TYPO-PAIR：3 字及以上词条 / 高置信 2 字白名单 → error/MINOR；其余 2 字词条规则自身给 triage 'hint'（防误改）
   'R-TYPO-PAIR': { triage: 'error', severity: 'MINOR' },
   'R-LEXICON-BANNED': { triage: 'hint', severity: 'MINOR', ruleTag: 'banned_word_legit_quote' },
   'R-HALF-FULL-ALNUM': { triage: 'error', severity: 'MINOR' },

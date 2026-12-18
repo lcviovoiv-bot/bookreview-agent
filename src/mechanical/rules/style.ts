@@ -15,6 +15,7 @@ import {
   applyExcludes,
   escapeRegExp,
   finalizeHits,
+  inAnySpan,
   isAsciiAlnum,
   isAsciiLetter,
   isCjk,
@@ -24,6 +25,8 @@ import {
   paramStringArray,
   protectedSpans,
   rangeTouchesSpans,
+  looseRefLineSpans,
+  REF_TYPE_RE,
 } from './shared.ts'
 
 const CAT_STYLE = 'style'
@@ -39,18 +42,31 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
   if (mode === 'on') {
     // 找所有「汉字 ↔ ASCII 字母数字」直接相邻的边界；每个边界覆盖 [i-1, i+1) 两个字符；
     // 相邻边界（如「中A中」）合并为一个 hit，保证一遍应用后幂等。
-    // 编号 / 日期习惯写法不拆：第3章、图1-1、2026年、12月
-    const CJK_PREFIX = '第图表格式卷期页章节条款项版次'
+    // 编号 / 日期习惯写法不拆：第3章、图1-1、2026年、12月、〔注1〕
+    // 注意：前缀字（第/图/表/注…）只在「数字在右」方向豁免；后缀字只在「数字在左」方向豁免。
+    const CJK_PREFIX = '第图表格式卷期页章节条款项版次注式'
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
+    // 量词：数字 + 量词整体不拆（共12章 / 10个 / 3条）
+    const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名'
     const boundaries: number[] = []
     for (let i = 1; i < text.length; i++) {
       const a = text[i - 1]!
       const b = text[i]!
       const cjkAlnum = (isCjk(a) && isAsciiAlnum(b)) || (isAsciiAlnum(a) && isCjk(b))
       if (!cjkAlnum) continue
-      if (isCjk(a) && CJK_PREFIX.includes(a)) continue
-      if (isCjk(a) && CJK_SUFFIX.includes(a)) continue
-      if (isAsciiAlnum(a) && CJK_SUFFIX.includes(b)) continue
+      // CJK 在左、数字在右：第3章 / 图1-1 / 注1
+      if (isCjk(a) && isDigit(b) && CJK_PREFIX.includes(a)) continue
+      // 数字在左、CJK 在右：2026年 / 12月 / 第3章 / 10个
+      if (isAsciiAlnum(a) && CJK_MEASURE.includes(b)) continue
+      // 汉字（日期单位）在左、数字在右：年12 / 月18
+      if (isCjk(a) && isDigit(b) && CJK_SUFFIX.includes(a)) continue
+      // 数字 + 量词整体不拆：共12章 / 共12个 / 10条 的「共1」「2个」也跳过
+      if (isCjk(a) && isDigit(b)) {
+        let k = i
+        while (k < text.length && isDigit(text[k])) k++
+        const after = text[k]
+        if (after !== undefined && isCjk(after) && CJK_MEASURE.includes(after)) continue
+      }
       if (rangeTouchesSpans(spans, i - 1, i + 1)) continue
       boundaries.push(i)
     }
@@ -109,6 +125,8 @@ function scanSpaceRedundant(text: string, params?: RuleParams): RuleHit[] {
   const spans = protectedSpans(text)
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
+  // 表格块：单元格内空白（含 \t 分列）是结构，不动
+  if (paramString(params, 'blockType') === 'table') return []
 
   const lines = text.split('\n')
   let off = 0
@@ -118,6 +136,8 @@ function scanSpaceRedundant(text: string, params?: RuleParams): RuleHit[] {
     off += line.length + 1
 
     if (line.trim() === '') continue // 空行不算
+    // 含制表符的行 = 纯文本表格 / 制表对齐，列结构靠 \t，不动
+    if (line.includes('\t')) continue
 
     // 行首空白：块首行（段首缩进）一律不报；其余行只报 ASCII 空格 / 制表符（全角缩进视为有意）
     let lead = 0
@@ -169,17 +189,24 @@ export const R_SPACE_REDUNDANT: TextRule = {
   nameZh: '冗余空白',
   category: CAT_STYLE,
   scan: scanSpaceRedundant,
-  describe: () => ({ params: ['exclude'], defaultExclude: ['段首缩进', '代码'] }),
+  describe: () => ({ params: ['exclude', 'blockType'], defaultExclude: ['段首缩进', '代码', '含制表符的表格行', '表格块（blockType=table）'] }),
 }
 
 // ---------------------------------------------------------------- R-NUM-THOUSAND
 
 const ID_BEFORE = /(?:第|编号|页码|文号|邮编|邮政编码|区号|传真|页|号|卷|期|条|图|表|式|注|版次|版|No\.?|ISBN|ISSN|DOI|pp?\.|P\.|QQ)\s*$/i
-const ID_AFTER = /^\s*(?:年|月|日|页|号|条|章|节|版|次|卷|期|册|编|项|名)/
+/** 标准号 / 规范号前缀（RFC 7231、ISO 9001、GB/T 7714、IEC 60068…）：其后数字是编号，不是数量。区分大小写。 */
+const STD_BEFORE = /(?:^|[^A-Za-z])(?:GB(?:\/T|\/Z)?|ISO(?:\/IEC)?|IEC|IEEE|ANSI|RFC|UL|EN|DIN|JIS|ASTM|ITU(?:-T)?|W3C|OASIS|CSA)\s*$/
+/**
+ * 硬信号后缀（只有这些才豁免）：年 / 月 / 日 / 页 / 号 / 章 / 节 / 版 / 次 / 卷 / 期 / 编。
+ * 「册 / 项 / 名 / 条」是量词 → 不豁免（「128000 册」「128000 项」必须报千分位；「第 N 条」由前置「第」覆盖）。
+ */
+const ID_AFTER = /^\s*(?:年|月|日|页|号|章|节|版|次|卷|期|编)/
 
 function isIdContext(text: string, s: number, e: number): boolean {
   const before = text.slice(Math.max(0, s - 8), s)
   if (ID_BEFORE.test(before)) return true
+  if (STD_BEFORE.test(before)) return true
   const after = text.slice(e, e + 6)
   if (ID_AFTER.test(after)) return true
   return false
@@ -197,6 +224,7 @@ function addThousands(digits: string): string {
 function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
   const mode = paramString(params, 'mode') === 'off' ? 'off' : 'on'
   const spans = protectedSpans(text)
+  const refSpans = looseRefLineSpans(text)
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
 
@@ -208,6 +236,8 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       const e = s + m[0].length
       const digits = m[0]
       if (rangeTouchesSpans(spans, s, e)) continue
+      // 题录行（[1] 作者. 题名[M]. … 2021.）的年份 / 序号不按千分位处理
+      if (inAnySpan(refSpans, s)) continue
       const prev = text[s - 1]
       const next = text[e]
       // 小数 / 千分位 / 版本号 / 编号 / 日期：邻接 . , - / : 等
@@ -215,7 +245,13 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       if (next !== undefined && (isAsciiLetter(next) || isDigit(next) || next === ',' || next === '-' || next === '/' || next === ':' || next === '_' || next === '%' || next === '‰')) continue
       if (next === '.' && isDigit(text[e + 1])) continue
       if (prev === '.' && isDigit(text[s - 2])) continue
-      if (digits.length === 4 && Number(digits) >= 1900 && Number(digits) <= 2100) continue // 年份
+      // 年份豁免：只认「四位数 1900–2100 且后接 年」（「共 1922 个」「共享 1922 辆」照报）
+      const yearLike = digits.length === 4 && Number(digits) >= 1900 && Number(digits) <= 2100
+      if (yearLike && /^\s*年/.test(text.slice(e, e + 3))) continue
+      // 年份区间：2020—2026 年 / 1999 至 2005 年（首端不是「后接年」的写法）
+      if (yearLike && /^\s*(?:[—–\-~～]|至|到)\s*(?:19|20|21)\d{2}\s*年?/.test(text.slice(e, e + 14))) continue
+      // 公文字号：〔2024〕 / （2024） / [2024] 括起来的四位年份
+      if (yearLike && '〔（[［【'.includes(prev ?? '') && '〕）]］】'.includes(next ?? '')) continue
       if (digits[0] === '0') continue // 前导零：编号 / 页码
       if (digits.length === 11 && /^1[3-9]/.test(digits)) continue // 手机号
       if (digits.length >= 10 && digits[0] === '0') continue // 区号 / 座机
@@ -231,6 +267,7 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       const s = m.index
       const e = s + m[0].length
       if (rangeTouchesSpans(spans, s, e)) continue
+      if (inAnySpan(refSpans, s)) continue
       const prev = text[s - 1]
       const next = text[e]
       if (prev !== undefined && (isAsciiLetter(prev) || isDigit(prev) || prev === '.' || prev === '-' || prev === '/' || prev === ':' || prev === '_')) continue
@@ -249,14 +286,21 @@ export const R_NUM_THOUSAND: TextRule = {
   scan: scanNumThousand,
   describe: () => ({
     params: ['mode', 'exclude'],
-    defaultExclude: ['年份 1900–2100', '编号', '页码', '文号', '电话', '小数'],
+    defaultExclude: ['年份 1900–2100 且后接「年」', '编号 / 页码 / 文号 / 标准号（RFC、ISO、GB/T…）', '电话', '小数', '题录行'],
   }),
 }
 
 // ---------------------------------------------------------------- R-UNIT-SPACE
 
+/**
+ * 单字母弱单位：与常见非量值写法相撞（4K 视频、5A 级景区、1990s、10a），
+ * 按「宁可不报，不可改错」不自动加空格（真量值如 10 s 仍可人工改）。
+ */
+const WEAK_UNIT_SYMBOLS = new Set(['K', 'A', 'a', 's'])
+
 function unitRegex(symbol: string): RegExp {
-  return new RegExp(`(\\d)([ \\u00a0]*)(${escapeRegExp(symbol)})(?![A-Za-z])`, 'g')
+  // 完整数字串 + 可选空格 + 单位；单位后不能紧跟字母或数字（100m2、4Km 不算）
+  return new RegExp(`(\\d+)([ \\u00a0]*)(${escapeRegExp(symbol)})(?![A-Za-z0-9])`, 'g')
 }
 
 function scanUnitSpace(text: string, params?: RuleParams): RuleHit[] {
@@ -268,43 +312,40 @@ function scanUnitSpace(text: string, params?: RuleParams): RuleHit[] {
 
   for (const u of units) {
     if (!u.symbol) continue
+    if (WEAK_UNIT_SYMBOLS.has(u.symbol)) continue
+    if (!u.symbol || u.symbol.length === 0) continue
     const re = unitRegex(u.symbol)
     let m: RegExpExecArray | null
     while ((m = re.exec(text)) !== null) {
-      const digitIdx = m.index
+      const digits = m[1]!
       const spaces = m[2] ?? ''
-      const unitStart = m.index + 1 + spaces.length
-      const unitEnd = unitStart + u.symbol.length
-      if (rangeTouchesSpans(spans, digitIdx, unitEnd)) continue
+      const digitStart = m.index
+      const unitEnd = digitStart + digits.length + spaces.length + u.symbol.length
+      if (rangeTouchesSpans(spans, digitStart, unitEnd)) continue
       // 数字前紧贴 ASCII 字母（如 x10m、v2m）→ 变量名，不是量值
-      const before = text[digitIdx - 1]
+      const before = text[digitStart - 1]
       if (before !== undefined && isAsciiLetter(before)) continue
-      // 数字前是「数字 + 字母」的变量名尾部（如 v2 中的 2m）：回溯到数字串开头看前一字符
-      let k = digitIdx
-      while (k > 0 && isDigit(text[k - 1])) k--
-      if (k > 0 && isAsciiLetter(text[k - 1])) continue
-      const digit = m[1]!
       let nt: string | null = null
       let msg = ''
       if (u.space === 'space') {
         if (spaces.length !== 1) {
-          nt = digit + ' ' + u.symbol
+          nt = digits + ' ' + u.symbol
           msg = `数字与单位「${u.symbol}」之间应留一个空格`
         }
       } else if (u.space === 'none') {
         if (spaces.length > 0) {
-          nt = digit + u.symbol
+          nt = digits + u.symbol
           msg = `数字与「${u.symbol}」之间不应留空格`
         }
       } else {
         // thin：只要有一个空白即可，不强制形态
         if (spaces.length === 0) {
-          nt = digit + '\u2009' + u.symbol
+          nt = digits + '\u2009' + u.symbol
           msg = `数字与单位「${u.symbol}」之间应留窄空格`
         }
       }
       if (nt === null) continue
-      hits.push(mkHit('R-UNIT-SPACE', text, digitIdx, unitEnd, nt, msg, 'unit', d))
+      hits.push(mkHit('R-UNIT-SPACE', text, digitStart, unitEnd, nt, msg, 'unit', d))
     }
   }
   return finalizeHits(text, applyExcludes(text, hits, params))
@@ -317,15 +358,18 @@ export const R_UNIT_SPACE: TextRule = {
   scan: scanUnitSpace,
   describe: () => ({
     params: ['lexicon', 'exclude'],
-    defaultExclude: ['代码', '网址', '百分号 / 摄氏度 / 度符号为无空格形态'],
+    defaultExclude: [
+      '代码', '网址',
+      '百分号 / 摄氏度 / 度符号为无空格形态',
+      '单字母弱单位 K/A/a/s（4K、5A、1990s 歧义，不自动加空格）',
+      '紧跟字母数字的（100m2、4Km）',
+    ],
   }),
 }
 
 // ---------------------------------------------------------------- R-SEQ-STYLE
 
 const SEQ_PATTERNS_DEFAULT: string[] = ['一、', '（一）', '1.', '（1）']
-
-const CN_NUM = '零一二三四五六七八九十百千两'
 
 interface SeqMatch {
   level: number
@@ -413,11 +457,7 @@ export const R_SEQ_STYLE: TextRule = {
 // ---------------------------------------------------------------- R-DATE-FORMAT
 
 const DATE_BAD_BEFORE = /(?:版本|编号|文号|第|第\s*|页|卷|期|条|版|No\.?|v|V)\s*$/
-const DATE_BAD_AFTER = /^\s*(?:版|版本|号|页)/
-
-function pad2(n: string): string {
-  return n.length === 1 ? '0' + n : n
-}
+const DATE_BAD_AFTER = /^\s*(?:版|版本|号|页|年|月|日)/
 
 function scanDateFormat(text: string, params?: RuleParams): RuleHit[] {
   const spans = protectedSpans(text)
@@ -457,89 +497,94 @@ export const R_DATE_FORMAT: TextRule = {
   scan: scanDateFormat,
   describe: () => ({
     params: ['exclude'],
-    defaultExclude: ['版本号', '编号', '文号', '页码', '表格日期列'],
+    defaultExclude: ['版本号', '编号', '文号', '页码', '表格日期列', '已带 年/月/日 后缀的（2026.12.18日）'],
   }),
 }
 
 // ---------------------------------------------------------------- R-REF-GBT7714
 
-const REF_TYPE_RE = /\[(?:M|J|D|C|N|R|S|G|Z|A|P|EB|DB|CP)(?:\/[A-Z]{2})?\]/
 const REF_TYPE_AT = /\[(?:M|J|D|C|N|R|S|G|Z|A|P|EB|DB|CP)(?:\/[A-Z]{2})?\]/g
+/** 题录内全角标点 → 半角（含全角句点 ． U+FF0E）。 */
 const REF_FULL_TO_HALF: Record<string, string> = {
-  '，': ', ',
-  '；': '; ',
-  '：': ': ',
-  '。': '. ',
-  '、': ', ',
+  '，': ',',
+  '；': ';',
+  '：': ':',
+  '。': '.',
+  '．': '.',
+  '、': ',',
 }
+/** 出版年前面已经可以是这些分隔符（半角或全角）——不再补逗号。 */
+const YEAR_PRE_OK = ',;.）（()，；：。．'
 
 function scanRefGbt7714(text: string, params?: RuleParams): RuleHit[] {
   if (!REF_TYPE_RE.test(text)) return []
   const spans = protectedSpans(text)
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
+  const isSpaceCh = (ch: string | undefined): boolean => ch === ' ' || ch === '\t'
 
   const lines = text.split('\n')
   let off = 0
   for (const line of lines) {
     const lineStart = off
     off += line.length + 1
-    if (!REF_TYPE_RE.test(line)) continue
+    const typeM = REF_TYPE_RE.exec(line)
+    if (!typeM) continue
     if (rangeTouchesSpans(spans, lineStart, lineStart + line.length)) continue
+    const typeIdx = typeM.index // 文献类型标识起点：之前是作者 / 题名区，之后是出版项
 
     // 1) 题录内全角标点应为半角（GB/T 7714 著录用半角标点）
+    //    题名区（typeIdx 之前）只改全角句点「．」；「：」「，」「、」「。」是中文题名原貌，不动
     for (let i = 0; i < line.length; i++) {
       const ch = line[i]!
-      const full = REF_FULL_TO_HALF[ch]
-      if (!full) continue
-      // 中文题名内部的顿号 / 句号（题名本身）不动：只查 [X] 之后（出版项）及 [X] 前的字段分隔
-      const before = line.slice(0, i)
-      const afterMarker = before.lastIndexOf(']') >= 0
-      if (!afterMarker && ch === '、') continue
-      if (!afterMarker && ch === '。') continue
-      // 著录项要求空格：半角后带空格（行尾 / 紧跟下一段标点除外）
-      let nt = full.trimEnd()
-      if (ch === '。') nt = '.'
-      if (ch === '，' || ch === '；' || ch === '：') {
-        nt = full.trimEnd() + (i + 1 < line.length ? ' ' : '')
-      }
-      const s = lineStart + i
-      hits.push(mkHit('R-REF-GBT7714', text, s, s + 1, nt, `题录著录应使用半角标点「${full.trim()}」`, 'citation', d))
+      const half = REF_FULL_TO_HALF[ch]
+      if (!half) continue
+      if (i < typeIdx && ch !== '．') continue
+      if (rangeTouchesSpans(spans, lineStart + i, lineStart + i + 1)) continue
+      const next = line[i + 1]
+      // 后面已是空白（或行尾）→ 只换字符不补空格，避免 ",  " 双空格
+      const nt = next === undefined || isSpaceCh(next) ? half : half + ' '
+      hits.push(mkHit('R-REF-GBT7714', text, lineStart + i, lineStart + i + 1, nt, `题录著录应使用半角标点「${half}」`, 'citation', d))
     }
 
     // 2) 文献类型标识后必须紧跟 ". "（半角句点 + 空格）
-    REF_TYPE_AT.lastIndex = 0
+    REF_TYPE_AT.lastIndex = typeIdx
     let mm: RegExpExecArray | null
     while ((mm = REF_TYPE_AT.exec(line)) !== null) {
       const s = lineStart + mm.index
       const e = s + mm[0].length
-      const rest = line.slice(mm.index + mm[0].length)
-      const okDot = /^\.(\s|$)/.test(rest)
-      if (okDot) continue
-      // 允许后接 "："（如 [M]：）？GB/T 7714 一律为 ". "
-      const trimmed = rest.replace(/^[ \t]+/, '')
-      if (trimmed.startsWith('.') && !/^\.\s/.test(trimmed)) {
-        // 有句点但没空格 → 补空格
-        const dotIdx = line.indexOf('.', mm.index + mm[0].length)
-        if (dotIdx >= 0) {
-          hits.push(mkHit('R-REF-GBT7714', text, lineStart + dotIdx, lineStart + dotIdx + 1, '. ', '题录著录「[X]. 」之后应空一格', 'citation', d))
+      let k = mm.index + mm[0].length
+      while (k < line.length && isSpaceCh(line[k])) k++
+      const nextCh = line[k]
+      if (nextCh === '.') {
+        const after = line[k + 1]
+        if (after !== undefined && !isSpaceCh(after)) {
+          // 有句点但没空格 → 补空格
+          hits.push(mkHit('R-REF-GBT7714', text, lineStart + k, lineStart + k + 1, '. ', '题录著录「[X]. 」之后应空一格', 'citation', d))
         }
         continue
       }
+      if (nextCh === '．') continue // 全角句点由步骤 1 转成 ". "，不重复报
       // 缺 ". " → 在 [X] 位置给出替换
       hits.push(mkHit('R-REF-GBT7714', text, s, e, mm[0] + '. ', '文献类型标识后应接「. 」', 'citation', d))
     }
 
-    // 3) 出版项「出版社, 年.」里的逗号缺失（如「出版社 2020.」）
-    const yearM = /(\d{4})(?=\s*[.。]?\s*$)/.exec(line)
+    // 3) 出版项「出版社, 年.」里的逗号缺失（如「出版社 2020.」「出版社2020.」）
+    const yearM = /(\d{4})(?=\s*[.。．]?\s*$)/.exec(line)
     if (yearM) {
       const ys = lineStart + yearM.index
       let k = ys - 1
       while (k >= lineStart && (text[k] === ' ' || text[k] === '\t')) k--
       const pc = text[k]
-      if (pc !== undefined && pc !== ',' && pc !== ';' && pc !== '.' && pc !== ')' && pc !== '（' && pc !== '(') {
+      if (pc !== undefined && !YEAR_PRE_OK.includes(pc)) {
         const s = k + 1
-        hits.push(mkHit('R-REF-GBT7714', text, s, ys, ', ', '出版年之前应有逗号分隔', 'citation', d))
+        if (s < ys) {
+          // 「出版社 2020」：空格或空白带 → 换成 ", "
+          hits.push(mkHit('R-REF-GBT7714', text, s, ys, ', ', '出版年之前应有逗号分隔', 'citation', d))
+        } else {
+          // 「出版社2020」：无空格，空区间不行 → 带上前一个字符作 old（社 → 社, ）
+          hits.push(mkHit('R-REF-GBT7714', text, k, ys, pc + ', ', '出版年之前应有逗号分隔', 'citation', d))
+        }
       }
     }
   }

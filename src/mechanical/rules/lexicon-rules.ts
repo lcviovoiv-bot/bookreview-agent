@@ -6,7 +6,7 @@
  * R-LEXICON-BANNED  lexicon/规范词.tsv 禁用 / 慎用词 → 仅提示（triage: hint，ruleTag: banned_word_legit_quote）
  */
 import type { Lexicon, RuleHit, RuleParams, TextRule } from '../types.ts'
-import { findBannedHits, findTypoHits, getDefaultLexicon, typoEntryKey } from '../lexicon.ts'
+import { findBannedHits, findTypoHits, getDefaultLexicon, isShortTypo, typoEntryKey } from '../lexicon.ts'
 import { applyExcludes, finalizeHits, mkHit } from './shared.ts'
 
 const CAT_TYPO = 'typo'
@@ -40,17 +40,31 @@ function scanLiteralPair(text: string, params?: RuleParams): RuleHit[] {
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
   for (const p of pairs) {
+    // D16：先标记所有「已经是目标串 to」的区间；命中的 from 若落在这些 to 区间内 → 跳过。
+    // 这样 a→aa 时 `aa` 里的两个 a 都不再被改成 aaa（幂等）。
+    const toSpans: Array<{ start: number; end: number }> = []
+    if (p.to.includes(p.from)) {
+      let fs = 0
+      for (;;) {
+        const k = text.indexOf(p.to, fs)
+        if (k < 0) break
+        toSpans.push({ start: k, end: k + p.to.length })
+        fs = k + 1
+      }
+    }
     let from = 0
     for (;;) {
       const i = text.indexOf(p.from, from)
       if (i < 0) break
       from = i + 1
-      if (p.to.startsWith(p.from)) {
-        // 目标包含源串时（如 a→aa）只允许已经匹配的位置不再被重复命中：检查上下文
-        // 简单的终止条件：若该位置已经是目标串的一部分（前文匹配了 from 且新串为 from+...），跳过
-        // 为保证幂等，约定「若 text 在 i 处已包含 to 则跳过」
-        if (text.startsWith(p.to, i)) continue
+      let inside = false
+      for (const sp of toSpans) {
+        if (i >= sp.start && i + p.from.length <= sp.end) {
+          inside = true
+          break
+        }
       }
+      if (inside) continue
       hits.push(
         mkHit('R-LITERAL-PAIR', text, i, i + p.from.length, p.to, `按编辑给定对照表：${p.from} → ${p.to}`, CAT_TYPO, {
           ...d,
@@ -75,14 +89,16 @@ export const R_LITERAL_PAIR: TextRule = {
 
 function scanTypoPair(text: string, params?: RuleParams): RuleHit[] {
   const lex = (params?.lexicon as Lexicon | undefined) ?? getDefaultLexicon()
-  const hits = findTypoHits(text, lex).map((h) =>
-    mkHit('R-TYPO-PAIR', text, h.charStart, h.charEnd, h.pair.right, `词表命中：${h.pair.wrong} → ${h.pair.right}`, CAT_TYPO, {
-      triage: 'error' as const,
+  const hits = findTypoHits(text, lex).map((h) => {
+    // D3：2 字词条易撞正常搭配（在坐/计画/赋于…）→ 只给 hint（不自动改）；3 字及以上仍是 error。
+    const short = isShortTypo(h)
+    return mkHit('R-TYPO-PAIR', text, h.charStart, h.charEnd, h.pair.right, `词表命中：${h.pair.wrong} → ${h.pair.right}`, CAT_TYPO, {
+      triage: short ? ('hint' as const) : ('error' as const),
       severity: 'MINOR' as const,
       confidence: 'certain' as const,
-      detail: { lexiconEntry: typoEntryKey(h.pair), kind: h.pair.kind, reason: h.pair.reason },
-    }),
-  )
+      detail: { lexiconEntry: typoEntryKey(h.pair), kind: h.pair.kind, reason: h.pair.reason, short },
+    })
+  })
   return finalizeHits(text, applyExcludes(text, hits, params))
 }
 
@@ -110,7 +126,7 @@ function scanLexiconBanned(text: string, params?: RuleParams): RuleHit[] {
       detail: { word: h.entry.word, kind: h.entry.kind, reason: h.entry.reason },
     }),
   )
-  return finalizeHits(text, hits)
+  return finalizeHits(text, applyExcludes(text, hits, params))
 }
 
 export const R_LEXICON_BANNED: TextRule = {
@@ -119,7 +135,7 @@ export const R_LEXICON_BANNED: TextRule = {
   category: CAT_COMPLIANCE,
   scan: scanLexiconBanned,
   describe: () => ({
-    params: ['lexicon'],
+    params: ['lexicon', 'exclude'],
     defaultExclude: ['代码', '网址', '引文块（由裁决层按 block.excluded 排除）'],
   }),
 }

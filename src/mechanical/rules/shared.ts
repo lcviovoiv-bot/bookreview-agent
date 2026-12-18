@@ -13,6 +13,7 @@ export interface Span {
 
 /** 受保护区候选模式（按顺序扫描、合并重叠）。 */
 const PROTECTED_PATTERNS: RegExp[] = [
+  /```[\s\S]*?```/g,
   /https?:\/\/[^\s<>"'，。；：、）】》]+/g,
   /ftp:\/\/[^\s<>"']+/g,
   /www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+[^\s<>"']*/g,
@@ -21,8 +22,72 @@ const PROTECTED_PATTERNS: RegExp[] = [
   /10\.\d{4,9}\/[^\s<>"']+/g,
 ]
 
+/** 文献类型标识（[M] [J] [EB/OL] …）。 */
+export const REF_TYPE_RE = /\[(?:M|J|D|C|N|R|S|G|Z|A|P|EB|DB|CP)(?:\/[A-Z]{2})?\]/
+
+/**
+ * 题录行（GB/T 7714 参考文献条目）：以 `[n]` 开头且含文献类型标识。
+ * R-PUNCT-WIDTH / R-NUM-THOUSAND 等「散文体例」规则对题录行应跳过（交给 R-REF-GBT7714）。
+ */
+export function isReferenceLine(line: string): boolean {
+  return /^\s*\[\d+\]/.test(line) && REF_TYPE_RE.test(line)
+}
+
+/** 文本中所有题录行（`^\s*\[\d+\]` + 含 `[M]/[J]/…` 标识，严格形态）的区间（升序、互不重叠）。 */
+export function referenceLineSpans(text: string): Span[] {
+  const out: Span[] = []
+  let off = 0
+  for (const line of text.split('\n')) {
+    if (isReferenceLine(line)) out.push({ start: off, end: off + line.length })
+    off += line.length + 1
+  }
+  return out
+}
+
+/**
+ * 宽松题录行：行内含文献类型标识 `[M]/[J]/…` 且含 19xx/20xx 年份（如「参考文献：张三. 题名[M]. 北京: 出版社, 2021.」
+ * 这类不带 `[n]` 序号的题录行）。只用于「这类行上的 . : , 是著录标点，不能按散文全角化 / 千分位化」。
+ */
+export function looseRefLineSpans(text: string): Span[] {
+  const out: Span[] = []
+  let off = 0
+  for (const line of text.split('\n')) {
+    if (isReferenceLine(line) || (REF_TYPE_RE.test(line) && /(?:19|20)\d{2}\s*[.。]?\s*$/.test(line.trimEnd()))) {
+      out.push({ start: off, end: off + line.length })
+    }
+    off += line.length + 1
+  }
+  return out
+}
+
+/** 索引 i 是否落在这些区间之一。 */
+export function inAnySpan(spans: Span[], i: number): boolean {
+  for (const s of spans) {
+    if (i < s.start) return false
+    if (i < s.end) return true
+  }
+  return false
+}
+
+/** markdown 表格分隔行 / 水平线：`| --- | --- | --- |` 或 `---`。R-DASH 应跳过。 */
+export function isMdTableSeparator(line: string): boolean {
+  const t = line.trim()
+  if (!t.includes('-')) return false
+  return /^\|?[\s:|-]+\|?$/.test(t)
+}
+
+/** 整块是 JSON 字面量（{ ... } 或 [ ... ]，含 "key": 结构）→ 视为代码/数据块，整块保护。 */
+export function looksLikeJsonBlock(text: string): boolean {
+  const t = text.trim()
+  if (t.length < 2) return false
+  if (!((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']')))) return false
+  return /"[^"\n]*"\s*:/.test(t) || /^\[\s*"/.test(t)
+}
+
 /** 合并后的受保护区（升序、互不重叠）。 */
 export function protectedSpans(text: string): Span[] {
+  // 整块 JSON（txt 形态没有 ``` 围栏，代码块保护在这里兜底）
+  if (looksLikeJsonBlock(text)) return [{ start: 0, end: text.length }]
   const raw: Span[] = []
   for (const re of PROTECTED_PATTERNS) {
     re.lastIndex = 0

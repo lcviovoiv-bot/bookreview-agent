@@ -37,7 +37,14 @@ export interface RuleHit {
   detail?: Record<string, unknown>
 }
 
-/** 规则参数（自由键值；各规则在 describe().params 里声明自己认哪些键）。 */
+/**
+ * 规则参数（自由键值；各规则在 describe().params 里声明自己认哪些键）。
+ * 通用键（所有规则都认）：
+ *   exclude?: string[]    — 字面排除（命中区间与任一出现区间相交 → 丢弃；等同 format 的 params.exclude[]）
+ *   blockType?: string    — 可选上下文：调用方（index.ts / format scan）传块类型（'reference' / 'table' …）；
+ *                           R-PUNCT-WIDTH 遇 blockType='reference' 整块让位给 R-REF-GBT7714；
+ *                           R-SPACE-REDUNDANT 遇 blockType='table' 跳过。
+ */
 export interface RuleParams {
   [k: string]: unknown
 }
@@ -244,6 +251,8 @@ export interface TypoHit {
   pair: TypoPair
   charStart: number
   charEnd: number
+  /** 2 字词条命中（易撞正常词，规则层降为 hint，不自动改） */
+  short?: boolean
 }
 
 export interface BannedHit {

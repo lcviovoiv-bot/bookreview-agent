@@ -134,7 +134,7 @@ function addCustomRows(rows: TsvRow[], source: string, lex: { typoPairs: TypoPai
 
 // ---------------------------------------------------------------- loadLexicon
 
-function buildLexicon(dir: string, stateFile: string | null): Lexicon {
+function buildLexicon(dir: string, stateFile: string | null | undefined): Lexicon {
   const lex: Lexicon = { typoPairs: [], bannedWords: [], units: [], sources: [], warnings: [] }
   const read = (name: string): TsvRow[] | null => {
     const file = resolve(dir, name)
@@ -153,7 +153,12 @@ function buildLexicon(dir: string, stateFile: string | null): Lexicon {
   if (units) addUnitRows(units, `${LEXICON_FILES.units}`, lex.units, lex.warnings)
 
   // 运行态社内词库（存在才读；覆盖/追加入内存结果）
-  const statePath = stateFile ?? (dir === LEXICON_DIR ? STATE_LEXICON_FILE : resolve(dir, '社内词库.tsv'))
+  // stateFile 三态：undefined = 默认（仓库 lexicon 用 state/lexicon/社内词库.tsv；自定义 dir 用 <dir>/社内词库.tsv）；
+  //                 null = 关闭；string = 指定路径。不能用 ?? 判，否则显式 null 会被当成默认（D19）。
+  let statePath: string | null
+  if (stateFile === null) statePath = null
+  else if (typeof stateFile === 'string') statePath = stateFile
+  else statePath = dir === LEXICON_DIR ? STATE_LEXICON_FILE : resolve(dir, '社内词库.tsv')
   if (statePath) {
     const txt = readTextOrNull(statePath)
     if (txt !== null) {
@@ -173,20 +178,20 @@ const cache = new Map<string, Lexicon>()
  */
 export function loadLexicon(dir?: string, opts?: LoadLexiconOptions): Lexicon {
   const d = dir ? resolve(dir) : LEXICON_DIR
-  const key = `${d}\u0000${opts?.stateFile === undefined ? '<default>' : (opts.stateFile ?? '<none>')}`
+  const key = `${d}\u0000${opts?.stateFile === undefined ? '<default>' : (opts.stateFile === null ? '<none>' : opts.stateFile)}`
   const hit = cache.get(key)
   if (hit) return hit
-  const stateFile = opts?.stateFile === undefined ? null : opts.stateFile
-  const lex = buildLexicon(d, stateFile)
+  const lex = buildLexicon(d, opts?.stateFile)
   cache.set(key, lex)
   return lex
 }
 
+let defaultLex: Lexicon | null = null
+
 export function clearLexiconCache(): void {
   cache.clear()
+  defaultLex = null // D20：清缓存时一并清掉默认词库引用，learn() 写 state 后能重读
 }
-
-let defaultLex: Lexicon | null = null
 
 /** 规则层用的缺省词库（缓存）。 */
 export function getDefaultLexicon(): Lexicon {
@@ -257,7 +262,8 @@ function findAll(text: string, needle: string): number[] {
 
 /**
  * 文本中的混淆对 / 异形词 / 社内词库 typo 命中。
- * 最长优先（同一位置取最长的 wrong），重叠只留第一条；受保护区（URL/邮箱/代码）不报。
+ * 最长优先（同一位置取最长的 wrong），重叠只留第一条；受保护区（URL/邮箱/代码）不报；
+ * 2 字词条命中带 `short: true`（D3：2 字词条只提示 hint，不自动改——宁可不报，不可改错）。
  */
 export function findTypoHits(text: string, lex: Lexicon = getDefaultLexicon(), opts?: { skipProtected?: boolean }): TypoHit[] {
   if (!text) return []
@@ -275,10 +281,28 @@ export function findTypoHits(text: string, lex: Lexicon = getDefaultLexicon(), o
   let lastEnd = -1
   for (const h of raw) {
     if (h.charStart < lastEnd) continue
+    if (h.pair.wrong.length === 2) h.short = true
     out.push(h)
     lastEnd = h.charEnd
   }
   return out
+}
+
+/**
+ * 高置信的 2 字词条白名单（wrong 全串 → 仍按 error / MINOR 自动可改）。
+ * 其余 2 字词条一律降为 hint（仅提示，不自动改）：2 字只有两个字符，跨词相撞无法穷举，
+ * 按「宁可不报，不可改错」默认不自动（rev-b2-01 D3）。
+ */
+export const SHORT_TYPO_HIGH_CONFIDENCE: ReadonlySet<string> = new Set([
+  '做为', '既使', '布署', '防碍', '自已',
+  '帐号', '帐户', '记帐', '结帐', '报帐', '呆帐', '坏帐', '欠帐', '付帐',
+  '寒喧', '松驰', '渲泄', '沉缅',
+])
+// 注：按排/按装/安照 等虽也是常见错写，但「按排列」「按装置」会撞正常搭配 → 归 hint 不自动
+
+/** 词条的两字短词标记：2 字词条（不在高置信白名单内）易撞正常搭配 → 规则层只提示（triage hint）不自动改。 */
+export function isShortTypo(hit: TypoHit): boolean {
+  return hit.pair.wrong.length === 2 && !SHORT_TYPO_HIGH_CONFIDENCE.has(hit.pair.wrong)
 }
 
 /** 文本中的规范词（禁用 / 慎用）命中。 */
