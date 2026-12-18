@@ -1,0 +1,146 @@
+/**
+ * src/doc/index.ts —— doc 层统一入口（B0-02）。CONTRACTS.md §1 的签名真源。
+ *
+ *   export interface RawBlock { type, text, headingLevel?, docxParagraph?, excluded? }
+ *   export interface ParsedDoc { source, sourcePath, sourceSha256, title, chapters, blocks }
+ *   export function parseDocument(path: string): Promise<ParsedDoc>
+ *   export function detectFormat(path: string): ParsedDoc['source']
+ *
+ * 行为：
+ *  - detectFormat：按扩展名（.docx/.epub/.pdf/.md/.markdown/.txt；未知 → 看文件头魔数：PK → epub/docx 再判，
+ *    %PDF → pdf，其余 → txt）。无法判定时抛 BrError('DOC_FORMAT_UNKNOWN')。
+ *  - parseDocument：读文件（sha256 = 原始字节 sha256）→ 对应子解析器 → assembleChapters 切章
+ *    （headingLevel==1 的 heading 开新章；无章边界 → 整本 1 章 title='正文'）→ blocks = chapters 展开。
+ *  - title：docx docProps/core.xml dc:title / epub dc:title / pdf Info /Title；都没有 → 第一个章标题；
+ *    再没有 → 文件名（去扩展名）。
+ *  - 失败抛 BrError：'DOC_NOT_FOUND'（文件不存在/不可读）、'DOC_FORMAT_UNKNOWN'、'DOCX_INVALID'、
+ *    'EPUB_INVALID'、'PDF_INVALID'。
+ *  - 额外的可选字段 diagnostics / scanned（见 ./types.ts），不改变 §1 的必填形状。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, extname } from 'node:path'
+import { BrError } from '../util/errors.ts'
+import { sha256 } from '../util/hash.ts'
+import { assembleChapters } from './assemble.ts'
+import { parseDocx } from './docx.ts'
+import { parseEpub } from './epub.ts'
+import { parseMdText } from './md.ts'
+import { parsePdf } from './pdf.ts'
+import { parseTxtText } from './txt.ts'
+import type { DocDiagnostics, DocParseResult, ParsedDoc, RawBlock, RawChapter } from './types.ts'
+
+export type { ParsedDoc, RawBlock, RawChapter, DocDiagnostics, DocParseResult } from './types.ts'
+export { assembleChapters, flattenChapters, isReferenceHeading } from './assemble.ts'
+export { assessQuality, qualityGate, QUALITY_LIMITS } from './quality.ts'
+export type { QualityReport } from './quality.ts'
+export { parseDocx } from './docx.ts'
+export { parseEpub } from './epub.ts'
+export { parseMdText } from './md.ts'
+export { parseTxtText } from './txt.ts'
+export { parsePdf } from './pdf.ts'
+
+/** 扩展名 → 格式。未知返回 undefined。 */
+function formatFromExt(ext: string): ParsedDoc['source'] | undefined {
+  switch (ext.toLowerCase()) {
+    case '.docx': return 'docx'
+    case '.epub': return 'epub'
+    case '.pdf': return 'pdf'
+    case '.md': case '.markdown': case '.mdown': case '.mkd': return 'md'
+    case '.txt': case '.text': return 'txt'
+    default: return undefined
+  }
+}
+
+/** 按魔数嗅探格式（扩展名缺失或未知时用）。 */
+function sniffFormat(buf: Buffer): ParsedDoc['source'] | undefined {
+  if (buf.length >= 4 && buf.toString('latin1', 0, 4) === '%PDF') return 'pdf'
+  if (buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b) {
+    // zip 包：有 mimetype=application/epub+zip → epub；否则按 docx 试
+    const head = buf.toString('latin1', 0, Math.min(buf.length, 2048))
+    if (head.includes('application/epub+zip')) return 'epub'
+    return 'docx'
+  }
+  const utf = buf.toString('utf8', 0, Math.min(buf.length, 4096))
+  if (/[\u0000-\u0008\u000E-\u001F]/.test(utf)) return undefined
+  return 'txt'
+}
+
+/**
+ * 按路径判定格式（只看扩展名；扩展名未知时尝试用文件头魔数，再不行抛 BrError）。
+ */
+export function detectFormat(path: string): ParsedDoc['source'] {
+  const ext = extname(path)
+  const byExt = formatFromExt(ext)
+  if (byExt) return byExt
+  try {
+    if (existsSync(path)) {
+      const fd = readFileSync(path).subarray(0, 4096)
+      const sniffed = sniffFormat(Buffer.from(fd))
+      if (sniffed) return sniffed
+    }
+  } catch { /* fallthrough */ }
+  throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}（支持 .docx / .epub / .pdf / .md / .txt）`)
+}
+
+function normalizeDiagnostics(p: DocParseResult): DocDiagnostics {
+  const d = p.diagnostics ?? {}
+  const pages = typeof d.pages === 'number' && d.pages > 0 ? d.pages : 1
+  const scannedPages = typeof d.scannedPages === 'number' ? Math.max(0, Math.min(pages, d.scannedPages)) : (p.scanned ? pages : 0)
+  return {
+    pages,
+    scannedPages,
+    fontDamage: Boolean(d.fontDamage),
+    notes: Array.isArray(d.notes) ? d.notes.filter(n => typeof n === 'string' && n.length > 0) : [],
+  }
+}
+
+function stripExt(name: string): string {
+  const e = extname(name)
+  return e ? name.slice(0, name.length - e.length) : name
+}
+
+/**
+ * 解析文档 → ParsedDoc（CONTRACTS §1）。
+ * 输出完全确定性：同输入两次调用逐字段相同（无时间戳 / 随机数）。
+ */
+export async function parseDocument(path: string): Promise<ParsedDoc> {
+  let buf: Buffer
+  try {
+    buf = readFileSync(path)
+  } catch (e) {
+    throw new BrError('DOC_NOT_FOUND', `无法读取文档：${path}`, e)
+  }
+  const source = detectFormat(path)
+  const sourceSha256 = sha256(buf)
+
+  let result: DocParseResult
+  switch (source) {
+    case 'docx': result = parseDocx(buf); break
+    case 'epub': result = parseEpub(buf); break
+    case 'pdf': result = parsePdf(buf); break
+    case 'md': result = parseMdText(buf.toString('utf8')); break
+    case 'txt': result = parseTxtText(buf.toString('utf8')); break
+    default: throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}`)
+  }
+
+  const blocks: RawBlock[] = result.blocks
+  const chapters: RawChapter[] = assembleChapters(blocks)
+  // chapters 展开 === blocks（assembleChapters 不改块对象，仅分组）
+  const flat: RawBlock[] = []
+  for (const c of chapters) for (const b of c.blocks) flat.push(b)
+
+  const firstChapterTitle = chapters.length > 1 || (chapters[0] && chapters[0].title !== '正文') ? chapters[0]!.title : undefined
+  const title = (result.title && result.title.trim()) || firstChapterTitle || stripExt(basename(path)) || '未命名'
+
+  const parsed: ParsedDoc = {
+    source,
+    sourcePath: path,
+    sourceSha256,
+    title,
+    chapters,
+    blocks: flat,
+    diagnostics: normalizeDiagnostics(result),
+  }
+  if (result.scanned) parsed.scanned = true
+  return parsed
+}

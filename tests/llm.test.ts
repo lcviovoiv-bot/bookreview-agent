@@ -1,0 +1,788 @@
+/**
+ * tests/llm.test.ts —— B0-01 验收：LLM 层（LlmClient / json-repair / continue / doctor / runtime.json）。
+ *
+ * 全部用 node:http 起本地桩（127.0.0.1 随机端口），不连外网、不用第三方依赖。
+ * 覆盖：正常 JSON、400 去 json 重试（粘性记忆）、围栏 / 废话 / 尾逗号 / 单引号的 JSON 修复、
+ *       chatJson 解析失败重跑 ≤2 次、finish_reason=length 续写拼接（含重合去重 + 最多 4 次）、
+ *       超时重试 / 网络错误重试 / 重试耗尽、非配置主机（含换端口 / 非 http(s)）被拒、
+ *       doctor 探测（成功与全失败回退、不抛）、runtime.json 读写与归一化。
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { LlmClient } from '../src/llm/client.ts'
+import { extractJson, repairJson, parseJsonLoose, stripFences } from '../src/llm/json-repair.ts'
+import {
+  CONTINUE_MAX, CONTINUE_TAIL_CHARS, tailOf, overlapLength, spliceContinue, buildContinueMessages,
+} from '../src/llm/continue.ts'
+import { runDoctor, Doctor, detectSource, numberFromError } from '../src/llm/doctor.ts'
+import {
+  readRuntime, writeRuntime, normalizeRuntime, runtimePath, defaultRuntime, defaultContextBudget, RUNTIME_FILE,
+} from '../src/config/runtime.ts'
+import type { RuntimeInfo } from '../src/config/runtime.ts'
+import type { ChatMessage } from '../src/llm/types.ts'
+import { BrError } from '../src/util/errors.ts'
+
+// ---------------------------------------------------------------- 本地桩
+
+interface StubRequest { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: any; text: string }
+interface StubReply { status?: number; json?: unknown; text?: string; delayMs?: number; destroy?: boolean }
+type Handler = (req: StubRequest) => StubReply | Promise<StubReply>
+interface StubHandle { origin: string; baseUrl: string; requests: StubRequest[]; close(): Promise<void> }
+
+function sleep(ms: number): Promise<void> { return new Promise(r => setTimeout(r, ms)) }
+
+async function startStub(handler: Handler): Promise<StubHandle> {
+  const requests: StubRequest[] = []
+  const server = createServer((inc: IncomingMessage, out: ServerResponse) => {
+    const chunks: Buffer[] = []
+    inc.on('data', (c: Buffer) => chunks.push(c))
+    inc.on('end', () => {
+      void (async () => {
+        const text = Buffer.concat(chunks).toString('utf8')
+        let body: any = null
+        try { body = text ? JSON.parse(text) : null } catch { body = null }
+        const req: StubRequest = { method: inc.method ?? 'GET', url: inc.url ?? '/', headers: inc.headers, body, text }
+        requests.push(req)
+        let reply: StubReply
+        try { reply = await handler(req) } catch (e) { reply = { status: 500, json: { error: { message: String(e) } } } }
+        if (reply.delayMs && reply.delayMs > 0) await sleep(reply.delayMs)
+        try {
+          if (reply.destroy) { out.destroy(); return }
+          if (out.writableEnded || out.destroyed) return
+          const status = reply.status ?? 200
+          const payload = reply.text !== undefined ? reply.text : JSON.stringify(reply.json ?? {})
+          out.writeHead(status, { 'content-type': 'application/json' })
+          out.end(payload)
+        } catch { /* 客户端已中止：忽略 */ }
+      })()
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const addr = server.address()
+  const port = typeof addr === 'object' && addr !== null ? addr.port : 0
+  let closed = false
+  const close = (): Promise<void> => {
+    if (closed) return Promise.resolve()
+    closed = true
+    return new Promise<void>((resolve) => {
+      try { server.closeAllConnections?.() } catch { /* noop */ }
+      server.close(() => resolve())
+    })
+  }
+  const origin = `http://127.0.0.1:${port}`
+  return { origin, baseUrl: `${origin}/v1`, requests, close }
+}
+
+async function withStub<T>(handler: Handler, fn: (stub: StubHandle) => Promise<T>): Promise<T> {
+  const stub = await startStub(handler)
+  try { return await fn(stub) } finally { await stub.close() }
+}
+
+/** OpenAI 风格 chat.completion 响应体。 */
+function completion(content: string, o: { finishReason?: string; reasoning?: string; promptTokens?: number; completionTokens?: number; rawUsage?: boolean } = {}): Record<string, unknown> {
+  const message: Record<string, unknown> = { role: 'assistant', content }
+  if (o.reasoning !== undefined) message.reasoning_content = o.reasoning
+  const out: Record<string, unknown> = {
+    id: 'chatcmpl-stub',
+    object: 'chat.completion',
+    model: 'stub-model',
+    choices: [{ index: 0, message, finish_reason: o.finishReason ?? 'stop' }],
+  }
+  if (o.rawUsage !== true) out.usage = { prompt_tokens: o.promptTokens ?? 10, completion_tokens: o.completionTokens ?? 10 }
+  return out
+}
+
+function isChatPath(url: string): boolean { return url.replace(/\/+$/, '').endsWith('/chat/completions') }
+function isModelsPath(url: string): boolean { return url.replace(/\/+$/, '').endsWith('/models') }
+
+function assertBrCode(sync: () => unknown, code: string): void {
+  assert.throws(sync, (e: unknown) => {
+    assert.ok(e instanceof BrError, `期望 BrError，实际 ${String(e)}`)
+    assert.equal((e as BrError).code, code)
+    return true
+  })
+}
+
+async function assertRejectsCode(p: Promise<unknown>, code: string): Promise<void> {
+  await assert.rejects(p, (e: unknown) => {
+    assert.ok(e instanceof BrError, `期望 BrError，实际 ${String(e)}`)
+    assert.equal((e as BrError).code, code)
+    return true
+  })
+}
+
+const MSG: ChatMessage[] = [{ role: 'user', content: '请审读这一段。' }]
+
+// ---------------------------------------------------------------- json-repair：extractJson
+
+test('extractJson：围栏 JSON / 前后废话剥离 / 嵌套与字符串内括号', () => {
+  assert.deepEqual(extractJson('{"a":1,"b":"x"}'), { a: 1, b: 'x' })
+  assert.deepEqual(extractJson('```json\n{"a": 1}\n```'), { a: 1 })
+  assert.deepEqual(extractJson('```\n[1, 2, 3]\n```'), [1, 2, 3])
+  // 前后废话
+  assert.deepEqual(extractJson('好的，以下是结果：\n{"ok": true, "items": [1, 2]}\n以上，希望有帮助。'), { ok: true, items: [1, 2] })
+  // 字符串里的括号 / 转义引号不能打乱平衡扫描
+  assert.deepEqual(extractJson('prefix {"s": "a } b ] c \\" still", "n": {"deep": [1, {"k": "}"}]}} suffix'), { s: 'a } b ] c " still', n: { deep: [1, { k: '}' }] } })
+  // 多个片段：取第一个可解析的
+  assert.deepEqual(extractJson('提示 {不是 json} 然后 {"real": 1}'), { real: 1 })
+  // 顶层数组 + 围栏外的废话
+  assert.deepEqual(extractJson('结果如下：\n```json\n[{"id": 1}, {"id": 2}]\n```\n完毕'), [{ id: 1 }, { id: 2 }])
+  // 非 JSON
+  assert.equal(extractJson('这不是 JSON，只是一段文字。'), null)
+  assert.equal(extractJson(''), null)
+  assert.equal(extractJson('   '), null)
+  // extractJson 严格：非法形态返回 null（修复归 repairJson）
+  assert.equal(extractJson('{"a": 1,}'), null)
+  assert.equal(extractJson("{'a': 1}"), null)
+})
+
+test('stripFences：闭合围栏与未闭合围栏（截断输出）', () => {
+  assert.deepEqual(stripFences('x\n```json\n{"a":1}\n```\ny'), ['{"a":1}\n'])
+  const open = stripFences('x\n```json\n{"a": 1, "b": "cut off')
+  assert.equal(open.length, 1)
+  assert.ok(open[0]!.includes('"cut off'))
+})
+
+// ---------------------------------------------------------------- json-repair：repairJson
+
+test('repairJson：尾逗号 / 单引号 / 未加引号的键 / 注释 / Python 字面量 / 弯引号', () => {
+  const cases: Array<[string, unknown]> = [
+    ['{"a": 1, "b": [1, 2,],}', { a: 1, b: [1, 2] }],
+    ["{'a': 1, 'b': 'x',}", { a: 1, b: 'x' }],
+    ['{a: 1, b: "x", c: [1, 2,]}', { a: 1, b: 'x', c: [1, 2] }],
+    ['{\n  // 注释\n  "a": 1, /* 块注释 */\n  "b": 2\n}', { a: 1, b: 2 }],
+    ['{"ok": True, "missing": None, "no": False}', { ok: true, missing: null, no: false }],
+    ['{“a”: 1, “b”: “中文”}', { a: 1, b: '中文' }],
+    ['```json\n{"a": 1, "b": 2,}\n```', { a: 1, b: 2 }],
+  ]
+  for (const [input, want] of cases) {
+    const fixed = repairJson(input)
+    assert.ok(fixed !== null, `应可修复：${input}`)
+    assert.deepEqual(JSON.parse(fixed!), want, `修复结果不符：${input}`)
+  }
+  // 完全不是 JSON → null
+  assert.equal(repairJson('完全不是 JSON'), null)
+  assert.equal(repairJson(''), null)
+  // 合法输入原样返回（不重序列化）
+  assert.equal(repairJson('{"a":1}'), '{"a":1}')
+})
+
+test('repairJson：截断输出补全（未闭合括号 / 半截字符串 / 半截成员）', () => {
+  const t1 = repairJson('{"a": 1, "b": [1, 2, {"c": "trunc')
+  assert.ok(t1 !== null)
+  assert.deepEqual(JSON.parse(t1!), { a: 1, b: [1, 2, { c: 'trunc' }] })
+
+  const t2 = repairJson('```json\n{"findings": [{"id": "f1", "msg": "ok"}, {"id": "f2", "msg": "cut')
+  assert.ok(t2 !== null)
+  const v2 = JSON.parse(t2!) as { findings: unknown[] }
+  assert.equal(v2.findings.length, 2)
+
+  // 半截成员（key 后面没值）→ 丢弃或置 null，但不抛
+  const t3 = repairJson('{"a": 1, "b": ')
+  assert.ok(t3 !== null)
+  assert.deepEqual(JSON.parse(t3!), { a: 1, b: null })
+})
+
+test('parseJsonLoose：严格失败走后修复，并标 repaired', () => {
+  const strict = parseJsonLoose('{"a":1}')
+  assert.ok(strict && strict.repaired === false)
+  const loose = parseJsonLoose("{'a': 10, 'b': [1,2,],}")
+  assert.ok(loose && loose.repaired === true)
+  assert.deepEqual(loose!.value, { a: 10, b: [1, 2] })
+  assert.equal(parseJsonLoose('no json here'), null)
+})
+
+// ---------------------------------------------------------------- continue 纯函数
+
+test('continue：tailOf 取末尾 300 字', () => {
+  assert.equal(tailOf('abc', 3), 'abc')
+  assert.equal(tailOf('abcdef', 3), 'def')
+  const long = '甲'.repeat(500) + '乙'.repeat(300)
+  const t = tailOf(long)
+  assert.equal(t.length, CONTINUE_TAIL_CHARS)
+  assert.equal(t, '乙'.repeat(300))
+})
+
+test('continue：overlapLength / spliceContinue 去重对齐', () => {
+  assert.equal(overlapLength('hello world', 'world peace'), 5)
+  assert.equal(spliceContinue('hello world', 'world peace'), 'hello world peace')
+  // 无重合 → 直接拼
+  assert.equal(spliceContinue('abc', 'xyz'), 'abcxyz')
+  // 模型重说了一整段 → 整段去重
+  const prev = '{"items":[{"id":1},{"id":2}'
+  const next = '{"items":[{"id":1},{"id":2},{"id":3}]}'
+  assert.equal(spliceContinue(prev, next), next)
+  // 续写为空 → 原样
+  assert.equal(spliceContinue('abc', ''), 'abc')
+  assert.equal(spliceContinue('', 'abc'), 'abc')
+})
+
+test('continue：buildContinueMessages 带上已产出末尾 300 字 + 续写指令', () => {
+  const accumulated = 'X'.repeat(1000) + 'TAIL_CHARACTERS_END'
+  const msgs = buildContinueMessages(MSG, accumulated, { round: 1, json: true })
+  assert.equal(msgs.length, MSG.length + 2)
+  assert.equal(msgs[msgs.length - 2]!.role, 'assistant')
+  assert.equal(msgs[msgs.length - 2]!.content, accumulated)
+  const instr = msgs[msgs.length - 1]!
+  assert.equal(instr.role, 'user')
+  assert.ok(instr.content.includes(tailOf(accumulated, CONTINUE_TAIL_CHARS)))
+  assert.ok(instr.content.includes('TAIL_CHARACTERS_END'))
+  // 非 JSON 模式提示词里不出现「围栏」字样
+  const plain = buildContinueMessages(MSG, 'abc', { json: false })
+  assert.ok(!plain[plain.length - 1]!.content.includes('围栏'))
+})
+
+// ---------------------------------------------------------------- client：正常 JSON 调用
+
+test('client：正常 chat（POST {baseUrl}/chat/completions、鉴权头、温度、max_tokens、json 模式）', async () => {
+  await withStub(() => ({ json: completion('{"ok":true}') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', apiKey: 'sk-test', retryDelayMs: 1 })
+    const r = await client.chat([{ role: 'system', content: '你是审读员。' }, ...MSG], { temperature: 0.3, json: true, maxTokens: 128 })
+    assert.equal(r.content, '{"ok":true}')
+    assert.equal(r.finishReason, 'stop')
+    assert.equal(r.calls, 1)
+    assert.equal(r.continued, 0)
+    assert.deepEqual(r.usage, { promptTokens: 10, completionTokens: 10 })
+    assert.deepEqual(client.stats, { calls: 1, retries: 0, reruns: 0 })
+
+    assert.equal(stub.requests.length, 1)
+    const req = stub.requests[0]!
+    assert.equal(req.method, 'POST')
+    assert.equal(req.url, '/v1/chat/completions')
+    assert.equal(req.headers.authorization, 'Bearer sk-test')
+    assert.equal(req.body.model, 'stub-model')
+    assert.equal(req.body.temperature, 0.3)
+    assert.equal(req.body.max_tokens, 128)
+    assert.deepEqual(req.body.response_format, { type: 'json_object' })
+    assert.equal(req.body.messages.length, 2)
+    assert.equal(req.body.messages[0].role, 'system')
+    assert.equal(req.body.stream, false)
+  })
+})
+
+test('client：非 json 调用不带 response_format；无 apiKey 不带 authorization；reasoning_content 透传', async () => {
+  await withStub(() => ({ json: completion('纯文本', { reasoning: '思考过程' }) }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG)
+    assert.equal(r.content, '纯文本')
+    assert.equal(r.reasoningContent, '思考过程')
+    const req = stub.requests[0]!
+    assert.equal(req.body.response_format, undefined)
+    assert.equal(req.body.temperature, undefined)
+    assert.equal(req.body.max_tokens, undefined)
+    assert.equal(req.headers.authorization, undefined)
+  })
+})
+
+test('client：chat 空 messages 抛 LLM_BAD_INPUT；坏 baseUrl 构造期抛 LLM_BAD_BASE_URL', async () => {
+  assertBrCode(() => new LlmClient({ baseUrl: 'not a url', model: 'm' }), 'LLM_BAD_BASE_URL')
+  assertBrCode(() => new LlmClient({ baseUrl: 'ftp://127.0.0.1:1/v1', model: 'm' }), 'LLM_BAD_BASE_URL')
+  assertBrCode(() => new LlmClient({ baseUrl: '', model: 'm' }), 'LLM_BAD_BASE_URL')
+  const client = new LlmClient({ baseUrl: 'http://127.0.0.1:1/v1', model: 'm' })
+  await assertRejectsCode(client.chat([]), 'LLM_BAD_INPUT')
+})
+
+// ---------------------------------------------------------------- client：json 模式 400 → 去 response_format 重试
+
+test('client：json 模式 400 → 去掉 response_format 重试（calls=2、retries=1），之后粘性不再发送', async () => {
+  await withStub((req) => {
+    if (req.body && req.body.response_format !== undefined) {
+      return { status: 400, json: { error: { message: 'response_format is not supported by this model', type: 'invalid_request_error', code: 'response_format_unsupported' } } }
+    }
+    return { json: completion('{"ok":true}') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG, { json: true })
+    assert.equal(r.content, '{"ok":true}')
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.retries, 1)
+    assert.equal(client.jsonModeSupported, false)
+    assert.equal(stub.requests.length, 2)
+    assert.deepEqual(stub.requests[0]!.body.response_format, { type: 'json_object' })
+    assert.equal(stub.requests[1]!.body.response_format, undefined)
+    // 第二次 chat：不再发送 response_format，也不再多算 retries
+    const r2 = await client.chat(MSG, { json: true })
+    assert.equal(r2.content, '{"ok":true}')
+    assert.equal(client.stats.calls, 3)
+    assert.equal(client.stats.retries, 1)
+    assert.equal(stub.requests[2]!.body.response_format, undefined)
+  })
+})
+
+test('client：chatJson 在 400 降级后仍能取到 JSON（值 + result）', async () => {
+  await withStub((req) => {
+    if (req.body && req.body.response_format !== undefined) return { status: 400, json: { error: { message: 'no json mode' } } }
+    return { json: completion('{"candidates":[{"quote":"甲"}]}') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value, result } = await client.chatJson<{ candidates: { quote: string }[] }>(MSG)
+    assert.equal(value.candidates[0]!.quote, '甲')
+    assert.equal(result.calls, 2) // 400 + 降级后的 1 次（result.calls = 该次 chat 实际发出的 HTTP 数）
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.retries, 1)
+    assert.equal(client.stats.reruns, 0)
+  })
+})
+
+// ---------------------------------------------------------------- client：chatJson 围栏 / 修复 / 重跑
+
+test('chatJson：围栏 + 前后废话的 JSON 直接抽取成功（reruns=0）', async () => {
+  await withStub(() => ({
+    json: completion('好的，审读结论如下：\n```json\n{"candidates":[{"quote":"第一句"}],"note":"含 } 与 ] 的字符串"}\n```\n以上。'),
+  }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value, result } = await client.chatJson<{ candidates: { quote: string }[]; note: string }>(MSG)
+    assert.equal(value.candidates[0]!.quote, '第一句')
+    assert.equal(value.note, '含 } 与 ] 的字符串')
+    assert.equal(result.content.includes('```'), true)
+    assert.equal(client.stats.calls, 1)
+    assert.equal(client.stats.reruns, 0)
+  })
+})
+
+test('chatJson：围栏 + 尾逗号 + 单引号的坏 JSON 走 repairJson 修复成功', async () => {
+  await withStub(() => ({ json: completion("```json\n{'candidates': [{'quote': '甲',},], 'total': 1,}\n```") }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value } = await client.chatJson<{ candidates: { quote: string }[]; total: number }>(MSG)
+    assert.equal(value.total, 1)
+    assert.equal(value.candidates[0]!.quote, '甲')
+    assert.equal(client.stats.reruns, 0) // 修复成功不算重跑
+    assert.equal(client.stats.calls, 1)
+  })
+})
+
+test('chatJson：截断的 JSON 修复成功（length 续写之后仍可解析）', async () => {
+  const full = '{"candidates":[{"quote":"甲乙丙丁戊己庚辛壬癸子丑寅卯"}],"total":1}'
+  const half = Math.floor(full.length / 2)
+  let n = 0
+  await withStub((req) => {
+    n++
+    if (n === 1) return { json: completion(full.slice(0, half), { finishReason: 'length' }) }
+    // 续写：把剩余部分补齐（模拟模型继续输出）
+    const lastAssistant = [...(req.body.messages as ChatMessage[])].reverse().find(m => m.role === 'assistant')?.content ?? ''
+    return { json: completion(full.slice(lastAssistant.length), { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value, result } = await client.chatJson<{ candidates: { quote: string }[]; total: number }>(MSG)
+    assert.equal(value.candidates[0]!.quote, '甲乙丙丁戊己庚辛壬癸子丑寅卯')
+    assert.equal(value.total, 1)
+    assert.equal(result.continued, 1)
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.reruns, 0)
+  })
+})
+
+test('chatJson：解析失败 → 重跑（带纠偏消息）最多 2 次；第 3 次成功则 reruns=2、calls=3', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('抱歉，我无法给出 JSON。') }
+    if (n === 2) return { json: completion('还是不行，只是文字。') }
+    return { json: completion('{"ok":true,"n":3}') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value } = await client.chatJson<{ ok: boolean; n: number }>(MSG)
+    assert.deepEqual(value, { ok: true, n: 3 })
+    assert.equal(client.stats.reruns, 2)
+    assert.equal(client.stats.calls, 3)
+    assert.equal(stub.requests.length, 3)
+    // 重跑请求带一条纠偏 user 消息
+    assert.equal(stub.requests[1]!.body.messages.length, MSG.length + 1)
+    assert.equal(stub.requests[1]!.body.messages[MSG.length].role, 'user')
+    assert.ok(String(stub.requests[1]!.body.messages[MSG.length].content).includes('JSON'))
+  })
+})
+
+test('chatJson：一直无法解析 → 重跑 2 次后抛 LLM_JSON_INVALID（calls=3、reruns=2）', async () => {
+  await withStub(() => ({ json: completion('完全没有 JSON 的文字。') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chatJson(MSG), 'LLM_JSON_INVALID')
+    assert.equal(client.stats.calls, 3)
+    assert.equal(client.stats.reruns, 2)
+    assert.equal(stub.requests.length, 3)
+  })
+})
+
+// ---------------------------------------------------------------- client：finish_reason=length 续写拼接
+
+test('client：finish_reason=length → 续写拼接（带末尾 300 字，continued=1、calls=2）', async () => {
+  const full = '{"items":[1,2,3,4,5,6,7,8,9,10],"summary":"完毕"}'
+  const cut = 20
+  let n = 0
+  await withStub((req) => {
+    n++
+    if (n === 1) return { json: completion(full.slice(0, cut), { finishReason: 'length' }) }
+    // 续写请求：messages 里带 assistant 半截输出 + 带末尾 300 字的续写指令
+    const msgs = req.body.messages as ChatMessage[]
+    const last = msgs[msgs.length - 2]!
+    assert.equal(last.role, 'assistant')
+    assert.equal(last.content, full.slice(0, cut))
+    assert.ok(msgs[msgs.length - 1]!.content.includes(full.slice(0, cut)))
+    return { json: completion(full.slice(cut), { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG, { json: true })
+    assert.equal(r.content, full)
+    assert.equal(r.continued, 1)
+    assert.equal(r.calls, 2)
+    assert.equal(r.finishReason, 'stop')
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.retries, 0)
+    assert.equal(stub.requests.length, 2)
+  })
+})
+
+test('client：续写重合部分去重（模型复述断点前的字符）', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('第一段内容：甲乙丙丁戊己庚辛', { finishReason: 'length' }) }
+    return { json: completion('戊己庚辛壬癸子丑', { finishReason: 'stop' }) } // 前 4 字与已产出结尾重合
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG)
+    assert.equal(r.content, '第一段内容：甲乙丙丁戊己庚辛壬癸子丑')
+    assert.equal(r.continued, 1)
+    assert.equal(r.calls, 2)
+  })
+})
+
+test('client：续写最多 4 次（一直 length 时 calls=5、continued=4 后停止并保留 finishReason=length）', async () => {
+  await withStub(() => ({ json: completion('甲乙丙丁戊己庚辛壬癸', { finishReason: 'length' }) }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG)
+    assert.equal(r.continued, CONTINUE_MAX)
+    assert.equal(r.continued, 4)
+    assert.equal(r.calls, 5)
+    assert.equal(r.finishReason, 'length')
+    assert.equal(stub.requests.length, 5)
+    assert.equal(client.stats.calls, 5)
+    assert.equal(client.stats.retries, 0) // 续写不算重试
+  })
+})
+
+// ---------------------------------------------------------------- client：超时 / 网络错误重试
+
+test('client：超时 → 重试（stats.retries=1、calls=2）；续写后超时同样可重试', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('迟到'), delayMs: 400 }
+    return { json: completion('{"ok":true}') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', timeoutMs: 60, maxRetries: 2, retryDelayMs: 1 })
+    const r = await client.chat(MSG, { json: true })
+    assert.equal(r.content, '{"ok":true}')
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.retries, 1)
+    assert.equal(stub.requests.length, 2)
+  })
+})
+
+test('client：持续超时 → 重试 maxRetries 次后抛 LLM_TIMEOUT（calls=maxRetries+1）', async () => {
+  await withStub(() => ({ json: completion('永远迟到'), delayMs: 400 }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', timeoutMs: 40, maxRetries: 1, retryDelayMs: 1 })
+    await assertRejectsCode(client.chat(MSG), 'LLM_TIMEOUT')
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.retries, 1)
+    assert.equal(stub.requests.length, 2)
+  })
+})
+
+test('client：503 可重试（failFirstN 类故障）；400（非 json 模式原因）不重试直接抛 LLM_HTTP', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n <= 2) return { status: 503, json: { error: { message: 'mock injected failure' } } }
+    return { json: completion('ok') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 2, retryDelayMs: 1 })
+    const r = await client.chat(MSG)
+    assert.equal(r.content, 'ok')
+    assert.equal(client.stats.calls, 3)
+    assert.equal(client.stats.retries, 2)
+
+    const c2 = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1 })
+    await withStub(() => ({ status: 400, json: { error: { message: 'invalid request' } } }), async (stub400) => {
+      const c3 = new LlmClient({ baseUrl: stub400.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1 })
+      await assertRejectsCode(c3.chat(MSG, { json: false }), 'LLM_HTTP')
+      assert.equal(c3.stats.calls, 1) // 400 不重试
+      assert.equal(c3.stats.retries, 0)
+    })
+    assert.ok(c2.stats.calls === 0)
+  })
+})
+
+test('client：网络错误（fetch 抛 TypeError）重试 maxRetries 次后成功；耗尽抛 LLM_NETWORK', async () => {
+  const realFetch = globalThis.fetch
+  const msgs: ChatMessage[] = [{ role: 'user', content: 'hi' }]
+  await withStub(() => ({ json: completion('ok') }), async (stub) => {
+    let n = 0
+    const flaky: typeof fetch = async (input: any, init?: any) => {
+      n++
+      if (n <= 2) throw new TypeError('fetch failed: ECONNREFUSED')
+      return realFetch(input, init)
+    }
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 3, retryDelayMs: 1, fetchImpl: flaky })
+    const r = await client.chat(msgs)
+    assert.equal(r.content, 'ok')
+    assert.equal(client.stats.calls, 3)
+    assert.equal(client.stats.retries, 2)
+
+    let m = 0
+    const dead: typeof fetch = async () => { m++; throw new TypeError('fetch failed: ECONNREFUSED') }
+    const c2 = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', maxRetries: 1, retryDelayMs: 1, fetchImpl: dead })
+    await assertRejectsCode(c2.chat(msgs), 'LLM_NETWORK')
+    assert.equal(c2.stats.calls, 2)
+    assert.equal(c2.stats.retries, 1)
+    assert.equal(m, 2)
+  })
+})
+
+// ---------------------------------------------------------------- client：URL 白名单（只允许配置的 baseUrl 主机）
+
+test('client：URL 白名单 —— 非配置主机 / 换端口 / 非 http(s) 一律 LLM_URL_REJECTED，且不发请求', async () => {
+  await withStub(() => ({ json: completion('ok') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    // 同步守卫
+    assertBrCode(() => client.guardUrl('http://evil.example.com/v1/chat/completions'), 'LLM_URL_REJECTED')
+    assertBrCode(() => client.guardUrl('https://127.0.0.1:1/v1/chat/completions'), 'LLM_URL_REJECTED') // 同主机换端口也拒
+    assertBrCode(() => client.guardUrl('file:///etc/passwd'), 'LLM_URL_REJECTED')
+    assertBrCode(() => client.guardUrl('ftp://127.0.0.1/v1/chat/completions'), 'LLM_URL_REJECTED')
+    assertBrCode(() => client.guardUrl('http://127.0.0.1.evil.com/v1/chat/completions'), 'LLM_URL_REJECTED')
+    // chat 的 url 覆盖也过同一道校验，且不发 HTTP
+    await assertRejectsCode(client.chat(MSG, { url: 'http://evil.example.com/v1/chat/completions' }), 'LLM_URL_REJECTED')
+    await assertRejectsCode(client.chatJson(MSG, { url: 'http://evil.example.com/v1/chat/completions' }), 'LLM_URL_REJECTED')
+    assert.equal(stub.requests.length, 0)
+    assert.equal(client.stats.calls, 0)
+    // 同主机的相对路径允许
+    const ok = await client.chat(MSG, { url: '/v1/chat/completions' })
+    assert.equal(ok.content, 'ok')
+    assert.equal(stub.requests.length, 1)
+    assert.equal(stub.requests[0]!.url, '/v1/chat/completions')
+  })
+})
+
+// ---------------------------------------------------------------- doctor
+
+test('detectSource：环回 → mock；其它 → live', () => {
+  assert.equal(detectSource('http://127.0.0.1:8080/v1'), 'mock')
+  assert.equal(detectSource('http://localhost:8080/v1'), 'mock')
+  assert.equal(detectSource('http://[::1]:8080/v1'), 'mock')
+  assert.equal(detectSource('https://api.example.com/v1'), 'live')
+  assert.equal(detectSource('http://10.0.0.5:8000/v1'), 'live')
+  assert.equal(detectSource('garbage'), 'live')
+})
+
+test('numberFromError：从报错文本抽上下文 / 输出上限数字', () => {
+  assert.equal(numberFromError("This model's maximum context length is 32768 tokens. However, your messages resulted in 40000 tokens.", 'context'), 32768)
+  assert.equal(numberFromError('max_tokens must not exceed 1024', 'output'), 1024)
+  assert.equal(numberFromError('没有数字的报错', 'context'), null)
+  assert.equal(numberFromError('max_model_len=8192 exceeded', 'context'), 8192) // 只有 context 正则匹配 max_model_len
+})
+
+test('doctor：/models 元数据 + json 探针 + reasoning_effort 被拒 → RuntimeInfo', async () => {
+  await withStub((req) => {
+    if (isModelsPath(req.url)) return { json: { object: 'list', data: [{ id: 'stub-model', context_window: 65536, max_output_tokens: 8192 }] } }
+    if (req.body && req.body.response_format !== undefined) return { json: completion('{"ok":true}') }
+    if (req.body && req.body.reasoning_effort !== undefined) return { status: 400, json: { error: { message: 'unknown parameter: reasoning_effort' } } }
+    return { json: completion('好的，这是关于图书审读的说明。', { promptTokens: 30, completionTokens: 20 }) }
+  }, async (stub) => {
+    const info = await runDoctor(stub.baseUrl, 'stub-model', 'sk-test', { timeoutMs: 3000 })
+    assert.equal(info.baseUrl, stub.baseUrl)
+    assert.equal(info.model, 'stub-model')
+    assert.equal(info.contextWindow, 65536)
+    assert.equal(info.maxOutputTokens, 8192)
+    assert.equal(info.jsonMode, true)
+    assert.equal(info.reasoningEffort, null)
+    assert.ok(info.throughputOut > 0, 'throughputOut 应 > 0')
+    assert.ok(info.throughputIn > 0, 'throughputIn 应 > 0')
+    assert.equal(info.source, 'mock')
+    assert.equal(info.arm, 'B')
+    assert.equal(info.formatRequestId, null)
+    assert.equal(info.formatCalls, 0)
+    assert.equal(info.contextBudget.totalChars, 19600)
+    assert.ok(!Number.isNaN(Date.parse(info.probedAt)))
+    assert.ok(Array.isArray(info.warnings) && info.warnings.some(w => w.includes('reasoning_effort')))
+    // /models 的 GET 带鉴权头
+    const modelsReq = stub.requests.find(r => isModelsPath(r.url))!
+    assert.equal(modelsReq.method, 'GET')
+    assert.equal(modelsReq.headers.authorization, 'Bearer sk-test')
+  })
+})
+
+test('doctor：端点拒 json 模式 / 拒大 max_tokens / 无 context 元数据 → 回退并记 warnings，不抛', async () => {
+  await withStub((req) => {
+    if (isModelsPath(req.url)) return { json: { object: 'list', data: [{ id: 'stub-model' }] } }
+    const b = req.body ?? {}
+    if (b.response_format !== undefined) return { status: 400, json: { error: { message: 'response_format is not supported' } } }
+    if (typeof b.max_tokens === 'number' && b.max_tokens > 1024) return { status: 400, json: { error: { message: 'max_tokens must not exceed 1024' } } }
+    if (b.reasoning_effort !== undefined && b.reasoning_effort !== 'low') return { status: 400, json: { error: { message: 'unsupported reasoning_effort' } } }
+    return { json: completion('好', { promptTokens: 12, completionTokens: 3 }) }
+  }, async (stub) => {
+    const doctor = new Doctor({ timeoutMs: 3000 })
+    const info = await doctor.run(stub.baseUrl, 'stub-model')
+    assert.equal(info.jsonMode, false)
+    assert.equal(info.reasoningEffort, 'low')
+    assert.equal(info.maxOutputTokens, 1024)
+    assert.equal(info.contextWindow, 32768) // 回退默认
+    assert.equal(info.source, 'mock')
+    assert.ok(Array.isArray(info.warnings))
+    assert.ok(info.warnings!.some(w => w.includes('response_format')), '应记 jsonMode 降级 warning')
+    assert.ok(info.warnings!.some(w => w.includes('contextWindow')), '应记 contextWindow 回退 warning')
+    assert.ok(info.throughputOut > 0)
+  })
+})
+
+test('doctor：端点不可达 → 全部回退默认值 + warnings，不抛', async () => {
+  const tmp = await startStub(() => ({ json: {} }))
+  const deadUrl = tmp.baseUrl
+  await tmp.close()
+  const info = await runDoctor(deadUrl, 'stub-model', undefined, { timeoutMs: 800 })
+  assert.equal(info.contextWindow, 32768)
+  assert.equal(info.maxOutputTokens, 4096)
+  assert.equal(info.jsonMode, false)
+  assert.equal(info.reasoningEffort, null)
+  assert.equal(info.throughputIn, 0)
+  assert.equal(info.throughputOut, 0)
+  assert.equal(info.source, 'mock')
+  assert.equal(info.formatRequestId, null)
+  assert.equal(info.formatCalls, 0)
+  assert.equal(info.contextBudget.level, 0)
+  assert.ok(Array.isArray(info.warnings) && info.warnings.length > 0)
+  assert.ok(!Number.isNaN(Date.parse(info.probedAt)))
+})
+
+test('doctor：端点全部 500 → 不抛，回退默认值', async () => {
+  await withStub(() => ({ status: 500, json: { error: { message: 'boom' } } }), async (stub) => {
+    const info = await runDoctor(stub.baseUrl, 'stub-model', undefined, { timeoutMs: 1000 })
+    assert.equal(info.contextWindow, 32768)
+    assert.equal(info.jsonMode, false)
+    assert.ok(Array.isArray(info.warnings) && info.warnings.length > 0)
+  })
+})
+
+// ---------------------------------------------------------------- runtime.json
+
+test('runtime：defaultRuntime 字段齐全且顺序 = CONTRACTS §5 列表', () => {
+  const info = defaultRuntime('http://127.0.0.1:9/v1', 'mock')
+  assert.deepEqual(Object.keys(info), [
+    'baseUrl', 'model', 'contextWindow', 'maxOutputTokens', 'jsonMode', 'reasoningEffort',
+    'throughputIn', 'throughputOut', 'probedAt', 'source', 'arm', 'formatRequestId', 'formatCalls', 'contextBudget',
+  ])
+  assert.equal(info.contextWindow, 32768)
+  assert.equal(info.maxOutputTokens, 4096)
+  assert.equal(info.jsonMode, false)
+  assert.equal(info.reasoningEffort, null)
+  assert.equal(info.arm, 'B')
+  assert.equal(info.formatRequestId, null)
+  assert.equal(info.formatCalls, 0)
+  assert.deepEqual(info.contextBudget, { totalChars: 19600, level: 0, cuts: [] })
+  assert.deepEqual(defaultContextBudget(), { totalChars: 19600, level: 0, cuts: [] })
+})
+
+test('runtime：writeRuntime → readRuntime 往返（目录或文件路径均可），文件字段顺序固定', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'br-runtime-'))
+  try {
+    const info: RuntimeInfo = {
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      model: 'mock',
+      contextWindow: 32768,
+      maxOutputTokens: 4096,
+      jsonMode: true,
+      reasoningEffort: 'low',
+      throughputIn: 100.5,
+      throughputOut: 42.25,
+      probedAt: '2026-12-18T00:00:00.000Z',
+      source: 'mock',
+      arm: 'A+',
+      formatRequestId: null,
+      formatCalls: 0,
+      contextBudget: { totalChars: 19600, level: 2, cuts: [{ step: 'affairs', from: 8, to: 3 }] },
+    }
+    const file = writeRuntime(dir, info)
+    assert.equal(file, join(dir, RUNTIME_FILE))
+    assert.ok(existsSync(file))
+    const back = readRuntime(dir)
+    assert.deepEqual(back, info)
+    // 用文件路径读也可以
+    assert.deepEqual(readRuntime(file), info)
+    // 文件里字段顺序 = 固定顺序
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual(Object.keys(raw).slice(0, 14), [
+      'baseUrl', 'model', 'contextWindow', 'maxOutputTokens', 'jsonMode', 'reasoningEffort',
+      'throughputIn', 'throughputOut', 'probedAt', 'source', 'arm', 'formatRequestId', 'formatCalls', 'contextBudget',
+    ])
+    // 也接受直接给 .json 文件路径
+    const file2 = join(dir, 'sub', 'runtime.json')
+    writeRuntime(file2, info)
+    assert.deepEqual(readRuntime(file2), info)
+    assert.equal(runtimePath(dir), join(dir, RUNTIME_FILE))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runtime：readRuntime 缺失 → null；坏 JSON → BrError RUNTIME_INVALID；normalizeRuntime 缺字段补默认 / 未知字段保留', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'br-runtime-'))
+  try {
+    assert.equal(readRuntime(dir), null)
+    writeFileSync(join(dir, RUNTIME_FILE), '{not json', 'utf8')
+    assertBrCode(() => readRuntime(dir), 'RUNTIME_INVALID')
+
+    const n = normalizeRuntime({ baseUrl: 'u', model: 'm', arm: 'Z', contextWindow: 'big', extraField: { keep: 1 }, precision: 'recall', warnings: ['w1', 3] })
+    assert.equal(n.arm, 'B')
+    assert.equal(n.contextWindow, 32768)
+    assert.equal(n.maxOutputTokens, 4096)
+    assert.equal(n.jsonMode, false)
+    assert.equal(n.reasoningEffort, null)
+    assert.equal(n.formatRequestId, null)
+    assert.equal(n.formatCalls, 0)
+    assert.equal(n.source, 'live')
+    assert.equal(n.precision, 'recall')
+    assert.deepEqual(n.warnings, ['w1'])
+    assert.deepEqual((n as unknown as { extraField: unknown }).extraField, { keep: 1 })
+    assert.equal(n.contextBudget.totalChars, 19600)
+
+    assertBrCode(() => normalizeRuntime(null), 'RUNTIME_INVALID')
+    assertBrCode(() => normalizeRuntime([1, 2]), 'RUNTIME_INVALID')
+
+    // contextBudget 允许附加字段（agents/context.ts 追加账目用）
+    const withExtra = normalizeRuntime({ contextBudget: { totalChars: 19600, level: 1, cuts: [], trimmed: { affairs: 5 } } })
+    assert.deepEqual((withExtra.contextBudget as { trimmed?: unknown }).trimmed, { affairs: 5 })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runtime：doctor 产出的 RuntimeInfo 直接可写 runtime.json（source: mock）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'br-runtime-'))
+  try {
+    await withStub((req) => {
+      if (isModelsPath(req.url)) return { json: { object: 'list', data: [{ id: 'mock' }] } }
+      if (req.body && req.body.response_format !== undefined) return { status: 400, json: { error: { message: 'no json mode' } } }
+      if (req.body && req.body.reasoning_effort !== undefined) return { status: 400, json: { error: { message: 'no reasoning_effort' } } }
+      return { json: completion('好', { promptTokens: 8, completionTokens: 2 }) }
+    }, async (stub) => {
+      const info = await runDoctor(stub.baseUrl, 'mock', undefined, { timeoutMs: 2000 })
+      writeRuntime(dir, info)
+      const back = readRuntime(dir)!
+      assert.equal(back.source, 'mock')
+      assert.equal(back.jsonMode, false)
+      assert.equal(back.formatRequestId, null)
+      assert.equal(back.formatCalls, 0)
+      assert.equal(back.arm, 'B')
+      assert.ok(back.contextBudget.totalChars === 19600)
+      assert.ok(back.warnings !== undefined && back.warnings.length > 0)
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

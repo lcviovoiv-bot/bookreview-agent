@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-/** Typecheck gate: uses the local devDependency typescript if present; otherwise falls back to `node --check`-style import smoke. */
+/** Typecheck gate: uses the local devDependency typescript if present; otherwise falls back to syntax check of every .ts via `node --check`. */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const tsc = join(root, 'node_modules', '.bin', 'tsc')
-if (existsSync(tsc)) {
-  const r = spawnSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json'), '--noEmit'], { stdio: 'inherit', cwd: root })
+const tscJs = join(root, 'node_modules', 'typescript', 'bin', 'tsc')
+if (existsSync(tscJs)) {
+  const r = spawnSync(process.execPath, [tscJs, '-p', join(root, 'tsconfig.json'), '--noEmit'], { stdio: 'inherit', cwd: root })
   process.exit(r.status ?? 1)
 }
-// Fallback: syntax check every .ts via node --check (type stripping parse only)
 let bad = 0
 function walk(d: string) {
   for (const f of readdirSync(d)) {

@@ -73,9 +73,10 @@
 
 ```
 export PATH="$HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin:$PATH"
-node --test tests/                      # 全量单元测试，0 失败
+node --test tests/*.test.ts             # 全量单元测试，0 失败（Node 24 不接受目录参数）
 node src/cli.ts doctor --base-url http://127.0.0.1:PORT/v1 --model mock   # 或 npm script
 node src/cli.ts review <样书> --out out/smoke                            # 端到端冒烟，退出码 0、无堆栈
+./node_modules/.bin/tsc -p tsconfig.json --noEmit                         # 类型检查 0 错误（或 node tools/typecheck.ts）
 node eval/ci-assert.ts                                                   # 静态断言（截断/成本上限/规则同源等）
 node eval/replay-check.ts                                                # 有效视图独立重放一致
 ```
