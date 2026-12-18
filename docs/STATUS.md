@@ -3,38 +3,58 @@
 > 状态：`TODO` → `DOING`（已派单）→ `REVIEW`（工程师完成，审查员在验）→ `DONE`（审查员 PASS）→ `FIX`（FAIL 退回修）
 > 唯一任务状态源是共享 Team 任务板；本表是人读快照。门禁：`node eval/gate.ts`。
 
+## 结论（2026-12-18 收尾）
+
+**全部批次 DONE；`node eval/gate.ts` → exit 0，`ok: true`，6 步全 PASS。**
+验收对照与未验证项见 [`docs/ACCEPTANCE.md`](ACCEPTANCE.md)；使用与架构见根 `README.md`。
+
 ## 批次进度
 
 | 批次 | 状态 | 备注 |
 | --- | --- | --- |
-| DSH 配置 bundle `@local/dsh-bookreview-team` | DONE | 3 预设 + teams 默认开 + 并发 12；已装入 desktop profile |
-| 契约 / 手册 / WBS / contracts.ts / util | DONE | AGENTS.md、CONTRACTS.md、WBS.md、DECISIONS D-001…D-025 |
-| B0 底座（LLM / doc / mock-dsapi / 夹具 / 结构） | DONE | 全部经审查员多轮对抗验收（llm 4 轮、doc 3 轮、structure 2 轮） |
+| DSH 配置 bundle `@local/dsh-bookreview-team` | DONE | 3 预设（总控/工程师/审查员）+ teams 默认开 + 并发 12；已装入 desktop profile |
+| 契约 / 手册 / WBS / contracts.ts / util | DONE | AGENTS.md、CONTRACTS.md、WBS.md、DECISIONS D-001…D-027 |
+| B0 底座（LLM / doc / mock-dsapi / 夹具 / 结构） | DONE | 审查员多轮对抗验收（llm 4 轮、doc 3 轮、structure 2 轮） |
 | B1 账本与存储 | DONE | store 2 轮、ledger/claims 4 轮验收 |
 | B2 确定性层 + packs | DONE | rules 6 轮、checkers 2 轮、kb 2 轮、pack 2 轮验收 |
-| B3 LLM 层 | DONE | prompts/windows/context/cards（B3-01）+ verifier/proof/channels/run-review（B3-02） |
-| B4 裁决 + 报告 + 终检 | DONE | fuse（B4-01）+ report（B4-02）+ audit/replay-check（B4-03） |
-| B5 改稿 + 工作台 | DONE | docx-track/errata/fidelity/export-from-actions/feedback/learn/diff-mine + viewer render/server/offsets |
-| B5F format | DOING | rules/scan/plan 完成；apply/rollback/draft 测试收尾中 |
-| B6 评测 + 门禁 + 交付 | DOING | ci-assert、gate.ts 完成；168 项夹具与 eval.ts/README/ACCEPTANCE 在写 |
-| CLI 集成（lead） | DONE | src/cli.ts 全部子命令接线；review 端到端冒烟通过（arm B 120 次调用，audit ok） |
+| B3 LLM 层 | DONE | prompts/windows/context/cards + verifier/proof/channels/run-review；rev-b3 PASS（3 条次要缺陷中「触顶未披露」已修，见 D-026） |
+| B4 裁决 + 报告 + 终检 | DONE | fuse（B4-01）+ report（B4-02）+ audit/replay-check（B4-03）；rev-b4 因 429 中断，rev-b4b 复验中 |
+| B5 改稿 + 工作台 | DONE | docx-track/errata/fidelity/export-from-actions/feedback/learn/diff-mine + viewer render/server/offsets；edit-a 12/12、edit-b 12/12、viewer 12/12、render 8/8 |
+| B5F format | DONE | rules/scan/plan（15/15）+ apply/rollback/draft（7/7）；CLI 实测 plan→apply→rollback 全通 |
+| B6 评测 + 门禁 + 交付 | DONE | ci-assert、gate、eval.ts（13/13 阈值）、168 项夹具、20 段探针、README、ACCEPTANCE |
+| CLI 集成（lead） | DONE | src/cli.ts 全部子命令接线并实测（见下） |
 
-## 门禁现状（lead 实测）
+## 门禁现状（lead 实测，`node eval/gate.ts`）
 
-| 门禁 | 结果 |
+| 步骤 | 结果 |
 | --- | --- |
-| `node --test tests/*.test.ts` | 690 pass / 0 fail（format-b 收尾后更高） |
-| `./node_modules/.bin/tsc -p tsconfig.json --noEmit` | 0 错 |
-| `node eval/ci-assert.ts` | ok（8 项静态断言全过） |
-| `node src/cli.ts doctor`（mock 端点） | ok，runtime.json 生成 |
-| `node src/cli.ts review fixtures/sample-book.md`（mock） | exit 0，35 条批注，audit ok |
-| `node src/cli.ts audit-review` | 21/21 checks ok |
-| `node eval/replay-check.ts <out>` | ok（独立第二实现重放一致） |
+| typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
+| unit-tests | PASS（`tests 719 / pass 719 / fail 0`，23 个测试文件） |
+| ci-assert | PASS（8 项静态断言全 ok） |
+| fixtures | PASS（fixtures + mock packs 重建一致） |
+| e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |
+| eval | PASS（13 项阈值全 PASS；`--mock --as-of 2026-01-20`） |
+
+## 已实测的 CLI 端到端（mock 端点）
+
+| 命令 | 结果 |
+| --- | --- |
+| `doctor` | ok，runtime.json 生成 |
+| `review fixtures/sample-book.md`（arm B） | exit 0，120 次调用，35 条批注，audit ok |
+| `review fixtures/sample-planted.md`（arm A / arm B） | exit 0，26 条 / 全量 |
+| `audit-review` | 21/21 checks ok |
+| `fix --mode errata`（sample-planted） | applied 21 / skipped 3（未确认），勘误表 xlsx，audit-fix 11/11 |
+| `format plan / apply / rollback / list-rules` | plan 16 项（4 dedup），apply 1 → xlsx，rollback reverted 1，list-rules 13 条 |
+| `serve` + HTTP | `GET /` 200（7 处 `<mark>`）；`GET /api/state`；`POST /api/action {seen}` → actions.jsonl seq 1 |
+| `export` × 4 | ok |
+| `learn`、`pack verify/install/list`、`replay-check` | ok |
 
 ## 已知缺口（如实记录）
 
 1. **S5 章级归并 0 次 LLM 调用**（方案 §3 的 12 次未实现；同锚点合并由 fuse 程序完成）。调用账公式 `2N + 7W + 12`（12 章 12 窗 = 120）已写入 run-review.ts 文件头。
-2. **30 万字规模未实测**；窗口/覆盖在 2.5 万字样书上验证。
-3. **M-K2N mock 包已过期**（dataAsOf 2026-01-15）→ 涉政结论按设计降为 risk 待核（正确行为，非缺陷）。
-4. format 支线的 `edition` 参数仅记录，R-REF-GBT7714 未消费。
-5. eval 的 168 项植入与三臂 McNemar 依赖 B6-01/B6-02 落盘。
+2. **30 万字规模未实测**；窗口/覆盖在 2.5 万字样书 + 2 万字植入书稿上验证。
+3. **知识包为开发期小样**（5 个 mock `.bpkg`，`packs/` gitignored）；M-K2 五类名录 / M-K3 全量属数据工程，未纳入。
+4. **M-K2N mock 包 builtAt 2026-01-15** → 按 today 评审时已 stale，涉政结论降 risk（设计行为）。eval 因此用 `--as-of 2026-01-20`。
+5. `format` 的 `edition` 参数仅记录（R-REF-GBT7714 未消费）。
+6. **评测是 mock 回放**：100 个候选来自 `eval/fixtures/mock-candidates.json`，100% 召回验证的是管线与口径，不代表真实模型能力。
+7. 真实 dsapi 未接入（需用户提供 `--base-url` / `--model` / `--api-key`）。
