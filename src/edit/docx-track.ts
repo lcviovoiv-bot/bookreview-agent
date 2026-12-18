@@ -7,12 +7,12 @@
  *  - 段落文本 = 该 w:p 的直接文本 run（w:r 下的 w:t）拼接；跳过 w:txbxContent / w:delText / w:instrText
  *    以及嵌套的 w:p / w:tbl 子树。old !== 文本.slice(charStart,charEnd) → problem 跳过，不改。
  *    兼容 src/doc/docx.ts「块文本去首尾空白」：首部空白被裁掉时按裁掉的长度平移偏移再比一次。
- *  - 跨 run 切分：被覆盖的 run 拆成 前段 run / w:del / w:ins / 后段 run；rPr 原文复制进 del/ins 的 run。
- *    同一改动跨多个 run 时，若相邻被改 run 之间没有剩余内容，则合并为**一个** w:del（多个 run）+ **一个** w:ins；
- *    否则逐 run 各自一个 w:del，w:ins 只出一次（不重排任何原内容）。
+ *  - 跨 run 切分：被覆盖的 run 拆成 前段 run / 被改段 / 后段 run；被改段恒包成 **一个** w:del（内含各被改 run
+ *    各自的 <w:r>{原 rPr}<w:delText>…</w:delText></w:r>）+ **一个** w:ins（rPr 取首个被改 run 的原文）；
+ *    new 为空串则不写 ins。剩余内容按原顺序原样保留，不重排、不重复。
  *  - 实现是**字符串级**（带偏移的元素扫描），写回时保留原 XML 其余字节。
- *  - 写完自检：重读 outPath，`<w:ins ` / `<w:del ` 增量 == 预期（每条 applied：new 非空 1 个 ins；
- *    old 非空至少 1 个 del），w:p 起始标签总数不变。
+ *  - 写完自检：重读 outPath，`<w:ins ` / `<w:del ` 增量 == 预期（每条 applied：new 非空 → 1 个 ins；
+ *    old 非空 → 1 个 del；纯删无 ins、纯插入无 del），w:p 起始标签总数不变。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -204,40 +204,23 @@ function planChange(
     const delRun = delText === '' ? '' : `<w:r>${rPr}<w:delText xml:space="preserve">${escapeXml(delText)}</w:delText></w:r>`
     parts.push({ run, preXml, tailXml, delRun })
   }
-  const insXml = (insId: number): string => newText === '' ? '' :
-    `<w:ins w:id="${insId}" w:author="${AUTHOR}" w:date="${dateAttr}"><w:r>${firstRPr}${tEl(newText)}</w:r></w:ins>`
-  const wrapDel = (delId: number, body: string): string =>
-    `<w:del w:id="${delId}" w:author="${AUTHOR}" w:date="${dateAttr}">${body}</w:del>`
-  let mergeable = true
-  for (let gi = 1; gi < parts.length && mergeable; gi++) {
-    if (parts[gi - 1]!.tailXml !== '' || parts[gi]!.preXml !== '' || xml.slice(parts[gi - 1]!.run.end, parts[gi]!.run.start).trim() !== '') mergeable = false
+  const insXml = newText === '' ? '' :
+    `<w:ins w:id="${id + 1}" w:author="${AUTHOR}" w:date="${dateAttr}"><w:r>${firstRPr}${tEl(newText)}</w:r></w:ins>`
+  // 单条改动恒为 1 个 w:del（内含各被改 run 的 delText run）+ 1 个 w:ins；
+  // 未被改动的剩余内容（前段 / 后段 run、run 之间的原有字节）按原顺序原样保留，不重排、不重复。
+  const first = parts[0]!
+  const last = parts[parts.length - 1]!
+  let region = ''
+  for (let gi = 0; gi < parts.length; gi++) {
+    if (gi > 0) region += xml.slice(parts[gi - 1]!.run.end, parts[gi]!.run.start)
+    region += parts[gi]!.preXml
+    if (gi < parts.length - 1) region += parts[gi]!.tailXml
   }
-  const spans: Span[] = []
-  let del = 0
-  const insX = insXml(id + 1)
-  if (mergeable) {
-    // 相邻被改 run 之间没有剩余内容 → 一个 w:del（多个 run）+ 一个 w:ins；run 之间的原样空白照抄
-    const first = parts[0]!
-    const last = parts[parts.length - 1]!
-    let region = ''
-    for (let gi = 0; gi < parts.length; gi++) {
-      if (gi > 0) region += xml.slice(parts[gi - 1]!.run.end, parts[gi]!.run.start)
-      region += parts[gi]!.preXml
-    }
-    const delBody = parts.map(p => p.delRun).join('')
-    if (delBody !== '') { region += wrapDel(id, delBody); del++ }
-    region += insX + last.tailXml
-    if (region !== '') spans.push({ start: first.run.start, end: last.run.end, xml: region })
-  } else {
-    parts.forEach((p, gi) => {
-      let body = p.preXml
-      if (p.delRun !== '') { body += wrapDel(id + gi, p.delRun); del++ }
-      if (gi === 0) body += insX
-      body += p.tailXml
-      if (body !== '') spans.push({ start: p.run.start, end: p.run.end, xml: body })
-    })
-  }
-  return { spans, runs: groups.map(g => g.rIdx), ins: insX === '' ? 0 : 1, del }
+  const delBody = parts.map(p => p.delRun).join('')
+  if (delBody !== '') region += `<w:del w:id="${id}" w:author="${AUTHOR}" w:date="${dateAttr}">${delBody}</w:del>`
+  region += insXml + last.tailXml
+  const spans: Span[] = region === '' ? [] : [{ start: first.run.start, end: last.run.end, xml: region }]
+  return { spans, runs: groups.map(g => g.rIdx), ins: insXml === '' ? 0 : 1, del: delBody === '' ? 0 : 1 }
 }
 
 // ------------------------------------------------------------------ 主入口
@@ -323,7 +306,7 @@ export function exportTrackedDocx(input: {
       if (plan.error) { bad(plan.error); continue }
       for (const r of plan.runs) claimed.add(r)
       spans.push(...plan.spans)
-      nextId += Math.max(2, plan.runs.length + 1)
+      nextId += 2
       applied++
       expIns += plan.ins
       expDel += plan.del
