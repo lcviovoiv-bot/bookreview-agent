@@ -1,0 +1,59 @@
+/** Locked constants for bookreview v1.7. */
+export const VERSION = '1.7.0'
+export const SCHEMA_VERSION = 'bookreview/1.7'
+
+/** v1.0 §0 / v1.7: single locked profile — no cost caps, no truncation of findings. */
+export const PROFILE = {
+  name: 'EXTRA_HIGH',
+  verifiers: 4,
+  debates: 1,
+  completeness: 1,
+  proofBook: 1,
+  verifierTemperature: 0.7,
+  proofTemperature: 0.3,
+  debateTemperature: 0.0,
+  planTemperature: 0.0,
+} as const
+
+/** Call budget for a 300k-char / 12-chapter / 40-window book (v1.7 §3). */
+export const CALL_BUDGET = { base: 328, retryCap: 164, hardCap: 492 } as const
+export const FORMAT: { specPerCall: number; specPerRequest: number; formatCallLimit: number } = { specPerCall: 1, specPerRequest: 10, formatCallLimit: 10 }
+
+/** Per-window context budget in characters (v1.7 §3 单窗输入预算表). */
+export const WINDOW_BUDGET = {
+  windowText: 7500, windowTextMax: 8000, windowTextMin: 4000,
+  bookCard: 1500, neighborCards: 1600, otherChapterHits: 3000, otherChapterHitsTrimmed: 1800,
+  chapterLedger: 800, mechanicalKnown: 500, affairsTopK: 3200, affairsTopKTrimmed: 1200, affairsAfterTrim: 200,
+  prompt: 1500, total: 19600,
+} as const
+
+/** Windowing defaults (v1.7 §6 S3.5). */
+export const WINDOW = { targetChars: 6500, minChars: 6000, maxChars: 8000, orphanMin: 400, coveredByTarget: 4 } as const
+
+/** Affairs (M-K2N) injection limits (v1.7 §5.1). */
+export const AFFAIRS = { chapterTopK: 16, windowTopK: 8, entryMaxChars: 400, warnDays: 7, staleDays: 14, asOfWarnDays: 90, dailyEntryLimit: 40 } as const
+
+/** Allowed risk categories for comments (整合 v1.0 §4.1). Unknown categories are kept as-is by the fuse layer. */
+export const CATEGORIES = ['typo', 'punctuation', 'unit', 'numbering', 'arithmetic', 'citation', 'duplicate', 'consistency', 'logic', 'structure', 'evidence', 'coherence', 'style', 'data', 'compliance'] as const
+
+/** Words that must never appear in an author-facing note (v1.7 §8B.4). */
+export const INTERNAL_TERMS = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION', 'rule_k', 'PROOF_BOOK', 'M-K2', 'M-K3', 'M-K1', 'M-K4', 'M-K5', 'M-K2N', 'PARSE_REF', 'FORMAT_SPEC', 'FAIL', 'verifier', 'confirmState', 'severityOverride', 'actionPolicy'] as const
+
+/** Phrases that must never appear in any report (整合 v1.0 §4.2 / v1.7 §7). */
+export const FORBIDDEN_ASSERTIONS = ['已核实', '伪造', '不存在'] as const
+
+/** v1.7 §7.1 confirmation severity table defaults (post-confirmation). */
+export interface ConfirmRule { defaultSeverity: string; allowBlocker?: boolean; ruleTag?: string }
+export const CONFIRM_SEVERITY_ROWS: { match: string; description: string; default: string; upgrade?: string }[] = [
+  { match: 'M-K2 涉政/重要讲话', description: '涉政表述 / 重要讲话引文', default: 'BLOCKER' },
+  { match: 'M-K3 法规', description: '法规名称/文号/条款/时效', default: 'BLOCKER' },
+  { match: 'M-K2N P1/P2/supersedes', description: '人事任职 / 旧提法 / 旧版表述', default: 'CRITICAL' },
+  { match: 'M-K1 纪年/地名/规范词', description: '默认 MAJOR；era_mismatch / place_admin_error → BLOCKER', default: 'MAJOR', upgrade: 'BLOCKER' },
+  { match: 'banned_word_legit_quote', description: '禁用词合理引用（初始 hint）：MINOR，禁调级', default: 'MINOR' },
+  { match: 'PROOF_BOOK 长尾候选', description: '默认 MINOR；影响语义且命中词表 MAJOR；禁 BLOCKER/CRITICAL', default: 'MINOR', upgrade: 'MAJOR' },
+]
+
+export const SEVERITY_ORDER = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION'] as const
+
+export const DEFAULT_GENRE = '学术专著'
+export const DEFAULT_STYLE_GUIDE = 'GB/T 15834 / GB/T 15835 / GB 3100-3102 / GB/T 7714-2015'

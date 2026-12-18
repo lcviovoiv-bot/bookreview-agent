@@ -1,0 +1,26 @@
+{
+  "name": "bookreview",
+  "version": "1.7.0",
+  "private": true,
+  "type": "module",
+  "description": "bookreview —— 面向出版社编辑的离线图书审读智能体（审读层 × 确定性编校层 × 工作台 × 改稿 × 格式调整）",
+  "bin": { "bookreview": "./src/cli.ts" },
+  "scripts": {
+    "doctor": "node src/cli.ts doctor",
+    "review": "node src/cli.ts review",
+    "serve": "node src/cli.ts serve",
+    "fix": "node src/cli.ts fix",
+    "export": "node src/cli.ts export",
+    "format": "node src/cli.ts format",
+    "learn": "node src/cli.ts learn",
+    "pack": "node src/cli.ts pack",
+    "fixture": "node src/cli.ts fixture",
+    "eval": "node src/cli.ts eval",
+    "test": "node --test tests/",
+    "typecheck": "node tools/typecheck.ts",
+    "gate": "node eval/gate.ts"
+  },
+  "engines": { "node": ">=24" },
+  "dependencies": {},
+  "devDependencies": {}
+}
