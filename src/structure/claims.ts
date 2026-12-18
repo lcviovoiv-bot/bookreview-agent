@@ -95,16 +95,25 @@ const ADVERBS = ['先后', '此前', '目前', '后来']
 /**
  * 机构名前的连接 / 修饰词（「张三，现任复旦大学教授」「张三，著名复旦大学教授」）。
  * 在 org 捕获之后做剥离（不进正则），避免把「前沿交叉研究院」「现代文学研究所」这类机构名吃掉首字。
- *  - MULTI_CONNECTORS：多字连接词，见即剥离（不可能是一个机构名的合法开头）。
- *  - SINGLE_CONNECTORS：单字连接词，只在剥离后仍是合法机构名、且不与机构名首字冲突（系统 / 现代 / 前沿 / 原子）时剥离。
+ *  - TIME_CONNECTORS：明确的时间 / 状态副词（现任 / 曾为 / 历任 / 时任 / 身为 …），见即剥。
+ *  - MODIFIER_CONNECTORS：修饰性形容词（著名 / 资深 / 特聘 / 兼职 / 全职），只有在剥掉后剩下的
+ *    仍是一个合法机构名（长度 ≥ 4 且以机构后缀结尾）时才剥（「资深复旦大学」→ 复旦大学；
+ *    「知名广告公司」「青年政治学院」不在列表里，整词保留为机构名）。
+ *  - SINGLE_CONNECTORS：单字连接词（系 / 是 / 为 / 原 / 前 / 任 / 现 / 该），剥离后仍须是合法机构名，
+ *    且不能破坏机构名首字（前海 / 前沿 / 前锋 / 前进 / 原子 / 原道 / 原著 / 现代 / 系统 …）。
  */
-const MULTI_CONNECTORS = [
-  '现任', '现为', '曾任', '原任', '时任', '新任', '新聘', '前任', '著名', '知名', '青年', '资深',
-  '特聘', '兼职', '全职',
+const TIME_CONNECTORS = [
+  '现任', '现为', '曾任', '曾为', '原任', '时任', '时为', '新任', '新聘', '前任', '历任',
+  '此前为', '此后为', '目前为', '身为', '此前', '目前', '先后为', '先后',
+  // 逗号后接任职动词（「张三，兼任复旦大学教授」「张三，出任复旦大学校长」）同样不能进 org
+  '兼任', '出任', '担任', '受聘担任', '受聘为', '获聘为', '被聘为', '聘为', '受聘',
 ]
+const MODIFIER_CONNECTORS = ['著名', '资深', '特聘', '兼职', '全职']
 const SINGLE_CONNECTORS = ['系', '是', '为', '原', '前', '任', '现', '该']
-/** 单字连接词与机构名首字冲突的例外（后接该字时视为机构名，不剥离）。 */
-const SINGLE_CONNECTOR_GUARD: Record<string, string> = { '系': '统', '现': '代', '前': '沿', '原': '子', '任': '何' }
+/** 单字连接词与机构名首字冲突的例外（out 去掉连接词后若以这些字打头，则视为机构名，不剥离）。 */
+const SINGLE_CONNECTOR_GUARD: Record<string, string[]> = {
+  '系': ['统'], '现': ['代'], '前': ['沿', '海', '锋', '进'], '原': ['子', '道', '著'], '任': ['何'], '该': ['校', '院'],
+}
 /** 任职动词（「任」类，P1）。 */
 const ACT_VERBS = ['现任', '曾任', '兼任', '任']
 /** 任职动词（「担任」类，P3；必须带明确动词）。 */
@@ -122,8 +131,11 @@ const NON_PERSON_WORDS: string[] = [
   '科长', '讲师', '编辑', '常委', '监事', '馆长', '博导', '院士', '研究员', '工程师', '董事长',
   '理事长', '秘书长', '专家', '学者', '教授们', '人员', '代表', '委员们',
 ]
-/** 人名末字不可能是这些（机构/职务类词尾）。 */
-const NON_PERSON_END = '校社团院馆局部厅署委长师者们级'
+/**
+ * 人名末字不可能是这些（机构/职务类词尾 + 职衔缩写 等/副/总/编）：
+ * 「王副校长」「朱总经理」「李总编辑」「马总经理」「张三等教授」里的人名末字只能属于职务词。
+ */
+const NON_PERSON_END = '校社团院馆局部厅署委长师者们级等副总编'
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -152,8 +164,16 @@ const SERVE_VERB_ALT = dedupeSortByLenDesc(SERVE_VERBS).map(escapeRe).join('|')
 /** 人名与任职动词之间：可选称谓 + 可选前置职称（捕获为 pretitle）+ 可选时间副词。 */
 const PRE_VERB = `(?:${HONORIFIC_ALT})?(?<pretitle>${TITLE_ALT})?(?:${ADVERB_ALT})?`
 
+/**
+ * 任职动词 / 谓词串：人名用字的负向前瞻——人名末字不得与后文拼成更长的动词
+ * （「张三现任…」不能被吃成 张三现 + 任；「张三担任…」不能被吃成 张三担 + 任）。
+ */
+const VERB_GUARD_ALT = dedupeSortByLenDesc(
+  [...ACT_VERBS, ...SERVE_VERBS, '当选', '获评', '获聘', '被聘', '受聘'].map((v) => nfkc(v)),
+).map(escapeRe).join('|')
+/** 人名用字：任意汉字，但后面不能紧跟任职动词（否则该字属于动词）。 */
+const GIVEN = `(?:(?!${VERB_GUARD_ALT})[\\u4e00-\\u9fff])`
 /** 人名：常见姓（单字姓或复姓）+ 1–2 个汉字（合计 2–3 字；复姓 3–4 字）。 */
-const GIVEN = '[\\u4e00-\\u9fff]'
 const NAME_SRC = `(?:${COMPOUND_SURNAMES.join('|')}|[${SURNAMES}])${GIVEN}{1,2}`
 
 /** 机构后缀（长的排前面）。 */
@@ -323,20 +343,24 @@ function isPlausiblePerson(p: string): boolean {
   return true
 }
 
-const MULTI_CONNECTORS_SORTED = dedupeSortByLenDesc(MULTI_CONNECTORS.map((c) => nfkc(c)))
+const TIME_CONNECTORS_SORTED = dedupeSortByLenDesc(TIME_CONNECTORS.map((c) => nfkc(c)))
+const MODIFIER_CONNECTORS_SORTED = dedupeSortByLenDesc(MODIFIER_CONNECTORS.map((c) => nfkc(c)))
+
+function endsWithOrgSuffix(s: string): boolean {
+  return ORG_SUFFIXES.some((suf) => s.endsWith(suf))
+}
 
 /**
- * 剥离 org 前面的连接 / 修饰词（现任 / 著名 / 原 / 系 …）。
- * 规则：
- *  1. 多字连接词（现任 / 著名 / 资深 …）直接剥；
- *  2. 单字连接词（系 / 是 / 为 / 原 / 前 / 任 / 现 / 该）只在剥完仍是合法机构时剥，
- *     且不能破坏机构名首字（现代 / 前沿 / 原子 / 系统…）。
+ * 剥离 org 前面的连接 / 修饰词（现任 / 著名 / 曾任 / 曾为 / 历任 / 原 / 系 …）。
+ *  1. 时间 / 状态副词（TIME_CONNECTORS）见即剥；
+ *  2. 修饰性形容词（MODIFIER_CONNECTORS）只在剩余部分仍是合法机构名（长度 ≥ 4 且以机构后缀结尾）时剥；
+ *  3. 单字连接词（SINGLE_CONNECTORS）只在剩余部分仍是合法机构名、且不触发机构名首字 guard 时剥。
  */
 function stripConnectors(s: string): string {
   let out = s
   for (;;) {
     let hit = false
-    for (const c of MULTI_CONNECTORS_SORTED) {
+    for (const c of TIME_CONNECTORS_SORTED) {
       if (out.startsWith(c) && out.length > c.length + 1) {
         out = out.slice(c.length)
         hit = true
@@ -344,14 +368,23 @@ function stripConnectors(s: string): string {
       }
     }
     if (hit) continue
-    // 单字连接词
+    for (const c of MODIFIER_CONNECTORS_SORTED) {
+      if (out.startsWith(c)) {
+        const rest = out.slice(c.length)
+        if (rest.length >= 4 && endsWithOrgSuffix(rest)) {
+          out = rest
+          hit = true
+          break
+        }
+      }
+    }
+    if (hit) continue
     const first = out.slice(0, 1)
     if (SINGLE_CONNECTORS.includes(first) && out.length >= 3) {
       const rest = out.slice(1)
-      const guard = SINGLE_CONNECTOR_GUARD[first]
-      const restLooksOrg = rest.length >= 2 && ORG_SUFFIXES.some((suf) => rest.endsWith(suf))
-      // 组合连接词（现任→现+任）：out 以 现任… 开头时整词剥（上面 MULTI 已处理），其余单字按 guard 判
-      if (restLooksOrg && !(guard !== undefined && rest.startsWith(guard))) {
+      const guard = SINGLE_CONNECTOR_GUARD[first] ?? []
+      const restLooksOrg = rest.length >= 2 && endsWithOrgSuffix(rest)
+      if (restLooksOrg && !guard.includes(rest.slice(0, 1))) {
         out = rest
         continue
       }
@@ -585,6 +618,8 @@ export function findClaimsByPosition(claims: Claim[], position: string): Claim[]
  * 把 Claim[] 转成台账 claims 分册条目（stage 默认 S2），供 appendEntries(ledger, stage, ...) 直接追加。
  * 跨章比对口径：normalized = person（同名键：同一个人），value = position（取值：他声明的职务）。
  * 这样「同人同职不同措辞」不误报、「同人不同职」能报（见 ledger.crossChapterMismatches）。
+ * 只有带机构（org）的声明才写 value：无机构（P5 纯职称「张三教授」）不参与跨章取值比对，
+ * 否则「张三教授（P5）」与「张三，复旦大学教授（P2）」会被当成同人不同职误报。
  */
 export function claimsToLedgerEntries(claims: Claim[], stage: 'S2' | 'S4' | 'S5' = 'S2'): LedgerEntryInput[] {
   const out: LedgerEntryInput[] = []
@@ -596,7 +631,7 @@ export function claimsToLedgerEntries(claims: Claim[], stage: 'S2' | 'S4' | 'S5'
       stage,
       text: c.asOfQuote,
       normalized: c.person,
-      value: c.position,
+      ...(c.org ? { value: c.position } : {}),
       blockId: c.blockId,
       charStart: c.charStart,
       charEnd: c.charEnd,

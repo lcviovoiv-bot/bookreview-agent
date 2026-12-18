@@ -448,6 +448,8 @@ interface RankedAnchor extends MismatchAnchor {
   order: number
   /** 比对取值（条目 value 原文；缺省用 text 原文 slice）。 */
   value: string
+  /** 条目是否显式给了 value（true = 参与取值比对；false = 只能退回 slice）。 */
+  hasValue: boolean
 }
 
 /** 取值比对键：NFKC + 去全部空白（「3 页」与「3页」视为同值，不误报）。 */
@@ -462,6 +464,8 @@ export function mismatchValueKey(v: string): string {
  *    锚点在 bm 中找不到块或区间非法 → 忽略该锚点。
  *  - 每个锚点的「取值」= 条目 value（若有）否则 bm 中该区间的实际原文 block.text.slice(charStart, charEnd)；
  *    取值比对键 = mismatchValueKey（NFKC + 去全部空白）——「3 页」与「3页」同值不报。
+ *  - 同组混合时只比带显式 value 的条目：只要组内有一条条目带 value，则无 value 的条目不参与本组比对
+ *    （claims 分册里 P5 纯职称声明不写 value → 不与带机构的声明互比）。
  *  - 每章取首个锚点（按章序、块序、charStart）作代表；各章代表取值不同 → 以首个章的代表为 a，
  *    逐个与后续取值不同的章代表 b 组成一对（每对一条 CrossChapterMismatch）。同章内的不同取值不算跨章。
  *  - term = 该组首个条目的 normalized（缺省 text）；a.text / b.text 恒为 bm 原文 slice。
@@ -551,12 +555,18 @@ export function crossChapterMismatches(ledger: LedgerStore, bm: BookMap): CrossC
           rank,
           order,
           value,
+          hasValue: typeof e.value === 'string' && e.value.length > 0,
         })
       }
     }
 
     for (const g of groups.values()) {
-      const sorted = [...g.anchors.values()].sort(
+      // 取值可比性：同组里只要有一条带显式 value，就只拿带 value 的锚点比对；
+      // 无 value 的锚点（如 P5 纯职称声明「张三教授」）不参与，避免与带机构的声明（「张三，复旦大学教授」）误报。
+      const allAnchors = [...g.anchors.values()]
+      const anyValued = allAnchors.some((a) => a.hasValue)
+      const usable = anyValued ? allAnchors.filter((a) => a.hasValue) : allAnchors
+      const sorted = usable.sort(
         (x, y) =>
           x.rank - y.rank ||
           x.order - y.order ||
