@@ -10,7 +10,7 @@
  */
 import type { BookBlock, BookLocation, BookMap, Chapter } from '../contracts.ts'
 import { BrError } from '../util/errors.ts'
-import { locateQuote, makeSelector } from '../util/text.ts'
+import { locateQuote, makeSelector, nfkc } from '../util/text.ts'
 
 /** quoteSelector 上下文半径（字符数）。CONTRACTS §2：±24 字。 */
 export const QUOTE_CONTEXT = 24
@@ -39,14 +39,16 @@ export function resolveQuote(
   if (!hit) return null
   // 防御：locateQuote 的结果必须落在块内且非空
   if (hit.start < 0 || hit.end > blockText.length || hit.end <= hit.start) return null
+  // NFKC 回定位的命中必须整码位对齐：原文 slice 等于 exact，或二者 NFKC 后相等
+  const got = blockText.slice(hit.start, hit.end)
+  if (got !== exact && nfkc(got) !== nfkc(exact)) return null
   return { start: hit.start, end: hit.end }
 }
 
 /** 按 blockId 取块（不存在返回 undefined）。O(n) 线性扫描，块数量级为千，够用。 */
 export function blockById(bm: BookMap, id: string): BookBlock | undefined {
-  if (!bm || typeof id !== 'string') return undefined
-  const blocks = bm.blocks ?? []
-  for (const b of blocks) if (b.blockId === id) return b
+  if (!bm || typeof id !== 'string' || !Array.isArray(bm.blocks)) return undefined
+  for (const b of bm.blocks) if (b && typeof b === 'object' && b.blockId === id) return b
   return undefined
 }
 
@@ -54,7 +56,8 @@ export function blockById(bm: BookMap, id: string): BookBlock | undefined {
 export function chapterOfBlock(bm: BookMap, blockId: string): Chapter | undefined {
   const block = blockById(bm, blockId)
   if (!block) return undefined
-  for (const c of bm.chapters ?? []) if (c.chapterId === block.chapterId) return c
+  if (!Array.isArray(bm.chapters)) return undefined
+  for (const c of bm.chapters) if (c && typeof c === 'object' && c.chapterId === block.chapterId) return c
   return undefined
 }
 
@@ -73,7 +76,8 @@ export function makeBookLocation(bm: BookMap, blockId: string, start: number, en
     !Number.isInteger(end) ||
     start < 0 ||
     end > block.text.length ||
-    end <= start
+    end <= start ||
+    splitsSurrogate(block.text, start, end)
   ) {
     throw new BrError(
       'ANCHOR_RANGE_INVALID',
@@ -89,6 +93,16 @@ export function makeBookLocation(bm: BookMap, blockId: string, start: number, en
   }
 }
 
+function splitsSurrogate(text: string, start: number, end: number): boolean {
+  for (const b of [start, end]) {
+    if (b > 0 && b < text.length) {
+      const c = text.charCodeAt(b)
+      if (c >= 0xdc00 && c <= 0xdfff) return true
+    }
+  }
+  return false
+}
+
 /**
  * 校验 BookLocation 是否在当前 BookMap 上仍成立（纯判定，不抛错）：
  *  - 块存在；
@@ -99,7 +113,7 @@ export function makeBookLocation(bm: BookMap, blockId: string, start: number, en
 export function verifyLocation(bm: BookMap, loc: BookLocation): boolean {
   if (!bm || !loc || typeof loc !== 'object') return false
   const block = blockById(bm, loc.blockId)
-  if (!block) return false
+  if (!block || typeof block.text !== 'string') return false
   if (loc.chapterId !== block.chapterId) return false
   const { charStart: s, charEnd: e } = loc
   if (!Number.isInteger(s) || !Number.isInteger(e)) return false
