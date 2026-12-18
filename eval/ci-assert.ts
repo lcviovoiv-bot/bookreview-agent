@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+/**
+ * eval/ci-assert.ts —— 静态断言门禁（B6-02）。
+ *
+ * 检查项（每项一条 check；任一失败 → exit 1）：
+ *   no-truncation        源码无「发现条数上限 / 截断」实现：不得出现 `maxCommentsPerReview`、`maxFindings`、
+ *                        对 comments/findings/candidates 的 `.slice(0, N)` / `.splice(0, N)` / `length = N` 截断。
+ *   no-cost-cap          源码无成本 / token 上限常量（`maxCost`、`budgetUSD`、`maxTokensBudget` 等）。
+ *   format-same-source   src/format/rules.ts 0 处独立判定：不含 `RegExp`、正则字面量、`.test(`、`.match(`、`.exec(`。
+ *   no-external-url      src/ 下除本地回环（127.0.0.1 / localhost / ::1）外无硬编码外域 URL（xmlns / 命名空间除外）。
+ *   no-forbidden-in-report  src/report/ 的**用户可见输出模板字符串**（render-md / render-html / export / labels / author-note）
+ *                        不含禁语字面量（已核实 / 伪造 / 不存在）——允许出现在「中性化映射表」与常量定义里。
+ *   no-network-in-runtime src/ 下不 import 任何网络客户端库（node:http 仅允许出现在 tools/ 与 src/viewer/server.ts）。
+ *   rules-have-tests     16 条 R-* 规则在 tests/rules.test.ts 中都有提及；13 条 F-* 都在 src/mechanical/rules/index.ts 的 FORMAT_RULE_MAP 里。
+ *   contracts-frozen     src/contracts.ts 仍导出 SCHEMA_VERSION === 'bookreview/1.7'。
+ *
+ * 用法：`node eval/ci-assert.ts`（打印 JSON 到 stdout；exit 0/1）。
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+const SRC = join(ROOT, 'src')
+
+export interface CiCheck { id: string; ok: boolean; detail?: string; hits?: string[] }
+
+function walk(dir: string, exts: readonly string[]): string[] {
+  const out: string[] = []
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name === 'out' || name === '.git' || name === 'packs' || name === 'state') continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) out.push(...walk(p, exts))
+    else if (exts.some((e) => name.endsWith(e))) out.push(p)
+  }
+  return out
+}
+
+function rel(p: string): string { return relative(ROOT, p).split('\\').join('/') }
+
+/** 去掉行注释与块注释，避免注释里的示例误报。 */
+function stripComments(src: string): string {
+  let out = ''
+  let i = 0
+  const n = src.length
+  let inStr: string | null = null
+  while (i < n) {
+    const c = src[i]!
+    const d = src[i + 1]
+    if (inStr) {
+      if (c === '\\') { out += c + (d ?? ''); i += 2; continue }
+      if (c === inStr) inStr = null
+      out += c; i++; continue
+    }
+    if (c === '"' || c === "'" || c === '`') { inStr = c; out += c; i++; continue }
+    if (c === '/' && d === '/') { while (i < n && src[i] !== '\n') i++; continue }
+    if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; continue }
+    out += c; i++
+  }
+  return out
+}
+
+function scan(files: readonly string[], needle: (code: string, file: string) => string | null): string[] {
+  const hits: string[] = []
+  for (const f of files) {
+    const code = stripComments(readFileSync(f, 'utf8'))
+    const h = needle(code, f)
+    if (h) hits.push(`${rel(f)}: ${h}`)
+  }
+  return hits
+}
+
+const tsFiles = walk(SRC, ['.ts'])
+const formatRules = join(SRC, 'format', 'rules.ts')
+
+export function runCiAssert(): CiCheck[] {
+  const checks: CiCheck[] = []
+
+  // ---- no-truncation
+  {
+    const hits = scan(tsFiles, (code) => {
+      const pats = ['maxCommentsPerReview', 'maxFindings', 'maxIssues', 'MAX_COMMENTS', 'MAX_FINDINGS']
+      for (const p of pats) if (code.includes(p)) return `出现截断常量 ${p}`
+      // 只看「发现条目集合」本身被截断：comments / findings / candidates 的 slice(0, N) / splice(0, N) / length = N
+      // （输入上下文预算的 top-k、报告预览列表的 slice 不算）
+      const bad = code.split('\n').find((line) => {
+        // 截断调用必须作用在「发现条目集合」变量本身：xxx.comments.slice(0, N) / findings.slice(0, N) / candidates.slice(0, N)
+        if (/(comments|findings|candidates)\s*(\.|\?\.)\s*(slice|splice)\(\s*0\s*,/.test(line)) return true
+        // 赋长度只认「纯标识符 + .length =」的收窄写法（`candidates.length = w` 这种带作用域前缀的赋值是局部收集容器，不算）
+        return /(?:^|[^.\w])(comments|findings|candidates)\.length\s*=\s*[^=]/.test(line)
+      })
+      if (bad) return `疑似发现条数截断：${bad.trim().slice(0, 120)}`
+      return null
+    })
+    checks.push({ id: 'no-truncation', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- no-cost-cap
+  {
+    const hits = scan(tsFiles, (code) => {
+      for (const p of ['maxCost', 'budgetUSD', 'costLimit', 'maxTokenBudget', 'maxBudgetTokens']) if (code.includes(p)) return `出现成本上限 ${p}`
+      return null
+    })
+    checks.push({ id: 'no-cost-cap', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- format-same-source
+  {
+    let hits: string[] = []
+    try {
+      const code = stripComments(readFileSync(formatRules, 'utf8'))
+      for (const p of ['RegExp', '.test(', '.match(', '.exec(', '.replace(/']) {
+        if (code.includes(p)) hits.push(`src/format/rules.ts 出现独立判定痕迹：${p}`)
+      }
+      if (/\/\^?[^/\n]+\/[gimsuy]*/.test(code.replace(/'(?:[^'\\]|\\.)*'/g, '').replace(/"(?:[^"\\]|\\.)*"/g, ''))) {
+        hits.push('src/format/rules.ts 出现正则字面量')
+      }
+    } catch {
+      hits.push('src/format/rules.ts 缺失（format 支线未落盘）')
+    }
+    checks.push({ id: 'format-same-source', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- no-external-url
+  {
+    const hits = scan(tsFiles, (code) => {
+      const idx = code.indexOf('http')
+      let from = 0
+      while (from < code.length) {
+        const i = code.indexOf('http', from)
+        if (i < 0) break
+        from = i + 4
+        const seg = code.slice(i, i + 80)
+        const m = /^https?:\/\/[^\s'"`)<>]+/.exec(seg)
+        if (!m) continue
+        const url = m[0]
+        if (url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost') || url.startsWith('http://[::1]')) continue
+        // 模板拼接的本机地址（如 `http://${host}:${port}/`）：host 由调用方给，缺省回环
+        if (url.startsWith('http://${host}') || url.startsWith('http://${hostPart}')) continue
+        if (url.includes('www.w3.org') || url.includes('purl.org') || url.includes('schemas.')) continue
+        return `硬编码外域 URL：${url}`
+      }
+      return idx < 0 ? null : null
+    })
+    checks.push({ id: 'no-external-url', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- no-forbidden-in-report
+  {
+    const files = tsFiles.filter((f) => rel(f).startsWith('src/report/') && !/audit\.ts$/.test(f))
+    const words = ['已核实', '伪造', '不存在']
+    const hits = scan(files, (code) => {
+      for (const w of words) {
+        // 允许出现在「中性化映射表」里：形如 ['已核实', '已比对'] 或 .replace(/已核实/g, ...)
+        const lines = code.split('\n').filter((l) => l.includes(w))
+        for (const line of lines) {
+          if (line.includes('已比对') || line.includes('存疑') || line.includes('未找到')) continue
+          if (line.includes('FORBIDDEN_ASSERTIONS')) continue
+          if (/['"`]已核实['"`]\s*[,)\]]/.test(line) && /['"`](已比对|存疑|未找到)['"`]/.test(line)) continue
+          // 枚举三个禁语常量本身（中性化 / 审计循环）不算用户可见模板
+          if (line.includes("'已核实'") && line.includes("'伪造'") && line.includes("'不存在'")) continue
+          return `用户可见模板出现禁语「${w}」：${line.trim().slice(0, 100)}`
+        }
+      }
+      return null
+    })
+    checks.push({ id: 'no-forbidden-in-report', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- no-network-in-runtime
+  {
+    const hits = scan(tsFiles, (code, file) => {
+      if (rel(file) === 'src/viewer/server.ts') return null
+      if (/from\s+['"]node:(http|https|net|dgram|tls)['"]/.test(code)) return '运行时模块 import 了网络库'
+      if (/from\s+['"](undici|axios|node-fetch)['"]/.test(code)) return '运行时模块 import 了第三方网络库'
+      return null
+    })
+    checks.push({ id: 'no-network-in-runtime', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- rules-have-tests
+  {
+    const hits: string[] = []
+    try {
+      const rules = stripComments(readFileSync(join(SRC, 'mechanical', 'rules', 'index.ts'), 'utf8'))
+      const tests = readFileSync(join(ROOT, 'tests', 'rules.test.ts'), 'utf8')
+      const rIds = (rules.match(/'R-[A-Z0-9-]+'/g) ?? []).map((s) => s.slice(1, -1))
+      const uniq = [...new Set(rIds)]
+      if (uniq.length < 16) hits.push(`规则目录只有 ${uniq.length} 条 R-*（应 ≥16）`)
+      for (const id of uniq) if (!tests.includes(id)) hits.push(`tests/rules.test.ts 未覆盖 ${id}`)
+      const fIds = ['F-QUOTE-CURLY', 'F-BRACKET-HALF2FULL', 'F-ELLIPSIS', 'F-DASH', 'F-PUNCT-WIDTH', 'F-SPACE-CJK-LATIN', 'F-SPACE-REDUNDANT', 'F-NUM-THOUSAND', 'F-UNIT-SPACE', 'F-SEQ-STYLE', 'F-DATE-FORMAT', 'F-REF-GBT7714', 'F-LITERAL-PAIR']
+      for (const f of fIds) if (!rules.includes(`'${f}'`)) hits.push(`FORMAT_RULE_MAP 缺 ${f}`)
+    } catch (e) {
+      hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+    checks.push({ id: 'rules-have-tests', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- contracts-frozen
+  {
+    const hits: string[] = []
+    try {
+      const c = stripComments(readFileSync(join(SRC, 'contracts.ts'), 'utf8'))
+      if (!c.includes("'bookreview/1.7'")) hits.push('SCHEMA_VERSION 不是 bookreview/1.7')
+    } catch (e) {
+      hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+    checks.push({ id: 'contracts-frozen', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  return checks
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
+if (isMain) {
+  const checks = runCiAssert()
+  const ok = checks.every((c) => c.ok)
+  process.stdout.write(JSON.stringify({ ok, checks }, null, 2) + '\n')
+  process.exitCode = ok ? 0 : 1
+}
