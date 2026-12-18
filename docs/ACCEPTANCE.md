@@ -130,7 +130,7 @@ Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS
 `USER_PROMPT_SEPARATOR` 与 REPORT-LANGUAGE-DESIGN §5.3 的 E-1/E-2/E-3）——本仓 13 个模板的「quote 必须**逐字**来自正文」
 比「不翻译」更强，且 `run-review` 不向模型传任何用户自定义指令（无被带偏的入口），见 D-036。
 
-### 7.1 独立验收（rev-dr，FAIL → 修复 → rev-dr2 复验中）
+### 7.1 deepreview 借鉴 6 项的独立验收（rev-dr FAIL → 修复 → rev-dr2 PASS）
 
 首轮独立验收判定 **FAIL**（1 条阻断 + 9 条非阻断），已在 `92867bf` 全部修复并补回归测试，决策见 D-037：
 
@@ -156,22 +156,26 @@ Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS
 | R-3 | 轻 | 正常路径的 client 透明重试在账上不可见（注入 2 次 503 → 真实 122 / 账上 120） | `audit.json` 另记 `realHttpCalls` / `realHttpRetries`；`baseCalls` 保持 `2N+7W+12` 口径，两者并存 |
 | R-4 | 轻 | 区段全部为未覆盖块时仍写「其余为覆盖次数不足」（其余为 0） | 加「全部从未进入任何审读窗口」分支 |
 
-### 7.4 D-042 / D-032 改动的独立验收（rev-b4-recheck3，PASS）
+### 7.2 S5 章级归并的独立验收（rev-s5b，PASS）
 
-rev-b4-recheck / rev-b4-recheck2 分别因 429 / 401 中断无结论；rev-b4-recheck3 重派后 **PASS**（无阻断级缺陷），
-提出 2 条中等 + 3 条低缺陷，已在 `eaeee3e` 全部修复并补回归测试（D-047）：
+首轮 rev-s5 因 429 中断无结论；rev-s5b 重派后 **PASS**（无阻断级缺陷），留 2 条 MAJOR + 7 条 MINOR，
+已在 `docs/DECISIONS.md` D-043 全部处理（2 条 MAJOR 修复 + 回归测试，7 条 MINOR 修 1 条、其余记为已知边界）：
 
-| 编号 | 严重度 | 缺陷 | 修复 |
+| 编号 | 严重度 | 缺陷 | 处理 |
 | --- | --- | --- | --- |
-| 1 | 中 | 再陈述（merge）候选仍参与 `clusterHasReproducibleEvidence` 与 `strongestClaim`——merge 的 `evidence` 是模型自由文本，`REPRODUCIBLE_RE` 会把「原文」「见第 N 章」判为可复现证据，回定位闸门只校验 `quote` | `arbitrate` 新增 `independentModels` / `judged`；`reproducible` / `claimedSevere` / `sorted` / `primary` / `strongestClaim` 全改取 `judged`；`pathsYes` 与 `evidence` 展示仍保留 merge。实测 5 组：3 独立无证据 + 带证据 merge → `suspected/MAJOR/single_pass`；merge 自由文本含「原文」→ 不触发兜底正则；3 独立 MAJOR + merge CRITICAL → `error/MAJOR`；3 独立 CRITICAL → 仍 `error/CRITICAL/multi_pass`（**门槛没被放宽**） |
-| 2 | 中 | **文本框内层段落**（`w:txbxContent` 里的 `w:p`）未受保护——有自己的 `w:t`，D-046 的「宿主段文本为空」判据挡不住；实测 `applied=1`、成稿 `txbxContent` 内出现 `<w:ins`；viewer 对 `excluded:'textbox'` 块同样 `contenteditable`、export-from-actions 不过滤 excluded，链路可达 | `Para` 加 `inTextbox`（`hasAncestorLocal(els, i, -1, ['txbxContent'])`）；段落定位后 `inTextbox` → `unprocessed`（reason「文本框（w:txbxContent 内层段落）」） |
-| 3 | 低 | `w:del`（标准构造内含 `w:delText`）进 `problems`（`ok:false`）而非 `unprocessed`——`delText` 不进段落文本，落在被删区间上的改动 `old` 永远匹配不上，会让含他人删除修订的原稿整批导出失败 | `Para` 加 `hasDeletion`（段内扫 `delText` / `del`）；`old` 不匹配且该段 `hasDeletion` → 归 `unprocessed` |
-| 4 | 低 | 客户端自带 `offsetsAfter` 被直接采信（可把无关条目置 `null` → 被标 stale，或写任意偏移落盘） | `/api/edit` **始终服务端重算**、忽略客户端值（UI 一直传该字段，原「补算」分支在正常路径下本就是死代码） |
-| 5 | 低 | `after` 偏移未与插入位置绑定——`after.text` 在改后块里可能出现在别处（重复文本），只校验 slice 会放行把锚点记到未改动文本 | 加判据 `after.charStart === before.charStart && after.charEnd === before.charStart + after.text.length`，否则 `EDIT_MISMATCH`。实测：恶意 `offsetsAfter` 被覆盖（无关条目保持 `open`、被改条目 work 落回落点）；after 偏移 0..2 → `400 EDIT_MISMATCH`、0 行落盘 |
+| R-1 | MAJOR | `--resume` 时**命中检查点**的章被误报为「未完成章级归并」（`loadChapter` 命中未从 `s5Pending` 删除） | 修复 + 回归测试。实测续跑后 `unfinishedMerge=[]`、§12.3 显示「无」 |
+| R-2 | MAJOR | S5 凭证失效路径调用账**重复计**（`spendReal` 与段末 `spend` 各记一次，`baseCalls=117` vs `realHttp=113`） | 修复（`s5Accounted` 标记）+ 回归测试。实测 `113 === 113`、续跑 `9 === 9` |
+| R-3 | MINOR | `merge.ts` 头注释仍是 D-042 之前的口径（与 D-042 矛盾） | 已改写 |
+| R-4 | MINOR | S5 台账增量的 `kind` 恒为 `mechanical`，方案 §6 S5 要求的 `mechanical / interpretive 分列` 在 S5 路径上没有 interpretive | 记为已知偏差（归并产物不带 kind 标注，强造会污染跨章比对分列语义） |
+| R-5 | MINOR | 方案 §6 S5 写了「回写章卡」，实现未碰 `cards/` | 记为已知省略（章卡由 S2 产出、S5 只读不改；改章卡会牵动 S4/S6 上下文与检查点失效） |
+| R-6 | MINOR | D-042 只覆盖路数：merge 的 `evidence` 仍参与 `clusterHasReproducibleEvidence`、其 `suggestedSeverity` 仍参与 `strongestClaim` | 记为已知边界（merge 的 evidence 是对 S4 已有证据的引用，回定位闸门保证 quote 逐字来自原文） |
+| R-7 | 观察 | S5 可产出 S4 没有的新候选（merge-only 簇 `passes:0 / advice`） | 记为已知语义偏差（不违红线 1，`suggestedEdit` 已剥） |
+| R-8 | MINOR | 「本章无窗口 → 不发 S5」判据用**计划窗口**而非**已评审窗口** | 记为已知边界（当前 S4 只整体 break，不会误发；若将来支持单窗跳过需改传 `windowKeysReviewed`） |
+| R-9 | 轻微 | 无窗口的章仍落 `chapter-review/<id>.json`（`calls:0 / windows:[]`）；arm A 留空目录 | 记为观察项（§12.3 有披露） |
 
-**观察项（未修，记为已知边界）**：merge-only 簇 `passes:0` 仍产出 `suspected/MAJOR/single_pass`；锁定内容控件 `w:sdt`（`w:lock sdtContentLocked`）、
-`mc:AlternateContent`、`w:hyperlink`、`w:smartTag` 内文本照常写入（方案 §8 未列这些容器）。
-
+**rev-s5b 独立复现的关键结论**：D-042 门槛**没有被放宽**（3 路真独立 S4 仍 `error / multi_pass / passes:3`；merge-only 簇 `passes:0`；2 路 S4 + 2 路 merge 仍 `passes:2`）；
+S5 无红线级越界（不会把没跑 S5 的章报成已完成——401 / 触顶 / 本章无窗口三种情况都进 `unfinishedMergeChapters` 并在 §12.3 披露；
+不会绕过 B 类确认闸门——注入的替换文本在全部 5 个产物里 0 次出现、`actionPolicy=advice`）。
 ### 7.3 B0-01 LLM 层的补充验收（rev-b0-01c，PASS）
 
 Team 任务板 task-14（`[REVIEW B0-01]`）此前一直 pending，本轮派 rev-b0-01c 验收 → **PASS**（69 + 15 项断言全过）。
@@ -194,23 +198,19 @@ B0-01 原契约（URL 白名单 0 请求、400 降级粘性、JSON 修复、leng
 **补的测试**：`tests/llm-auth.test.ts`（8 例，把 auth 覆盖补到 llm 层）：401/403 不重试 + 粘性、400/404/500/429 不误判、
 鸭子类型、503→401 序列、并发不误杀、`chatJson` 不重跑、D-044 记账口径、3xx 不跟随。
 
-### 7.2 S5 章级归并的独立验收（rev-s5b，PASS）
+### 7.4 D-042 / D-032 改动的独立验收（rev-b4-recheck3，PASS）
 
-首轮 rev-s5 因 429 中断无结论；rev-s5b 重派后 **PASS**（无阻断级缺陷），留 2 条 MAJOR + 7 条 MINOR，
-已在 `docs/DECISIONS.md` D-043 全部处理（2 条 MAJOR 修复 + 回归测试，7 条 MINOR 修 1 条、其余记为已知边界）：
+rev-b4-recheck / rev-b4-recheck2 分别因 429 / 401 中断无结论；rev-b4-recheck3 重派后 **PASS**（无阻断级缺陷），
+提出 2 条中等 + 3 条低缺陷，已在 `eaeee3e` 全部修复并补回归测试（D-047）：
 
-| 编号 | 严重度 | 缺陷 | 处理 |
+| 编号 | 严重度 | 缺陷 | 修复 |
 | --- | --- | --- | --- |
-| R-1 | MAJOR | `--resume` 时**命中检查点**的章被误报为「未完成章级归并」（`loadChapter` 命中未从 `s5Pending` 删除） | 修复 + 回归测试。实测续跑后 `unfinishedMerge=[]`、§12.3 显示「无」 |
-| R-2 | MAJOR | S5 凭证失效路径调用账**重复计**（`spendReal` 与段末 `spend` 各记一次，`baseCalls=117` vs `realHttp=113`） | 修复（`s5Accounted` 标记）+ 回归测试。实测 `113 === 113`、续跑 `9 === 9` |
-| R-3 | MINOR | `merge.ts` 头注释仍是 D-042 之前的口径（与 D-042 矛盾） | 已改写 |
-| R-4 | MINOR | S5 台账增量的 `kind` 恒为 `mechanical`，方案 §6 S5 要求的 `mechanical / interpretive 分列` 在 S5 路径上没有 interpretive | 记为已知偏差（归并产物不带 kind 标注，强造会污染跨章比对分列语义） |
-| R-5 | MINOR | 方案 §6 S5 写了「回写章卡」，实现未碰 `cards/` | 记为已知省略（章卡由 S2 产出、S5 只读不改；改章卡会牵动 S4/S6 上下文与检查点失效） |
-| R-6 | MINOR | D-042 只覆盖路数：merge 的 `evidence` 仍参与 `clusterHasReproducibleEvidence`、其 `suggestedSeverity` 仍参与 `strongestClaim` | 记为已知边界（merge 的 evidence 是对 S4 已有证据的引用，回定位闸门保证 quote 逐字来自原文） |
-| R-7 | 观察 | S5 可产出 S4 没有的新候选（merge-only 簇 `passes:0 / advice`） | 记为已知语义偏差（不违红线 1，`suggestedEdit` 已剥） |
-| R-8 | MINOR | 「本章无窗口 → 不发 S5」判据用**计划窗口**而非**已评审窗口** | 记为已知边界（当前 S4 只整体 break，不会误发；若将来支持单窗跳过需改传 `windowKeysReviewed`） |
-| R-9 | 轻微 | 无窗口的章仍落 `chapter-review/<id>.json`（`calls:0 / windows:[]`）；arm A 留空目录 | 记为观察项（§12.3 有披露） |
+| 1 | 中 | 再陈述（merge）候选仍参与 `clusterHasReproducibleEvidence` 与 `strongestClaim`——merge 的 `evidence` 是模型自由文本，`REPRODUCIBLE_RE` 会把「原文」「见第 N 章」判为可复现证据，回定位闸门只校验 `quote` | `arbitrate` 新增 `independentModels` / `judged`；`reproducible` / `claimedSevere` / `sorted` / `primary` / `strongestClaim` 全改取 `judged`；`pathsYes` 与 `evidence` 展示仍保留 merge。实测 5 组：3 独立无证据 + 带证据 merge → `suspected/MAJOR/single_pass`；merge 自由文本含「原文」→ 不触发兜底正则；3 独立 MAJOR + merge CRITICAL → `error/MAJOR`；3 独立 CRITICAL → 仍 `error/CRITICAL/multi_pass`（**门槛没被放宽**） |
+| 2 | 中 | **文本框内层段落**（`w:txbxContent` 里的 `w:p`）未受保护——有自己的 `w:t`，D-046 的「宿主段文本为空」判据挡不住；实测 `applied=1`、成稿 `txbxContent` 内出现 `<w:ins`；viewer 对 `excluded:'textbox'` 块同样 `contenteditable`、export-from-actions 不过滤 excluded，链路可达 | `Para` 加 `inTextbox`（`hasAncestorLocal(els, i, -1, ['txbxContent'])`）；段落定位后 `inTextbox` → `unprocessed`（reason「文本框（w:txbxContent 内层段落）」） |
+| 3 | 低 | `w:del`（标准构造内含 `w:delText`）进 `problems`（`ok:false`）而非 `unprocessed`——`delText` 不进段落文本，落在被删区间上的改动 `old` 永远匹配不上，会让含他人删除修订的原稿整批导出失败 | `Para` 加 `hasDeletion`（段内扫 `delText` / `del`）；`old` 不匹配且该段 `hasDeletion` → 归 `unprocessed` |
+| 4 | 低 | 客户端自带 `offsetsAfter` 被直接采信（可把无关条目置 `null` → 被标 stale，或写任意偏移落盘） | `/api/edit` **始终服务端重算**、忽略客户端值（UI 一直传该字段，原「补算」分支在正常路径下本就是死代码） |
+| 5 | 低 | `after` 偏移未与插入位置绑定——`after.text` 在改后块里可能出现在别处（重复文本），只校验 slice 会放行把锚点记到未改动文本 | 加判据 `after.charStart === before.charStart && after.charEnd === before.charStart + after.text.length`，否则 `EDIT_MISMATCH`。实测：恶意 `offsetsAfter` 被覆盖（无关条目保持 `open`、被改条目 work 落回落点）；after 偏移 0..2 → `400 EDIT_MISMATCH`、0 行落盘 |
 
-**rev-s5b 独立复现的关键结论**：D-042 门槛**没有被放宽**（3 路真独立 S4 仍 `error / multi_pass / passes:3`；merge-only 簇 `passes:0`；2 路 S4 + 2 路 merge 仍 `passes:2`）；
-S5 无红线级越界（不会把没跑 S5 的章报成已完成——401 / 触顶 / 本章无窗口三种情况都进 `unfinishedMergeChapters` 并在 §12.3 披露；
-不会绕过 B 类确认闸门——注入的替换文本在全部 5 个产物里 0 次出现、`actionPolicy=advice`）。
+**观察项（未修，记为已知边界）**：merge-only 簇 `passes:0` 仍产出 `suspected/MAJOR/single_pass`；锁定内容控件 `w:sdt`（`w:lock sdtContentLocked`）、
+`mc:AlternateContent`、`w:hyperlink`、`w:smartTag` 内文本照常写入（方案 §8 未列这些容器）。
+
