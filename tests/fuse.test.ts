@@ -1399,6 +1399,53 @@ test('relatedCommentIds：合并后只保留真实存在的 commentId，去重',
   }
 })
 
+test('S5 章级归并（path 末段 merge）是**再陈述**，不计入独立审读路数（不得凭空造出第 3 路）', () => {
+  // 方案 §7.1 硬规则「≥3 路同锚点 + 可复现证据 → 升级」。S5 归并是对本章 S4 候选的
+  // 去重 / 统一严重度（方案 §6 S5），不是又一路独立审读——若计入，2 路 + 1 路 merge
+  // 会被推成「≥3 路」而升为 error，等于凭空造出第三路证据。
+  const q = '一篇文章'
+  const a = at(T1_BLOCK, q)
+  const mk = (path: string): ModelCandidate =>
+    cand({
+      path,
+      quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
+      summary: '严重逻辑矛盾', category: 'logic',
+      suggestedTriage: 'error', suggestedSeverity: 'CRITICAL', confidence: 'multi_pass',
+      evidence: [{ claim: '与第 2 章结论矛盾', support: '见第 2 章第 1 段' }],
+      debate: 'upheld', reproducibleEvidence: true,
+    })
+
+  // (a) 2 路 S4 + 1 路 merge → 独立路数 2 → 保持 suspected / single_pass（不升级）
+  const withMerge = arbitrate(fuseInput({
+    candidates: [mk('window:ch01-w01:verifier#1'), mk('window:ch01-w01:verifier#2'), mk('chapter:ch01:merge')],
+  }))
+  const mc = withMerge.doc.comments[0]!
+  assert.equal(mc.triage, 'suspected', '2 路 + merge 不得升为 error')
+  assert.equal(mc.severity, 'MAJOR', '声称 CRITICAL 但只有 2 路 → 降 MAJOR')
+  assert.equal(mc.confidence, 'single_pass', '不得标 multi_pass')
+  assert.equal(mc.source?.passes, 2, 'passes 只数独立路')
+  assert.equal(mc.source?.agreed, 2, 'agreed 只数独立路')
+  assert.equal(withMerge.disagreement.filter(d => d.outcome === 'downgraded').length, 1, '仍按 2 路记 disagreement')
+
+  // (b) 对照：3 路真独立 S4 → 正常升级（证明门槛没被放宽）
+  const threeReal = arbitrate(fuseInput({
+    candidates: [mk('window:ch01-w01:verifier#1'), mk('window:ch01-w01:verifier#2'), mk('window:ch01-w01:proof')],
+  }))
+  const tc = threeReal.doc.comments[0]!
+  assert.equal(tc.triage, 'error', '3 路真独立仍应升级')
+  assert.equal(tc.confidence, 'multi_pass')
+  assert.equal(tc.source?.passes, 3)
+
+  // (c) 3 路 S4 + 1 路 merge → 仍按 3 路算（merge 不重复计数也不减计数）
+  const threePlusMerge = arbitrate(fuseInput({
+    candidates: [
+      mk('window:ch01-w01:verifier#1'), mk('window:ch01-w01:verifier#2'),
+      mk('window:ch01-w01:proof'), mk('chapter:ch01:merge'),
+    ],
+  }))
+  assert.equal(threePlusMerge.doc.comments[0]!.source?.passes, 3, 'merge 不让 3 路变 4 路')
+})
+
 test('computeStats：byTriage / bySeverity / byPolicy / total 与 comments 一致', () => {
   const a1 = at(T1_BLOCK, '“引号”')
   const out = arbitrate(fuseInput({

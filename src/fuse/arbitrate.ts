@@ -117,6 +117,20 @@ function pathLabel(path: string | undefined): string {
   return tail.length > 0 ? tail : 'unknown'
 }
 
+/**
+ * 该路是否为**再陈述**而非独立审读证据（S5 章级归并的 `chapter:<id>:merge`）。
+ *
+ * S5 归并是对本章 S4 各窗候选的**去重 / 统一严重度**（方案 §6 S5），不是又一路独立审读。
+ * 若把它计入 `labels`，「2 路 + 可复现证据」的锚点会被推成「≥3 路」而升为 error / multi_pass
+ * ——等于用一次归并凭空造出第三路证据，与方案 §7.1 硬规则「≥3 路同锚点 + 可复现证据」的意图相悖。
+ *
+ * 处理：`passes` / `agreed` / `≥3 路` 升级判定**只数独立路**；`pathsYes` 仍保留 `merge`
+ * （它是真实表态的一路，留痕可核），只是不参与独立路计数。
+ */
+function isRestatementLabel(label: string): boolean {
+  return label === 'merge'
+}
+
 /** 模型候选的来源通道（`channel:C3` → 'C3'；`window:…:proof` → 'proof'；`window:…` → 'window'）。 */
 function channelOf(c: ModelCandidate): string | undefined {
   if (typeof c.channel === 'string' && c.channel.length > 0) return c.channel
@@ -760,6 +774,8 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
   if (models.some(c => c.debate === 'rejected')) return null
 
   const labels = uniq(models.map(c => pathLabel(c.path)))
+  /** 独立审读路数：排除 S5 再陈述（见 isRestatementLabel） */
+  const independent = labels.filter(l => !isRestatementLabel(l))
   const reproducible = clusterHasReproducibleEvidence(models)
   const unadjudicated = models.some(c => c.debate === 'unadjudicated')
   const adviceOnly = models.every(c => c.suggestedTriage === 'hint' || c.suggestedSeverity === 'SUGGESTION')
@@ -784,8 +800,8 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
   const related = models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : []))
   const ch = channelOf(primary)
   const source: SourceInfo = {
-    passes: labels.length,
-    agreed: labels.length,
+    passes: independent.length,
+    agreed: independent.length,
     debate: unadjudicated ? 'unadjudicated' : 'upheld',
     ...(ch ? { channel: ch } : {}),
   }
@@ -820,7 +836,7 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
       disagreementOutcome: 'unadjudicated',
     }
   }
-  if (labels.length >= 3 && reproducible) {
+  if (independent.length >= 3 && reproducible) {
     const plan: ModelPlan = { ...base, triage: 'error', severity: strongestClaim, confidence: 'multi_pass', actionPolicy: 'advice' }
     if (claimedSevere) plan.disagreementOutcome = 'upheld'
     return plan
