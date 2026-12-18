@@ -12,7 +12,7 @@ import type { BookBlock, BookMap, Confidence, PackBasis, Severity } from '../../
 import type { LoadedPack, PackEntry } from '../../pack/types.ts'
 import { isIsoDate } from '../../pack/validate.ts'
 import { compareVersions } from '../../pack/version.ts'
-import type { KbCtx, KbFinding } from './types.ts'
+import type { KbCtx, KbFinding, KbPassResult } from './types.ts'
 import { KB_CATEGORY, KB_CHECKER_ID } from './types.ts'
 
 // ---------------------------------------------------------------- packs
@@ -315,7 +315,6 @@ export function downgradeToRisk(f: KbFinding, reason: string): KbFinding {
   return out
 }
 
-import type { KbPassResult } from './types.ts'
 export type { KbPassResult }
 
 /** 空 pass。 */
@@ -330,12 +329,9 @@ export function countMissingDate(ctx: KbCtx, packId: string, entry: PackEntry): 
   if (!ctx.warnings.includes(msg)) ctx.warnings.push(msg)
 }
 
-/** 记一条「effectiveFrom 晚于基准日」被忽略。 */
-export function countAfterAsOf(ctx: KbCtx, packId: string, entry: PackEntry, effectiveFrom: string): void {
+/** 记一条「effectiveFrom 晚于基准日」被忽略（不作为依据：「永不取晚于 asOf 的条目」）。 */
+export function countAfterAsOf(ctx: KbCtx): void {
   ctx.counters.entriesAfterAsOf++
-  void packId
-  void entry
-  void effectiveFrom
 }
 
 /** 记一条「条目无可匹配字面」。 */

@@ -100,7 +100,7 @@ export function checkLaw(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
         continue
       }
       if (ef.value > ctx.asOf) {
-        countAfterAsOf(ctx, 'M-K3', entry, ef.value)
+        countAfterAsOf(ctx)
         continue
       }
       const meta = (entry.meta ?? {}) as Record<string, unknown>

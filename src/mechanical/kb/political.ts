@@ -26,7 +26,6 @@ import {
   dedupeStrings,
   effectiveFromOf,
   emptyPass,
-  packInfo,
   ruleKCandidate,
   scanLiterals,
   scannableBlocks,
@@ -236,7 +235,7 @@ export function checkPolitical(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPa
         continue
       }
       if (ef.value > ctx.asOf) {
-        countAfterAsOf(ctx, 'M-K2', entry, ef.value)
+        countAfterAsOf(ctx)
         continue
       }
       if (kind === 'person') checkPerson(bm, pack, entry, ef.value, ctx, out)
@@ -250,12 +249,3 @@ export function checkPolitical(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPa
   return out
 }
 
-/** 供测试 / 调试：把 LoadedPack 数组读成 PackInfo（filter 到 M-K2）。 */
-export function politicalPacks(packs: Parameters<typeof packInfo>[0][]): PackInfo[] {
-  const out: PackInfo[] = []
-  for (const p of packs) {
-    const info = packInfo(p)
-    if (info && info.packId === 'M-K2') out.push(info)
-  }
-  return out
-}

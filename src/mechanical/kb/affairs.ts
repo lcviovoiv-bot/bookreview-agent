@@ -48,7 +48,6 @@
  * 由 index.ts 统一把 rule_k 候选降级为 risk（本模块照常产出候选）。
  */
 import type { BookMap } from '../../contracts.ts'
-import { nfkc } from '../../util/text.ts'
 import { normalizePerson, normalizePositionText } from '../../structure/claims.ts'
 import type { Claim } from '../../structure/claims.ts'
 import type { PackEntry } from '../../pack/types.ts'
@@ -589,7 +588,7 @@ export function checkAffairs(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPass
       }
       const ef = efr.value
       if (ef > ctx.asOf) {
-        countAfterAsOf(ctx, 'M-K2N', entry, ef)
+        countAfterAsOf(ctx)
         continue
       }
       entries.push({ entry, ef })

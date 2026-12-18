@@ -22,11 +22,16 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { BookBlock, BookMap, Severity } from '../src/contracts.ts'
 import type { LoadedPack, PackEntry, PackManifest } from '../src/pack/types.ts'
 import type { Claim } from '../src/structure/claims.ts'
 import { extractClaims } from '../src/structure/claims.ts'
+import { loadPack } from '../src/pack/load.ts'
+import { loadTrust } from '../src/pack/trust.ts'
 import {
   checkKb,
   holderOf,
@@ -925,6 +930,37 @@ test('非法 / 缺省 asOf：不抛，带 effectiveFrom 的条目全被当作晚
   const blocks = [mkBlock(0, '张建国在某大学。')]
   const r = checkKb(mkBm(blocks), [k2Pack()], { asOf: 'not-a-date', effectiveNow: '2026-01-20' })
   assert.equal(r.findings.length, 0)
-  assert.equal(r.stats.entriesAfterAsOf, 4) // 张建国 / 2 条 position / org / speech → 5 条里有 effectiveFrom 的 5 条…（含 future 那条已 >asOf 记过）
+  assert.equal(r.stats.entriesAfterAsOf, 6) // k2Pack 的 6 条带 effectiveFrom 条目（person / 2×position / org / speech / future）全部跳过
   assert.ok(r.warnings.some((w) => w.includes('asOf')))
+})
+
+// ================================================================ 7. 真包冒烟（packs/ 存在才跑；否则 skip）
+
+const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+const TRUST_FILE = join(REPO_ROOT, 'packs', 'trust.json')
+const PACK_FILES = ['M-K1', 'M-K2', 'M-K2N', 'M-K3', 'M-K4'].map((id) => join(REPO_ROOT, 'packs', `${id}-1.0.0.bpkg`))
+const PACKS_READY = existsSync(TRUST_FILE) && PACK_FILES.every((f) => existsSync(f))
+
+test('真包冒烟：loadPack(packs/*.bpkg) → checkKb 不变量成立、dataAsOf 来自 M-K2N manifest', { skip: !PACKS_READY }, () => {
+  const trust = loadTrust(TRUST_FILE)
+  const packs: LoadedPack[] = PACK_FILES.map((f) => loadPack(f, trust))
+  assert.ok(packs.every((p) => p.signedOff), 'mock packs 应为已审签')
+  const blocks = [
+    mkBlock(0, '张建国在某大学担任某大学校长，他强调“坚持把立德树人作为根本任务”。'),
+    mkBlock(1, '依据《中华人民共和国著作权法》第二十四条，这属于其它情形。'),
+    mkBlock(2, '乾隆四十年（1770年）的北平，还有觊觎一词。'),
+    mkBlock(3, '王明任某大学校长，文章仍用「又快又好发展」。'),
+  ]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, packs, { asOf: '2026-01-20', effectiveNow: '2026-01-20', claims: [] })
+  assertInvariants(bm, r)
+  assert.equal(r.dataAsOf, '2026-01-15')
+  assert.equal(r.staleAtReview, false)
+  assert.ok(r.findings.some((f) => f.packId === 'M-K2'))
+  assert.ok(r.findings.some((f) => f.packId === 'M-K3'))
+  assert.ok(r.findings.some((f) => f.packId === 'M-K1'))
+  assert.ok(r.findings.some((f) => f.ruleId === 'KB-MK1-DEFINITION' && f.old === '觊觎'))
+  assert.ok(r.findings.some((f) => f.ruleId === 'KB-MK1-ERA' && f.ruleTag === 'era_mismatch'))
+  // 确定性（两次 JSON 相同）
+  assert.equal(JSON.stringify(checkKb(bm, packs, { asOf: '2026-01-20', effectiveNow: '2026-01-20', claims: [] })), JSON.stringify(r))
 })
