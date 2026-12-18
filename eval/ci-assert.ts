@@ -13,6 +13,9 @@
  *   no-network-in-runtime src/ 下不 import 任何网络客户端库（node:http 仅允许出现在 tools/ 与 src/viewer/server.ts）。
  *   rules-have-tests     16 条 R-* 规则在 tests/rules.test.ts 中都有提及；13 条 F-* 都在 src/mechanical/rules/index.ts 的 FORMAT_RULE_MAP 里。
  *   contracts-frozen     src/contracts.ts 仍导出 SCHEMA_VERSION === 'bookreview/1.7'。
+ *   no-hardcoded-colors   src/report/ 与 src/viewer/ 的**组件层**不得硬编码颜色（`#rgb` / `#rrggbb` / `rgb()` /
+ *                        `rgba()` / `hsl()` / `hsla()`）——唯一例外是 src/report/tokens.ts（token 唯一来源）
+ *                        里的 `#fff` / `#000`。来源：MIT 仓库 lcviovoiv-bot/deepreview 的 UI-GOOGLE-STYLE-DESIGN §9。
  *   replay-check-independent  eval/replay-check.ts（有效视图的独立第二实现）去注释后不得 import src/store/* 或 src/fuse/*
  *                        ——否则「独立复核」退化为与被复核方共享实现，§9.3「独立第二实现」不成立。
  *
@@ -208,6 +211,28 @@ export function runCiAssert(): CiCheck[] {
       hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
     }
     checks.push({ id: 'contracts-frozen', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- no-hardcoded-colors（组件层 0 处硬编码色；token 唯一来源 src/report/tokens.ts）
+  {
+    const files = tsFiles.filter((f) => {
+      const r = rel(f)
+      return (r.startsWith('src/report/') || r.startsWith('src/viewer/')) && r !== 'src/report/tokens.ts'
+    })
+    const hits: string[] = []
+    for (const f of files) {
+      const code = stripComments(readFileSync(f, 'utf8'))
+      // 去掉字符串里的 xmlns / 命名空间 URL（不是颜色）
+      const lines = code.split('\n')
+      lines.forEach((line, i) => {
+        const m = /#[0-9a-fA-F]{3,8}\b|rgba?\s*\([^)]*\)|hsla?\s*\([^)]*\)/.exec(line)
+        if (!m) return
+        // 允许：注释掉的示例、纯数字 ID（如 w:id="1"）、CSS 里的 `#` 选择器
+        if (/^\s*\*/.test(line)) return
+        hits.push(`${rel(f)}:${i + 1}: 硬编码颜色 ${m[0]}`)
+      })
+    }
+    checks.push({ id: 'no-hardcoded-colors', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
   }
 
   // ---- replay-check-independent（rev-b4c 缺陷 2：独立第二实现需自动化守卫）

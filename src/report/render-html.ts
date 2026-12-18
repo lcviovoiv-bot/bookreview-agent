@@ -16,6 +16,9 @@
 import type { ReviewDocument, EffectiveDocument } from '../contracts.ts'
 import type { ReportContext } from './types.ts'
 import { renderReport } from './render-md.ts'
+import { BASE_CSS, DESIGN_TOKENS_CSS, SEVERITY_CSS, severityBadgeHtml } from './tokens.ts'
+import { AUTHOR_SEVERITY_LABEL, EDITOR_SEVERITY_LABEL } from './labels.ts'
+import type { Severity } from '../contracts.ts'
 
 // ---------------------------------------------------------------- HTML 转义
 
@@ -52,6 +55,26 @@ function slugFor(headingText: string, used: Map<string, number>): string {
 }
 
 interface TocEntry { level: number; id: string; text: string }
+
+// ---------------------------------------------------------------- 严重度单元格（色 + 形状 + 标签）
+
+/**
+ * 「级别」列的单元格文本 → 三重编码徽标。
+ * 文本形如「必须改 · 阻断」/「建议修改」等（来自 labels.ts）；按已知编辑语反查 severity，
+ * 认不出就原样输出纯文本（不猜、不丢信息）。
+ */
+const SEVERITY_BY_LABEL: ReadonlyMap<string, Severity> = new Map<string, Severity>([
+  ...Object.entries(EDITOR_SEVERITY_LABEL).map(([k, v]) => [v, k as Severity] as [string, Severity]),
+  ...Object.entries(AUTHOR_SEVERITY_LABEL).map(([k, v]) => [v, k as Severity] as [string, Severity]),
+])
+
+function severityCell(text: string): string {
+  const raw = text.trim()
+  if (raw.length === 0) return ''
+  const sev = SEVERITY_BY_LABEL.get(raw)
+  if (!sev) return inline(raw)
+  return severityBadgeHtml(sev, escapeHtml(raw))
+}
 
 // ---------------------------------------------------------------- markdown → html
 
@@ -108,7 +131,7 @@ export function markdownToHtml(markdown: string): MdToHtmlResult {
       continue
     }
 
-    // 表格
+    // 表格（「级别」列升级为严重度三重编码徽标：色 + 形状 + 标签）
     if (ln.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       const headers = splitRow(ln)
       i += 2
@@ -117,11 +140,12 @@ export function markdownToHtml(markdown: string): MdToHtmlResult {
         rows.push(splitRow(lines[i]))
         i += 1
       }
+      const sevCols = headers.map((h, k) => (h.trim() === '级别' ? k : -1)).filter(k => k >= 0)
       out.push('<div class="table-wrap"><table>')
       out.push('<thead><tr>' + headers.map(h => `<th>${inline(h)}</th>`).join('') + '</tr></thead>')
       out.push('<tbody>')
       for (const r of rows) {
-        out.push('<tr>' + r.map(c => `<td>${inline(c)}</td>`).join('') + '</tr>')
+        out.push('<tr>' + r.map((c, k) => (sevCols.includes(k) ? `<td>${severityCell(c)}</td>` : `<td>${inline(c)}</td>`)).join('') + '</tr>')
       }
       out.push('</tbody></table></div>')
       continue
@@ -180,29 +204,24 @@ export function markdownToHtml(markdown: string): MdToHtmlResult {
 // ---------------------------------------------------------------- 样式
 
 const CSS = [
-  ':root{--fg:#1f2328;--muted:#57606a;--bd:#d0d7de;--bg:#fff;--accent:#0b5cad;--soft:#f6f8fa}',
-  '*{box-sizing:border-box}',
-  'body{margin:0;font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--fg);background:var(--bg)}',
-  '.layout{display:flex;gap:24px;max-width:1280px;margin:0 auto;padding:24px}',
-  'nav.toc{position:sticky;top:16px;align-self:flex-start;flex:0 0 220px;max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--bd);border-radius:8px;padding:12px 14px;background:var(--soft);font-size:13px}',
-  'nav.toc h2{font-size:14px;margin:0 0 8px}',
+  DESIGN_TOKENS_CSS,
+  BASE_CSS,
+  SEVERITY_CSS,
+  '.layout{display:flex;gap:var(--sp-6);max-width:1280px;margin:0 auto;padding:var(--sp-6)}',
+  'nav.toc{position:sticky;top:var(--sp-4);align-self:flex-start;flex:0 0 220px;max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-3) 14px;background:var(--paper-3);font-size:var(--fs-13)}',
+  'nav.toc h2{font-size:var(--fs-14);margin:0 0 var(--sp-2);color:var(--ink-2);font-weight:var(--fw-medium)}',
   'nav.toc ul{list-style:none;margin:0;padding:0}',
   'nav.toc li{margin:2px 0}',
-  'nav.toc li.l3{padding-left:12px}',
+  'nav.toc li.l3{padding-left:var(--sp-3)}',
   'nav.toc a{color:var(--accent);text-decoration:none}',
-  'nav.toc a:hover{text-decoration:underline}',
+  'nav.toc a:hover{color:var(--accent-hover);text-decoration:underline}',
   'main{flex:1;min-width:0}',
-  'h1{font-size:26px;border-bottom:2px solid var(--bd);padding-bottom:8px}',
-  'h2{font-size:20px;margin-top:34px;border-bottom:1px solid var(--bd);padding-bottom:4px}',
-  'h3{font-size:17px;margin-top:24px}',
-  'h4{font-size:15px;margin-top:18px}',
-  'table{border-collapse:collapse;width:100%;font-size:13px}',
-  '.table-wrap{overflow-x:auto;margin:8px 0 14px}',
-  'th,td{border:1px solid var(--bd);padding:6px 8px;text-align:left;vertical-align:top}',
-  'th{background:var(--soft)}',
-  'code{font:13px ui-monospace,Menlo,Consolas,monospace;background:var(--soft);padding:1px 4px;border-radius:4px}',
-  'blockquote{margin:8px 0;padding:6px 12px;border-left:4px solid var(--accent);background:var(--soft);color:var(--muted)}',
-  'hr{border:0;border-top:1px solid var(--bd);margin:20px 0}',
+  'h1{font:var(--fw-medium) var(--fs-30)/1.3 var(--font-serif);border-bottom:2px solid var(--line);padding-bottom:var(--sp-2)}',
+  'h2{font:var(--fw-medium) var(--fs-22)/1.4 var(--font-serif);margin-top:var(--sp-8);border-bottom:1px solid var(--line);padding-bottom:var(--sp-1)}',
+  'h3{font-size:var(--fs-18);margin-top:var(--sp-6);font-weight:var(--fw-medium)}',
+  'h4{font-size:var(--fs-16);margin-top:var(--sp-5);font-weight:var(--fw-medium)}',
+  '.table-wrap{overflow-x:auto;margin:var(--sp-2) 0 14px}',
+  'blockquote{margin:var(--sp-2) 0;padding:6px var(--sp-3);border-left:4px solid var(--accent);background:var(--paper-3);color:var(--ink-2)}',
   'ol,ul{padding-left:22px}',
   '@media print{nav.toc{display:none}.layout{padding:0}}',
 ].join('\n')

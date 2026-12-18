@@ -13,6 +13,7 @@ import type { BookBlock, ReviewComment } from '../contracts.ts'
 import type { PaneBlock, ViewerState } from './state.ts'
 import { counts, paneBlocks, visibleComments, workLoc } from './state.ts'
 import { categoryLabel, editorLabel, editorOrigin, editorStateLabel, editorTriage } from '../report/labels.ts'
+import { BASE_CSS, DESIGN_TOKENS_CSS, SEVERITY_CSS, severityBadgeHtml } from '../report/tokens.ts'
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
 
@@ -103,7 +104,7 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
   const book = c.location?.book
   const chapter = state.bm.chapters.find(ch => ch.chapterId === book?.chapterId)
   const pos = `${chapter ? chapter.title : book?.chapterId ?? '未知章'} · ${book?.blockId ?? ''}`
-  const issue = `${editorTriage(c.triage)} · ${editorLabel(c.severity)} · ${categoryLabel(c.category)} · ${c.summary}`
+  const issue = c.summary
   const why = [c.bodyMarkdown ?? '', `依据：${basisText(c)}`, ...(c.evidence ?? []).map(e => `证据：${e.claim} ← ${e.support}`)].filter(Boolean).join('\n')
   const sug = c.suggestedEdit
     ? `建议：${c.suggestedEdit.kind} → ${c.suggestedEdit.text}`
@@ -112,6 +113,8 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
   return [
     `<div class="card" id="card-c-${esc(c.commentId)}" data-cid="c-${esc(c.commentId)}" data-chapter="${esc(book?.chapterId ?? '')}" data-triage="${esc(c.triage)}" data-sev="${esc(c.severity)}" data-cat="${esc(c.category)}" data-ix="${index}">`,
     `<div class="seg pos"><span class="no">${badge(index)}</span> 位置：${esc(pos)}</div>`,
+    // 严重度三重编码（色 + 形状 + 标签），与报告 HTML 同一套 token / CSS
+    `<div class="sev-line">${severityBadgeHtml(c.severity, esc(editorLabel(c.severity)))}<span class="state">${esc(editorTriage(c.triage))} · ${esc(categoryLabel(c.category))}</span></div>`,
     `<div class="seg issue">问题：${esc(issue)}</div>`,
     `<div class="seg why">原因与依据：${esc(why)}</div>`,
     `<div class="seg sug">${esc(sug)} <span class="state">${esc(editorStateLabel(c.editorState))} · ${esc(editorOrigin(c.origin))}</span>`,
@@ -152,21 +155,38 @@ function formatTabHtml(state: ViewerState): string {
   return `<div class="fmt">${rows}</div>`
 }
 
-const STYLE = `*{box-sizing:border-box}body{margin:0;font:14px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#222}
-header{padding:8px 12px;border-bottom:1px solid #ccc;background:#fafafa;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-select,button{font:inherit;padding:2px 8px}.tabs button.on{font-weight:700;border-bottom:2px solid #333}
-main{display:flex;height:calc(100vh - 60px)}#left{flex:1 1 60%;overflow:auto;padding:12px;border-right:1px solid #ccc}
-#right{flex:1 1 40%;overflow:auto;padding:12px}.blk{margin:6px 0;padding:4px;border:1px solid transparent}
-.blk:focus{border-color:#99c}.hd{font-weight:700}.h1{font-size:20px}.h2{font-size:18px}.h3{font-size:16px}
-.tbl{background:#f6f6f6;padding:6px;white-space:pre-wrap;font-family:ui-monospace,monospace}.small{font-size:12px;color:#555}
-mark{background:#ffe066;cursor:pointer}mark.st-adopted{background:#c8f7c5}mark.st-dismissed{background:#eee;color:#777}
-mark.st-edited{background:#c8f7c5;outline:1px dashed #6c6}mark.st-risk{background:#fff3cd;outline:1px dashed #e67e22}
-mark.st-stale{background:#ddd;color:#999;text-decoration:line-through}mark.on{outline:2px solid #e74c3c}
-sup.ix{font-size:11px;color:#c0392b}
-.card{border:1px solid #ddd;border-radius:4px;padding:8px;margin:8px 0}.card.on{border-color:#e74c3c;box-shadow:0 0 4px #e74c3c88}
-.seg{margin:2px 0}.seg.why{white-space:pre-wrap;color:#444}.state{color:#888;font-size:12px}
-.btn[disabled]{color:#aaa;cursor:not-allowed}.empty{padding:16px;color:#666}.fgroup{padding:6px;border-bottom:1px solid #eee}
-.fcount{margin:0 12px;color:#555}#notice{position:fixed;bottom:8px;left:8px;background:#333;color:#fff;padding:6px 10px;border-radius:4px;display:none}`
+const STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
+ header{padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--line);background:var(--paper-3);display:flex;gap:var(--sp-3);align-items:center;flex-wrap:wrap}
+ .title{font:var(--fw-medium) var(--fs-16)/1.4 var(--font-serif)}
+ .counts,.note{font-size:var(--fs-12);color:var(--ink-3)}
+ select,button{font:inherit;padding:2px var(--sp-2);border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--paper);color:var(--ink)}
+ .tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent}
+ .tabs button.on{font-weight:var(--fw-medium);border-bottom-color:var(--accent);color:var(--accent)}
+ main{display:flex;height:calc(100vh - 60px)}
+ #left{flex:1 1 60%;overflow:auto;padding:var(--sp-3);border-right:1px solid var(--line)}
+ #right{flex:1 1 40%;overflow:auto;padding:var(--sp-3)}
+ .blk{margin:6px 0;padding:var(--sp-1);border:1px solid transparent;border-radius:var(--r-xs)}
+ .blk:focus{border-color:var(--accent);box-shadow:var(--focus-ring)}
+ .hd{font-weight:var(--fw-medium)}.h1{font-size:var(--fs-18)}.h2{font-size:var(--fs-16)}.h3{font-size:var(--fs-14)}
+ .tbl{background:var(--paper-3);padding:6px;white-space:pre-wrap;font-family:var(--font-mono)}
+ .small{font-size:var(--fs-12);color:var(--ink-3)}
+ mark{background:var(--mark-open);cursor:pointer}
+ mark.st-adopted{background:var(--mark-adopted)}
+ mark.st-dismissed{background:var(--mark-dismissed);color:var(--mark-dismissed-ink)}
+ mark.st-edited{background:var(--mark-edited);outline:1px dashed var(--mark-edited-line)}
+ mark.st-risk{background:var(--mark-risk);outline:1px dashed var(--mark-risk-line)}
+ mark.st-stale{background:var(--mark-stale);color:var(--mark-stale-ink);text-decoration:line-through}
+ mark.on{outline:2px solid var(--mark-on)}
+ sup.ix{font-size:var(--fs-11);color:var(--mark-ix)}
+ .card{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-2);margin:var(--sp-2) 0;background:var(--paper-2)}
+ .card.on{border-color:var(--accent);box-shadow:var(--sh-pop)}
+ .seg{margin:2px 0}.seg.why{white-space:pre-wrap;color:var(--ink-2)}.state{color:var(--ink-3);font-size:var(--fs-12)}
+ .sev-line{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap;margin:var(--sp-1) 0}
+ .btn[disabled]{color:var(--ink-4);border-color:var(--line);cursor:not-allowed}
+ .empty{padding:var(--sp-4);color:var(--ink-3)}
+ .fgroup{padding:6px;border-bottom:1px solid var(--line-2)}
+ .fcount{margin:0 var(--sp-3);color:var(--ink-3)}
+ #notice{position:fixed;bottom:var(--sp-2);left:var(--sp-2);background:var(--ink);color:var(--paper);padding:6px 10px;border-radius:var(--r-sm);display:none}`
 
 const SCRIPT = `var DATA=JSON.parse(document.getElementById('cua-data').textContent);
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);location.reload()}).catch(function(e){notice(String(e))})}
