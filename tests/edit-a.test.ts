@@ -63,6 +63,20 @@ function makeDocxWith(path: string, paragraphs: string[]): void {
   writeFileSync(path, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
 }
 
+/** 给定 w:body 内部 XML，造一个最小 docx（只含 document.xml + 关系 + 内容类型）。 */
+function makeDocxWithBody(path: string, bodyXml: string): void {
+  const parts: [string, string][] = [
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document ${W_NS}><w:body>${bodyXml}</w:body></w:document>`],
+    ['word/_rels/document.xml.rels', RELS],
+  ]
+  writeFileSync(path, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
+}
+
 const src = join(tmp, 'source.docx')
 makeDocx(src)
 const srcSha = createHash('sha256').update(readFileSync(src)).digest('hex')
@@ -232,6 +246,44 @@ test('改动区间劈开代理对：跳过并记 problem，产物无 U+FFFD（re
   const texts = [...doc.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map(m => m[1]).join('')
   assert.equal(texts.includes('\uFFFD'), false, '不得出现替换字符')
   assert.equal(texts, 'A\u{1F600}b')
+})
+
+test('未处理区：落在已有修订区 / 域代码的改动默认跳过并列入 unprocessed，不产出嵌套 w:ins / w:del（§8 写回约束）', () => {
+  // 段 0：前半普通 run + 后半在 w:ins 里（他人修订）
+  const srcRev = join(tmp, 'rev.docx')
+  makeDocxWithBody(srcRev, '<w:p><w:r><w:t>他说"甲"。</w:t></w:r><w:ins w:id="1" w:author="x" w:date="2026-01-01T00:00:00Z"><w:r><w:t>已修订"乙"。</w:t></w:r></w:ins></w:p>')
+
+  const out = outPath()
+  const r = exportTrackedDocx({
+    sourcePath: srcRev, outPath: out,
+    changes: [
+      { commentId: 'ok', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“', docxParagraph: 0 },      // 普通 run → 应用
+      { commentId: 'skip', blockId: 'b1', charStart: 9, charEnd: 10, old: '"', new: '“', docxParagraph: 0 },    // w:ins 内 → 跳过
+    ],
+  })
+  assert.equal(r.ok, true, '未处理区不算失败')
+  assert.equal(r.applied, 1)
+  assert.deepEqual(r.appliedIndexes, [0], '账本只记写入的那条')
+  assert.deepEqual(r.unprocessed, [{ index: 1, blockId: 'b1', reason: '已有修订区 / 域代码容器（w:ins / w:del / w:moveFrom / w:moveTo）' }])
+  const doc = docXmlOf(out)
+  assert.equal(count(doc, '<w:ins '), 2, '原稿 1 个 w:ins + 本次 1 个（无嵌套）')
+  assert.equal(count(doc, '<w:del '), 1)
+  assert.equal(count(doc, '<w:ins w:id="1"'), 1, '他人修订原样保留')
+  assert.match(doc, /<w:ins w:id="1" w:author="x"[^>]*><w:r><w:t>已修订"乙"。<\/w:t><\/w:r><\/w:ins>/, '他人修订原样保留、文本未被改写')
+})
+
+test('未处理区：域代码（w:fldSimple）内的文本不改', () => {
+  const srcFld = join(tmp, 'fld.docx')
+  makeDocxWithBody(srcFld, '<w:p><w:r><w:t>日期：</w:t></w:r><w:fldSimple w:instr="DATE"><w:r><w:t>2026.12.18</w:t></w:r></w:fldSimple></w:p>')
+
+  const out = outPath()
+  const r = exportTrackedDocx({ sourcePath: srcFld, outPath: out, changes: [{ commentId: 'c1', blockId: 'b1', charStart: 3, charEnd: 13, old: '2026.12.18', new: '2026年12月18日', docxParagraph: 0 }] })
+  assert.equal(r.ok, true)
+  assert.equal(r.applied, 0)
+  assert.deepEqual(r.appliedIndexes, [])
+  assert.equal(r.unprocessed?.length, 1)
+  assert.match(r.unprocessed![0]!.reason, /fldSimple/)
+  assert.equal(docXmlOf(out), docXmlOf(srcFld), '产物逐字节不变')
 })
 
 test('new 为空串（纯删）：只有 del，没有 ins', () => {

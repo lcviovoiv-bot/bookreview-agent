@@ -236,7 +236,9 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     switch (path) {
       case '/api/action': {
         if (typeof body.action !== 'string' || !body.action) throw bad('ACTION_INVALID', 'action 必填')
-        const { rec, effective } = applyInput(actionInputFrom(body))
+        // edit 动作必须走 /api/edit 的同一套校验（块原文比对 + 服务端补算 offsetsAfter），
+        // 否则通用端点会绕过它、把锚点写歪（rev-b5d 缺陷 2）。
+        const { rec, effective } = applyInput(body.action === 'edit' ? editInputFrom(body) : actionInputFrom(body))
         sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
         return
       }

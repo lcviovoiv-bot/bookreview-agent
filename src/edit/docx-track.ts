@@ -16,6 +16,8 @@
  *  - **同段同 run 的多条改动**：一趟里只能切分一条（span 会重叠），其余**不放弃**，而是在更新后的 XML 上
  *    下一趟重试（偏移按同段已应用编辑的长度差累计平移）；每条改动恒 1 del + 1 ins。趟数上限 = 条目数 + 2。
  *  - **代理对保护**：区间边界落在高低代理之间 → 记 problem 并跳过（宁可不改，不产出孤立代理）。
+ *  - **未处理区**（方案 §8）：落在已有修订区（w:ins / w:del / w:moveFrom / w:moveTo）、域代码（w:fldSimple /
+ *    w:instrText / w:fldChar）的改动**默认跳过**，记 problem 并进 `unprocessed` 清单（不写、不记账）。
  *  - 返回 `appliedIndexes`（实际写入的 changes 下标）：调用方**必须按它逐条记账**，保证账本与成稿一致。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -39,6 +41,11 @@ export interface TrackedExportResult {
   ok: boolean
   applied: number
   problems: string[]
+  /**
+   * 「未处理区」清单（方案 §8 写回约束）：落在文本框 / 域代码 / 已有修订区的改动，逐条列 `{index, blockId, reason}`。
+   * 这些条目**未写入成稿**，调用方不得记入账本。
+   */
+  unprocessed?: { index: number; blockId: string; reason: string }[]
   /**
    * 实际写入成稿的 `input.changes` 下标（升序）。**账本必须按它逐条记**，否则 changes.jsonl 会出现
    * 成稿里不存在的改动（rev-b5fc D1）。缺省（老调用方未读）时退化为 `applied` 计数。
@@ -130,10 +137,20 @@ function hasAncestorLocal(els: El[], j: number, stop: number, locals: string[]):
 
 // ------------------------------------------------------------------ 段落 / 文本 run
 
-interface Seg { tIdx: number; rIdx: number; text: string; pStart: number; pEnd: number }
-interface Para { start: number; end: number; text: string; segs: Seg[] }
+interface Seg { tIdx: number; rIdx: number; text: string; pStart: number; pEnd: number; protected: boolean; why: string }
+interface Para { start: number; end: number; text: string; segs: Seg[]; hasField: boolean }
 
-/** 文档序的 w:p（深度优先，含表内与文本框内的 w:p —— 与 src/doc/docx.ts 的 docxParagraph 口径一致）。 */
+/** 已有修订容器 / 域代码容器：落在其中的文本**不得再写**（会产出嵌套 w:ins / w:del）。 */
+const PROTECTED_ANCESTORS = ['ins', 'del', 'moveFrom', 'moveTo', 'fldSimple']
+
+/**
+ * 文档序的 w:p（深度优先，含表内与文本框内的 w:p —— 与 src/doc/docx.ts 的 docxParagraph 口径一致）。
+ *
+ * 文本口径不变（w:t 拼接），但每个 seg 记 `protected`：
+ *   · 祖先链上有 w:ins / w:del / w:moveFrom / w:moveTo / w:fldSimple → 已有修订区 / 域代码容器；
+ *   · 段落内出现 w:instrText / w:fldChar（复杂域）→ 整段 `hasField`（与 docx.ts 的 excluded:'field' 同口径）。
+ * 方案 §8「写回约束」：文本框 / 域代码 / 已有修订区**默认跳过并列入「未处理区」清单**。
+ */
 function collectParagraphs(xml: string, els: El[]): Para[] {
   const out: Para[] = []
   for (let i = 0; i < els.length; i++) {
@@ -141,17 +158,22 @@ function collectParagraphs(xml: string, els: El[]): Para[] {
     if (p.local !== 'p') continue
     const segs: Seg[] = []
     let text = ''
+    let hasField = false
     for (let j = i + 1; j < els.length && els[j]!.start < p.end; j++) {
       const t = els[j]!
+      if (t.local === 'instrText' || t.local === 'fldChar') hasField = true
       if (t.local !== 't' || t.parent < 0) continue
       const par = els[t.parent]!
       if (par.local !== 'r' || par.prefix !== t.prefix) continue
       if (hasAncestorLocal(els, j, i, ['txbxContent', 'p', 'tbl'])) continue
       const s = decodeXmlEntities(xml.slice(t.innerStart, t.innerEnd))
-      segs.push({ tIdx: j, rIdx: t.parent, text: s, pStart: text.length, pEnd: text.length + s.length })
+      const isProtected = hasAncestorLocal(els, j, i, PROTECTED_ANCESTORS)
+      // 区分未处理原因：域代码（fldSimple）与已有修订区（ins / del / moveFrom / moveTo）
+      const why = !isProtected ? '' : hasAncestorLocal(els, j, i, ['fldSimple']) ? 'w:fldSimple' : 'w:ins / w:del / w:moveFrom / w:moveTo'
+      segs.push({ tIdx: j, rIdx: t.parent, text: s, pStart: text.length, pEnd: text.length + s.length, protected: isProtected, why })
       text += s
     }
-    out.push({ start: p.start, end: p.end, text, segs })
+    out.push({ start: p.start, end: p.end, text, segs, hasField })
   }
   return out
 }
@@ -296,6 +318,7 @@ export function exportTrackedDocx(input: {
   let expIns = 0
   let expDel = 0
   const appliedIdx: number[] = []
+  const unprocessed: { index: number; blockId: string; reason: string }[] = []
   /** 已应用编辑（原始偏移 + 长度差），用于给被推迟的改动重算偏移 */
   const appliedEdits: { pi: number; cs: number; ce: number; delta: number }[] = []
 
@@ -353,6 +376,16 @@ export function exportTrackedDocx(input: {
         if (para.segs.some(s => claimed.has(s.rIdx) && touches(s))) {
           if (lastPass) bad('与同段前一条改动落在同一 run')
           else defer()
+          continue
+        }
+        // 未处理区（方案 §8）：已有修订区 / 域代码 / 文本框里的文本不得再写（会产出嵌套 w:ins / w:del）。
+        // 跳过并列入 unprocessed，账本不记。
+        const protHit = para.segs.find((s) => s.protected && (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a))
+        if (para.hasField || protHit !== undefined) {
+          // **默认跳过不算失败**：只进 unprocessed 清单（调用方按未处理区披露、计入 skipped），不进 problems，
+          // 否则一份含他人修订或域代码的原稿会让整批导出 ok:false。
+          const reason = para.hasField ? '域代码（w:instrText / w:fldChar）' : `已有修订区 / 域代码容器（${protHit!.why}）`
+          unprocessed.push({ index: w.i, blockId: c.blockId, reason })
           continue
         }
         // 代理对保护（rev-b5fd 缺陷 4）：区间边界落在高低代理之间 → 切出的 XML 会含孤立代理（写盘变 U+FFFD）。
@@ -430,7 +463,7 @@ export function exportTrackedDocx(input: {
     problems.push(`自检失败：${e instanceof Error ? e.message : String(e)}`)
   }
 
-  return { ok: problems.length === 0, applied, problems, appliedIndexes: appliedIdx.slice().sort((a, b) => a - b) }
+  return { ok: problems.length === 0, applied, problems, unprocessed, appliedIndexes: appliedIdx.slice().sort((a, b) => a - b) }
 }
 
 // ------------------------------------------------------------------ 保真统计（供 fidelity.ts）

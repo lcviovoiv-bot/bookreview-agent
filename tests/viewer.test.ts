@@ -307,6 +307,41 @@ test('POST /api/edit（无 offsetsAfter）→ 服务端补算；文本不符 →
   }
 })
 
+test('POST /api/action 传 action=edit → 走 /api/edit 的同一套校验（不得绕过；rev-b5d 缺陷 2）', async () => {
+  const dir = makeOutDir()
+  const srv = await createViewerServer({ outDir: dir })
+  try {
+    // before.text 与块原文不符 → 必须 400 EDIT_MISMATCH（修复前通用端点直接 200 落盘）
+    const bad = await post(srv, '/api/action', {
+      action: 'edit',
+      anchor: { blockId: 'ch01.b001', charStart: 0, charEnd: 0, quoteSelector: { exact: '', prefix: '', suffix: '' } },
+      before: { blockId: 'ch01.b001', charStart: 0, charEnd: 2, text: '错误' },
+      after: { blockId: 'ch01.b001', charStart: 0, charEnd: 2, text: '错误' },
+    })
+    assert.equal(bad.status, 400, JSON.stringify(bad.json))
+    assert.equal(bad.json.error.code, 'EDIT_MISMATCH')
+
+    // 合法 edit 走通用端点 → 服务端同样补算 offsetsAfter（同块其它条目锚点平移）
+    const ok = await post(srv, '/api/action', {
+      action: 'edit',
+      anchor: { blockId: 'ch01.b001', charStart: 0, charEnd: 0, quoteSelector: { exact: '', prefix: '', suffix: '这一句' } },
+      before: { blockId: 'ch01.b001', charStart: 0, charEnd: 0, text: '' },
+      after: { blockId: 'ch01.b001', charStart: 0, charEnd: 2, text: '新增' },
+    })
+    assert.equal(ok.status, 200, JSON.stringify(ok.json))
+    const late = find(ok.json.effective, 'c-late')
+    assert.deepEqual(late.location.work, { blockId: 'ch01.b001', charStart: 16, charEnd: 18 }, 'offsetsAfter 由服务端补算')
+
+    // 缺 before/after → 400 ACTION_INVALID（不落盘）
+    const n = (await get(srv, '/api/state')).json.actions.length
+    const missing = await post(srv, '/api/action', { action: 'edit', anchor: { blockId: 'ch01.b001' } })
+    assert.equal(missing.status, 400)
+    assert.equal((await get(srv, '/api/state')).json.actions.length, n, '干跑失败不污染 actions.jsonl')
+  } finally {
+    await srv.close()
+  }
+})
+
 test('review.json sha256 全程不变；重启后状态一致', async () => {
   const dir = makeOutDir()
   const before = sha(join(dir, 'review.json'))

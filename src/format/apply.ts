@@ -343,6 +343,15 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
       })
       exported = true
       exportProblems = r.problems ?? []
+      // 未处理区（§8：文本框 / 域代码 / 已有修订区）：不算失败，逐条记入 skipped 供披露，不写账本。
+      const unproc = new Map<number, string>()
+      for (const u of r.unprocessed ?? []) unproc.set(u.index, u.reason)
+      for (let i = 0; i < toApply.length; i++) {
+        const why = unproc.get(i)
+        if (why === undefined) continue
+        const it = toApply[i]!.item
+        problems.push(`${it.fmtId} ${it.ruleId} ${it.blockId}[${it.charStart},${it.charEnd})：落在${why}，按 §8 写回约束默认跳过（列入未处理区，不写账本）`)
+      }
       // 账本 == 成稿：只记实际写入的条目。appliedIndexes 缺失（老实现）时退回「条数相等才全记」。
       if (Array.isArray(r.appliedIndexes)) {
         appliedIdx = r.appliedIndexes.filter((i) => Number.isInteger(i) && i >= 0 && i < toApply.length)
@@ -356,11 +365,14 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
       if (written !== toApply.length) {
         const done = new Set(appliedIdx)
         for (let i = 0; i < toApply.length; i++) {
-          if (done.has(i)) continue
+          if (done.has(i) || unproc.has(i)) continue   // 未处理区已在上面披露，不重复报「未能写入」
           const it = toApply[i]!.item
           exportProblems.push(`${it.fmtId} ${it.ruleId} ${it.blockId}[${it.charStart},${it.charEnd})：未能写入成稿（见写回模块的 problems），本次不记账`)
         }
-        exportProblems.push(`导出条数 ${written} ≠ 计划应用条数 ${toApply.length}`)
+        // 全部差额都来自未处理区 → 不算失败（ok 仍可为 true）；否则报条数不符。
+        if (written + unproc.size !== toApply.length) {
+          exportProblems.push(`导出条数 ${written} ≠ 计划应用条数 ${toApply.length}`)
+        }
       }
     } else {
       const mod = await import('../edit/errata.ts')

@@ -35,6 +35,14 @@ export interface ExportFromActionsInput {
 }
 
 type TrackedChangeInput = Pick<ChangeRecord, 'commentId' | 'blockId' | 'charStart' | 'charEnd' | 'old' | 'new' | 'docxParagraph'>
+/** docx-track 的返回形状（只用到这几个字段；unprocessed = 未处理区清单）。 */
+interface TrackedExportLike {
+  ok: boolean
+  applied: number
+  problems: string[]
+  appliedIndexes?: number[]
+  unprocessed?: { index: number; blockId: string; reason: string }[]
+}
 type ErrataRow = { 位置: string; 原文: string; 建议: string; 依据: string; 级别: string }
 
 /** 被 undo 撤销的 actionId 集合（undo.targetActionId；同 batchId 的整批一并取消）。 */
@@ -270,7 +278,7 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
         outPath: string
         changes: TrackedChangeInput[]
         bm?: BookMap
-      }) => Promise<{ ok: boolean; applied: number; problems: string[]; appliedIndexes?: number[] }> | { ok: boolean; applied: number; problems: string[]; appliedIndexes?: number[] }
+      }) => Promise<TrackedExportLike> | TrackedExportLike
     }>('../edit/docx-track.ts')
     const outPath = join(outDir, `修订_${ts}.docx`)
     if (typeof mod?.exportTrackedDocx !== 'function') {
@@ -293,9 +301,17 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
         } else {
           const done = new Set(idx)
           written = changes.filter((_, i) => done.has(i))
+          // 未处理区（§8：文本框 / 域代码 / 已有修订区）不算失败：记入 skipped 供披露，不进 problems、不进账本。
+          const unproc = new Map<number, string>()
+          for (const u of r?.unprocessed ?? []) unproc.set(u.index, u.reason)
           for (let i = 0; i < changes.length; i++) {
             if (done.has(i)) continue
             const c = changes[i]!
+            const why = unproc.get(i)
+            if (why !== undefined) {
+              skipped.push({ commentId: c.commentId, reason: `unprocessed:${why}`, at: appliedAt, actionPolicy: 'auto' })
+              continue
+            }
             problems.push(`change#${i}（${c.commentId || c.changeId}，${c.blockId}[${c.charStart},${c.charEnd})）：未能写入修订稿，本次不记账`)
           }
         }

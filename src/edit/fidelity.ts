@@ -4,7 +4,9 @@
  * 口径（v1.7 §8「写回约束」）：
  *  - 段落数必须相等；
  *  - delta = after.chars - original.chars；changedDelta = Σ(new.length - old.length)，**只统计 changes**；
- *  - skipped 不计统计；skipped 里出现的 commentId 若同时在 changes 里 → problem（同一批既跳过又改，账不一致）；
+ *  - skipped 不计统计；skipped 里出现的 commentId 若同时在**系统替换通道**（channel ≠ 'human'）的 changes 里
+ *    → problem（同一批既跳过又改，账不一致）。人工手改通道（channel='human'）按设计可以与 skipped 共存：
+ *    「被手改的未确认 B 类」既进 changes（human）又进 skipped（未确认清单），不算账不一致（rev-b5d 缺陷 1）；
  *  - delta !== changedDelta → problem。
  *  - fidelityFromDocx：用 zipRead 读两边 word/document.xml，段落数 = w:p 起始标签数，
  *    字数 = 全部 w:t 文本（不含 w:delText）长度之和（删除后长度自然减少；w:ins 里的 w:t 计入）。
@@ -40,12 +42,13 @@ export function checkFidelity(
   if (original.paragraphs !== after.paragraphs) {
     problems.push(`段落数不一致：原稿 ${original.paragraphs} → 改后 ${after.paragraphs}`)
   }
-  const changedIds = new Set(changes.map(c => c.commentId))
+  // 只拿系统替换通道（auto / confirm）比对：human 通道与 skipped 共存是设计行为
+  const changedIds = new Set(changes.filter(c => c.channel !== 'human').map(c => c.commentId))
   const seen = new Set<string>()
   for (const s of skipped) {
     if (changedIds.has(s.commentId) && !seen.has(s.commentId)) {
       seen.add(s.commentId)
-      problems.push(`commentId ${s.commentId} 同时出现在 changes 与 skipped 中`)
+      problems.push(`commentId ${s.commentId} 同时出现在 changes（系统替换通道）与 skipped 中`)
     }
   }
   const delta = after.chars - original.chars
