@@ -573,17 +573,24 @@ test('crosschapter: 取值一致不报；ledger 为空 / 未传不报不抛', ()
 test('coverage-mech: scannedBlocks / totalBlocks / scannedRatio / errors；100% 块扫描', () => {
   const bm = mkBook([{ text: '甲。' }, { text: '乙。' }, { text: '丙。', excluded: 'quote' }])
   const cov = runMechanicalCoverage(bm, [], [])
-  assert.deepEqual(cov, { scannedBlocks: 3, totalBlocks: 3, scannedRatio: 1, errors: [] })
+  assert.deepEqual(cov, { scannedBlocks: 3, totalBlocks: 3, scannedRatio: 1, errors: [], failedCheckers: [] })
   assert.equal(coverageComplete(cov), true)
   const partial = runMechanicalCoverage(bm, [], [{ checkerId: 'refs', message: 'boom' }], ['ch01.b001', 'ch01.b002'])
   assert.equal(partial.scannedBlocks, 2)
   assert.equal(partial.totalBlocks, 3)
   assert.ok(Math.abs(partial.scannedRatio - 2 / 3) < 1e-12)
   assert.deepEqual(partial.errors, [{ checkerId: 'refs', message: 'boom' }])
+  assert.deepEqual(partial.failedCheckers, ['refs'])
   assert.equal(coverageComplete(partial), false)
+  // M6：即使 scannedBlocks == totalBlocks，只要有检查器抛错（errors 非空）→ 不算覆盖完成
+  const withError = runMechanicalCoverage(bm, [], [{ checkerId: 'numbering', message: 'x' }])
+  assert.equal(withError.scannedBlocks, 3)
+  assert.deepEqual(withError.failedCheckers, ['numbering'])
+  assert.equal(coverageComplete(withError), false)
   const empty = runMechanicalCoverage(mkBook([]), [], [])
   assert.equal(empty.totalBlocks, 0)
   assert.equal(empty.scannedRatio, 1)
+  assert.equal(coverageComplete(empty), true)
 })
 
 // ------------------------------------------------------------ runMechanical
@@ -666,7 +673,7 @@ test('runMechanical: 汇总多检查器结果（numbering + arithmetic + duplica
   assertFindingInvariants(bm, r.findings)
 })
 
-test('runMechanical: 单检查器抛错 → errors 记录且其它检查器仍运行（coverage 仍 100%）', () => {
+test('runMechanical: 单检查器抛错 → errors 记录且其它检查器仍运行；coverage 记 failedCheckers 且 coverageComplete=false', () => {
   const bm = mkBook([{ text: '3 加 5 等于 9。' }, { text: '他做为代表。' }])
   const r = runMechanical(bm, {
     overrides: {
@@ -683,6 +690,13 @@ test('runMechanical: 单检查器抛错 → errors 记录且其它检查器仍�
   assert.ok(r.findings.some((f) => f.ruleId === 'R-TYPO-PAIR'))
   assert.equal(r.coverage.scannedBlocks, r.coverage.totalBlocks)
   assert.equal(r.coverage.errors.length, 1)
+  // M6：failedCheckers 记下抛错的检查器；有失败就不算覆盖完成（本次运行标「未完成」）
+  assert.deepEqual((r.coverage as { failedCheckers?: string[] }).failedCheckers, ['numbering'])
+  assert.equal(coverageComplete(r.coverage), false)
+  // 无错误时 failedCheckers 为空、coverageComplete 为 true
+  const okRun = runMechanical(bm)
+  assert.deepEqual((okRun.coverage as { failedCheckers?: string[] }).failedCheckers, [])
+  assert.equal(coverageComplete(okRun.coverage), true)
   // refs 抛错 → citationAudit 兜底为空、errors 记录，其余照常
   const r2 = runMechanical(bm, {
     overrides: {
@@ -695,6 +709,8 @@ test('runMechanical: 单检查器抛错 → errors 记录且其它检查器仍�
   assert.equal(r2.errors[0]!.checkerId, 'refs')
   assert.deepEqual(r2.citationAudit, { entries: [], citedIds: [], missingRefs: [], uncited: [], duplicates: [], selfCitationRatio: 0, selfCitationFlag: false })
   assert.ok(r2.findings.some((f) => f.ruleId === 'C-ARITHMETIC'))
+  assert.deepEqual((r2.coverage as { failedCheckers?: string[] }).failedCheckers, ['refs'])
+  assert.equal(coverageComplete(r2.coverage), false)
 })
 
 test('runMechanical: 确定性——同输入两次运行 JSON 逐字节相同', () => {
@@ -756,4 +772,227 @@ test('checkNumberingAll: 返回 C-NUMBERING 与 C-CROSSREF 两类 finding（合�
   const out = checkNumberingAll(bm)
   assert.ok(out.some((f) => f.ruleId === 'C-NUMBERING'))
   assert.ok(out.some((f) => f.ruleId === 'C-CROSSREF'))
+})
+
+// ============================================================ 复验回归（rev-b2-02 FAIL 缺陷 D1/D2/M1–M7 + 性能）
+
+test('D1: 三级数字标题（1.1.1 / 1.1.2）按「同父」分组检查，互相不判重复；「见 1.1.1 节」不判落空', () => {
+  const bm = mkBook([
+    { text: '第一章 绪论', type: 'heading', headingLevel: 1 },
+    { text: '1.1 研究背景', type: 'heading', headingLevel: 2 },
+    { text: '1.1.1 国内研究现状', type: 'heading', headingLevel: 3 },
+    { text: '1.1.2 国外研究现状', type: 'heading', headingLevel: 3 },
+    { text: '1.2 研究意义', type: 'heading', headingLevel: 2 },
+    { text: '1.2.1 主要内容', type: 'heading', headingLevel: 3 },
+    { text: '1.3 研究方法', type: 'heading', headingLevel: 2 },
+    { text: '如 1.1.1 节所述，另见 1.1.2 节与 1.2.1 节。' },
+  ])
+  assert.deepEqual(checkNumbering(bm), []) // 0 条误报
+  assert.deepEqual(checkCrossrefs(bm), []) // 1.1.1 节 是存在的目标
+})
+
+test('D1 正例: 三级号跳号（1.1.1 → 1.1.3）报 C-NUMBERING；不同父的三级号（1.1.1 后 1.2.1）不互比', () => {
+  const bm = mkBook([
+    { text: '第一章 绪论', type: 'heading', headingLevel: 1 },
+    { text: '1.1 研究背景', type: 'heading', headingLevel: 2 },
+    { text: '1.1.1 国内研究现状', type: 'heading', headingLevel: 3 },
+    { text: '1.1.3 国外研究现状', type: 'heading', headingLevel: 3 },
+  ])
+  const out = checkNumbering(bm)
+  assert.equal(out.length, 1)
+  assert.equal(out[0]!.old, '1.1.3')
+  assert.equal(out[0]!.detail?.depth, 3)
+  assert.equal(out[0]!.detail?.parent, '1.1')
+  assert.ok(out[0]!.message.includes('1.1.2'))
+  assertFindingInvariants(bm, out)
+
+  // 1.2.1 在 1.1.1 / 1.1.2 之后出现：不同父 → 各自从 1 起，不报
+  const ok = mkBook([
+    { text: '第一章 绪论', type: 'heading', headingLevel: 1 },
+    { text: '1.1 研究背景', type: 'heading', headingLevel: 2 },
+    { text: '1.1.1 国内研究现状', type: 'heading', headingLevel: 3 },
+    { text: '1.1.2 国外研究现状', type: 'heading', headingLevel: 3 },
+    { text: '1.2 研究意义', type: 'heading', headingLevel: 2 },
+    { text: '1.2.1 主要内容', type: 'heading', headingLevel: 3 },
+  ])
+  assert.deepEqual(checkNumbering(ok), [])
+})
+
+test('D1 正例: 「见 1.1.2 节」指向不存在的三级节号 → C-CROSSREF；「见 1.1.1 节」不报', () => {
+  const bm = mkBook([
+    { text: '第一章 绪论', type: 'heading', headingLevel: 1 },
+    { text: '1.1 研究背景', type: 'heading', headingLevel: 2 },
+    { text: '1.1.1 国内研究现状', type: 'heading', headingLevel: 3 },
+    { text: '见 1.1.2 节，又见 1.1.1 节。' },
+  ])
+  const out = checkCrossrefs(bm)
+  assert.equal(out.length, 1)
+  assert.equal(out[0]!.old, '见 1.1.2 节')
+  assert.ok(out[0]!.message.includes('1.1.2 节'))
+})
+
+test('D2: 「共计 3 项，一、…二、…三、…」（逗号列举）不误报；5 条 4 列举才报；量词不一致（12 章 vs 四部分）不报', () => {
+  const ok3 = mkBook([{ text: '本次评估共计 3 项，一、查全率；二、查准率；三、响应时间。' }])
+  assert.deepEqual(checkArithmetic(ok3), [])
+
+  const ok5 = mkBook([{ text: '本规定共计 5 条：一、总则；二、术语；三、格式；四、引用；五、附则。' }])
+  assert.deepEqual(checkArithmetic(ok5), [])
+
+  const unitMismatch = mkBook([{ text: '全书共计 12 章，分为四部分：一、总论；二、理论；三、技术；四、展望。' }])
+  assert.deepEqual(checkArithmetic(unitMismatch), [])
+
+  const bad = mkBook([{ text: '本规定共计 5 条，一、总则；二、术语；三、格式；四、附则。' }])
+  const hits = checkArithmetic(bad)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.severity, 'BLOCKER')
+  assert.ok(hits[0]!.old.includes('共计 5 条'))
+  assert.ok(hits[0]!.message.includes('4 项'))
+
+  // 顿号 / 括号列举也认首项
+  const paren = mkBook([{ text: '评估共计 3 项（一、查全率；二、查准率；三、响应时间）。' }])
+  assert.deepEqual(checkArithmetic(paren), [])
+  const dunhao = mkBook([{ text: '评估共计 3 项：一、查全率、二、查准率、三、响应时间。' }])
+  assert.deepEqual(checkArithmetic(dunhao), [])
+  // 不连号 / 只数到 2 的句子不判
+  const notSeq = mkBook([{ text: '评估共计 3 项，一、甲；三、乙。' }])
+  assert.deepEqual(checkArithmetic(notSeq), [])
+})
+
+test('M1: 短正文段「图 1-2 给出了三种类型的划分标准」不被当题注；「图 1-2 标题」/figure_caption 仍是题注', () => {
+  assert.equal(parseCaption({ text: '图 1-2 给出了三种类型的划分标准', type: 'paragraph' }), null)
+  assert.equal(parseCaption({ text: '表 1-2 给出了三种类型的划分标准', type: 'paragraph' }), null)
+  assert.equal(parseCaption({ text: '图 1-2 显示了各章的分布情况', type: 'paragraph' }), null)
+  const cap = parseCaption({ text: '图 1-2 三种类型的划分标准', type: 'paragraph' })
+  assert.equal(cap?.token, '图 1-2')
+  assert.equal(parseCaption({ text: '图 1-2：三种类型的划分标准', type: 'paragraph' })?.token, '图 1-2')
+  // figure_caption 块（解析器已判定是题注）即使尾随谓语也认
+  assert.equal(parseCaption({ text: '图 1-2 给出了三种类型的划分标准', type: 'figure_caption' })?.token, '图 1-2')
+})
+
+test('M2: 「见」无词边界不算参见（常见图 1-9 / 所见 图 1-9 / 据我们所见图 1-9）；真正的「见图 1-9」照报', () => {
+  const bm = mkBook([
+    { text: '图 1-1 示意', type: 'figure_caption' },
+    { text: '这种写法常见图 1-9 的样式，所见 图 1-9 并不相同，据我们所见图 1-9 也未必一致。' },
+  ])
+  assert.deepEqual(checkCrossrefs(bm), [])
+  const bm2 = mkBook([
+    { text: '图 1-1 示意', type: 'figure_caption' },
+    { text: '请见图 1-9 与（见图 1-8）。' },
+  ])
+  const hits = checkCrossrefs(bm2)
+  assert.deepEqual(hits.map((f) => f.old), ['见图 1-9', '见图 1-8'])
+})
+
+test('M3: 近似词只在紧贴数字时跳过整句——「3 加 5 等于 9，多数读者会认同」照报；「约 3」「10 余」「不足 5」不报', () => {
+  const bad = mkBook([{ text: '3 加 5 等于 9，多数读者会认同。' }])
+  const hits = checkArithmetic(bad)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.old, '3 加 5 等于 9')
+  assert.equal(hits[0]!.severity, 'BLOCKER')
+
+  for (const text of ['约有 3 加 5 等于 9 的说法。', '10 余 3 加 5 等于 9。', '不足 5 加 3 等于 9。', '3 加 5 等于 9 左右。', '将近 3 加 5 等于 9。']) {
+    assert.deepEqual(checkArithmetic(mkBook([{ text }])), [], text)
+  }
+})
+
+test('M4: 符号算式排除年份区间 / ISBN / 「第 N-M」编号语境；正常减法照报', () => {
+  for (const text of ['2019-2020 = 2 年间的情况。', 'ISBN 978-7-101 = 1 的条目。', '第 12-15 = 3 页。']) {
+    assert.deepEqual(checkArithmetic(mkBook([{ text }])), [], text)
+  }
+  const bad = mkBook([{ text: '9 - 3 = 5，算错了。' }])
+  const hits = checkArithmetic(bad)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.old, '9 - 3 = 5')
+  assert.deepEqual(checkArithmetic(mkBook([{ text: '10 - 3 = 7 是对的。' }])), [])
+  assert.deepEqual(checkArithmetic(mkBook([{ text: '2 × 3 = 6。' }])), [])
+})
+
+test('M5: duplicate 同一后出现块的多对命中聚合去重（同区间只留一条，取最早 a）；secondAnchor.exact === old', () => {
+  const shared = '地方文献的数字化整理需要统一著录规范，并在分类标引与主题标引之间建立稳定的联系，才能持续推进相关工作。这一段文字长度明显超过五十个字。'
+  assert.ok(shared.length >= 50)
+  const bm = mkBook([
+    { text: '甲段：' + shared },
+    { text: '乙段：' + shared },
+    { text: '丙段：' + shared },
+  ])
+  const out = checkDuplicate(bm)
+  const exact = out.filter((f) => f.detail?.kind === 'exact')
+  // b=ch01.b002 与 a=ch01.b001 一对；b=ch01.b003 对 a=b001/b002 两对同区间 → 只留一条（取最早 a=ch01.b001）
+  assert.equal(exact.length, 2, JSON.stringify(exact.map((f) => [f.blockId, f.secondAnchor?.blockId])))
+  for (const f of exact) {
+    assert.equal(f.secondAnchor?.exact, f.old) // bm 原文 slice，空白归一差异不再导致不等
+    assert.equal(f.secondAnchor?.blockId, 'ch01.b001')
+  }
+  assert.deepEqual(exact.map((f) => f.blockId), ['ch01.b002', 'ch01.b003'])
+})
+
+test('M5: 空白差异场景 secondAnchor.exact 取 bm 原文 slice（空白归一后匹配，exact 仍是原文）', () => {
+  const a = '甲'.repeat(5) + '地方文献的数字化整理需要统一著录规范并在分类标引与主题标引之间建立稳定的联系才能持续推进相关工作这一段文字长度明显超过五十个字' + '乙'.repeat(5)
+  const b = '丙'.repeat(5) + '地方文献的数字化整理需要统一著录规范 并在分类标引与主题标引之间建立稳定的联系 才能持续推进相关工作这一段文字长度明显超过五十个字' + '丁'.repeat(5)
+  const bm = mkBook([{ text: a }, { text: b }])
+  const out = checkDuplicate(bm).filter((f) => f.detail?.kind === 'exact')
+  assert.equal(out.length, 1)
+  const f = out[0]!
+  assert.equal(f.blockId, 'ch01.b002')
+  const sb = blockOf(bm, f.secondAnchor!.blockId)
+  assert.equal(f.secondAnchor!.exact, sb.text.slice(f.detail!.firstCharStart as number, f.detail!.firstCharEnd as number)) // 原文 slice
+  assert.equal(f.old, b.slice(f.charStart, f.charEnd))
+  assert.notEqual(f.secondAnchor!.exact, f.old) // 原文空白不同 → 两者可不同，但都合法
+  assert.equal(f.detail?.rawEquals, false)
+})
+
+test('M7: 数学区间 [1,2] 不当引用越界；正文引用 [3] 照报', () => {
+  const bm = mkBook([
+    { text: '取值区间 [1,2] 内，x ∈ [1,2]，另有矩阵 [[1,2],[3,4]]。正文引用[1]与[3]。' },
+    { text: '[1] 张三. 题名一[M]. 北京: 出版社, 2020.', type: 'reference' },
+  ])
+  const { findings, audit } = runRefsAudit(bm)
+  const oob = findings.filter((f) => f.ruleId === 'C-REF-CITE' && f.triage === 'error')
+  assert.equal(oob.length, 1)
+  assert.equal(oob[0]!.old, '[3]')
+  assert.deepEqual(audit.missingRefs, [3])
+  assert.deepEqual(audit.citedIds, [1])
+})
+
+test('性能: 30 万字全书 duplicate < 2s（倒排索引只比较共享 shingle 的候选块对）', () => {
+  const para: string[] = []
+  let len = 0
+  const tpl = '讲述地方文献数字化整理的具体做法与经验总结，涉及著录规范、分类标引、主题词表、元数据方案与长期保存等内容，需要结合本地实际加以把握。'
+  for (let i = 0; len < 300000; i++) {
+    // 每段在模板里每 14 字插一个随 i 变化的汉字 → 各段互不相同（避免「整本近似同一段」的病理语料），模拟正常书稿
+    let t = '第' + i + '段'
+    for (let k = 0; k < tpl.length; k++) {
+      t += tpl[k]!
+      if (k % 14 === 13) t += String.fromCharCode(0x4e00 + ((i * 37 + k) % 5000))
+    }
+    para.push(t)
+    len += t.length
+  }
+  // 插入一处 40+ 字的跨段完全相同片段（在两处出现）
+  const shared = '这段文字会原样出现在两处，用来检验倒排索引仍然能在三十万字的全书里找到跨段完全相同的重复片段并给出正确结果。'
+  assert.ok(shared.length >= 50, `shared len ${shared.length}`)
+  para[10] = para[10]! + shared
+  para[2500] = shared + para[2500]!
+  const blocks: BookBlock[] = para.map((t, i) => ({
+    blockId: 'ch01.b' + String(i + 1).padStart(4, '0'),
+    chapterId: 'ch01',
+    type: 'paragraph',
+    text: t,
+    bookStart: 0,
+    bookEnd: t.length,
+  }))
+  const bm: BookMap = {
+    schemaVersion: SCHEMA_VERSION, source: 'md', sourcePath: '/synthetic/big.md', sourceSha256: '0'.repeat(64),
+    bookId: 'big', title: '大会本', chapters: [{ chapterId: 'ch01', title: '第一章', blockIds: blocks.map((b) => b.blockId), charCount: len }],
+    blocks, notes: [],
+  }
+  const t0 = performance.now()
+  const out = checkDuplicate(bm)
+  const dt = performance.now() - t0
+  assert.ok(dt < 2000, `duplicate on 300k chars took ${dt.toFixed(0)}ms (target <2000ms)`)
+  const exact = out.filter((f) => f.detail?.kind === 'exact')
+  assert.equal(exact.length, 1) // 只有共享片段这一处（后出现块 = 索引 2500 的块），不产生病理性的海量命中
+  assert.equal(exact[0]!.old, shared)
+  assert.equal(exact[0]!.blockId, blocks[2500]!.blockId)
+  assert.equal(exact[0]!.secondAnchor?.blockId, blocks[10]!.blockId)
 })

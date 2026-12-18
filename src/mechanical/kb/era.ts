@@ -25,6 +25,7 @@ import type { PackEntry } from '../../pack/types.ts'
 import {
   basisOf,
   countEmptyLiteral,
+  dedupeStrings,
   emptyPass,
   ruleKCandidate,
   scanLiterals,
@@ -53,13 +54,56 @@ export function convertedYear(entry: PackEntry): number | null {
   return null
 }
 
-/** 窗口内写出的公元年份（第一处）。 */
-export function statedYearNear(text: string, start: number, end: number, window = ERA_CONTEXT_WINDOW): number | null {
-  const before = text.slice(Math.max(0, start - window), start)
-  const after = text.slice(end, Math.min(text.length, end + window))
-  for (const part of [after, before]) {
-    const m = /(\d{3,4})\s*年/.exec(part)
-    if (m) return Number(m[1])
+/** 句读边界（用于「同句」判定）。 */
+const SENTENCE_BREAK_RE = /[。！？!?；;\n]/
+/** 另一处纪年式表述（年号 + 年 / 元年）——同句回退时挡在中间即不认。 */
+const OTHER_ERA_RE = /(?:[一二三四五六七八九十百千零〇]{2,5}(?:元年|[一二三四五六七八九十百千零〇\d]+年))/
+/** 紧邻纪年的括号内年份：后置 / 前置（「乾隆四十年（1775年）」「（1775年）乾隆四十年」）。 */
+const BRACKET_YEAR_AFTER_RE = /^\s*[（(]\s*(\d{3,4})\s*年?\s*[）)]/
+const BRACKET_YEAR_BEFORE_RE = /[（(]\s*(\d{3,4})\s*年?\s*[）)]\s*$/
+/** 同句回退认的公元年份写法。 */
+const STATED_YEAR_RE = /(\d{3,4})\s*年/g
+
+/**
+ * 纪年表述附近写出的公元年份（D-3 收紧）。
+ * 认可两种情形，其余一律视为「无公元年份」（按 era_convert）：
+ *   1. **紧邻纪年的括号内年份**：纪年字面后（或前）紧跟（可隔空白）「（1775年）」「(1775)」；
+ *   2. **同句年份**：与纪年同一句、且二者之间**没有**另一处纪年表述命中（blockers）或纪年式字样。
+ * 返回第一处被认可的公元年；没有则 null。
+ */
+export function statedYearNear(
+  text: string,
+  start: number,
+  end: number,
+  window = ERA_CONTEXT_WINDOW,
+  blockers: { start: number; end: number }[] = [],
+): number | null {
+  // 1) 紧邻括注
+  const afterAdjacent = BRACKET_YEAR_AFTER_RE.exec(text.slice(end))
+  if (afterAdjacent) return Number(afterAdjacent[1])
+  const beforeAdjacent = BRACKET_YEAR_BEFORE_RE.exec(text.slice(Math.max(0, start - 16), start))
+  if (beforeAdjacent) return Number(beforeAdjacent[1])
+
+  // 2) 同句、中间无其他纪年
+  const lo = Math.max(0, start - window)
+  const hi = Math.min(text.length, end + window)
+  const spans: { from: number; to: number; year: number }[] = []
+  STATED_YEAR_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = STATED_YEAR_RE.exec(text)) !== null) {
+    if (m.index >= lo && m.index + m[0].length <= hi) {
+      spans.push({ from: m.index, to: m.index + m[0].length, year: Number(m[1]) })
+    }
+  }
+  for (const s of spans) {
+    const after = s.from >= end
+    const between = after ? text.slice(end, s.from) : text.slice(s.to, start)
+    if (SENTENCE_BREAK_RE.test(between)) continue
+    const betweenStart = after ? end : s.to
+    const betweenEnd = after ? s.from : start
+    if (blockers.some((b) => b.start >= betweenStart && b.end <= betweenEnd)) continue
+    if (OTHER_ERA_RE.test(between)) continue
+    return s.year
   }
   return null
 }
@@ -120,9 +164,13 @@ export function checkEra(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
       if (kind === 'era') {
         const greg = convertedYear(entry)
         const note = str((entry.meta ?? {}).note)
+        // 同包全部纪年字面（含本条目）：同句回退时用来判断「二者间是否夹着另一处纪年命中」（D-3）。
+        const allEraLits = dedupeStrings(pack.entries.filter((e) => str(e.kind) === 'era').map((e) => str(e.text)))
         for (const { block } of blocks) {
+          const allEraHits = allEraLits.length > 0 ? scanLiterals(block.text, allEraLits) : []
           for (const hit of scanLiterals(block.text, [literal])) {
-            const stated = statedYearNear(block.text, hit.start, hit.end)
+            const blockers = allEraHits.filter((h) => !(h.start === hit.start && h.end === hit.end))
+            const stated = statedYearNear(block.text, hit.start, hit.end, ERA_CONTEXT_WINDOW, blockers)
             const mismatch = stated !== null && greg !== null && Math.abs(stated - greg) >= 1
             out.candidates.push(ruleKCandidate({
               packId: 'M-K1',

@@ -53,7 +53,7 @@ export type {
 } from './types.ts'
 export { KB_CATEGORY, KB_CHECKER_ID } from './types.ts'
 export { checkPolitical } from './political.ts'
-export { checkLaw, articleNumber, articlesInBlock } from './law.ts'
+export { checkLaw, articleNumber, articlesInBlock, attributeArticleToLaw, LAW_ARTICLE_WINDOW } from './law.ts'
 export { checkNorms, DEFINITION_LABEL, NORM_KINDS } from './norms.ts'
 export { checkEra, convertedYear, statedYearNear, placeAdminConflict, ERA_CONTEXT_WINDOW } from './era.ts'
 export {
@@ -64,7 +64,9 @@ export {
   appointmentsOf,
   formulationsOf,
   QUOTE_FILTER_WINDOW,
+  QUOTE_ADJACENT_GAP,
 } from './affairs.ts'
+export { suppressOrgContainedInPositions } from './political.ts'
 export type { Appointment, ChainState, Formulation } from './affairs.ts'
 
 const SEV_ORDER: Severity[] = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION']
@@ -106,7 +108,7 @@ const POLITICAL_PACKS: readonly string[] = ['M-K2', 'M-K2N']
  *  - rule_k 必须 confirmState pending / triage suspected / severity ≤ MAJOR / basis 完整（packId/packVersion/entryId/refText/packBuiltAt）。
  * 不合者静默丢弃并记 warnings（防御：绝不产出坏锚点）。
  */
-function validateCandidates(cands: KbFinding[], bm: BookMap, warnings: string[]): KbFinding[] {
+export function validateCandidates(cands: KbFinding[], bm: BookMap, warnings: string[]): KbFinding[] {
   const texts = new Map<string, string>()
   for (const b of bm && Array.isArray(bm.blocks) ? bm.blocks : []) {
     if (b && typeof b.blockId === 'string' && typeof b.text === 'string') texts.set(b.blockId, b.text)
@@ -115,7 +117,7 @@ function validateCandidates(cands: KbFinding[], bm: BookMap, warnings: string[])
   for (const f of cands) {
     const text = texts.get(f.blockId)
     let bad: string | null = null
-    if (text === undefined) bad = `blockId ${JSON.stringify(f.blockId)} 不存在`
+    if (text === undefined) bad = `blockId ${JSON.stringify(f.blockId)} 找不到`
     else if (!Number.isInteger(f.charStart) || !Number.isInteger(f.charEnd) || f.charStart < 0 || f.charEnd > text.length || f.charEnd <= f.charStart) bad = `偏移非法 [${f.charStart},${f.charEnd})`
     else if (f.old !== text.slice(f.charStart, f.charEnd)) bad = 'old !== block.text.slice(charStart,charEnd)'
     else if (SEV_ORDER.indexOf(f.severity) < SEV_ORDER.indexOf('MAJOR')) bad = `pending 上限被突破（severity=${f.severity}）`

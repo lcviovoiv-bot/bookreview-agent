@@ -244,8 +244,31 @@ export function checkPolitical(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPa
       else if (kind === 'speech') checkSpeech(bm, pack, entry, ef.value, ctx, out)
     }
     const groups = [...positionGroups.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    const before = out.candidates.length
     checkPositions(bm, pack, groups, ctx, out)
+    // D-7：position 命中后，对同块、被 position 区间包含的 org 命中做抑制（避免「某大学」与「某大学校长」重叠出两条）。
+    suppressOrgContainedInPositions(out, before)
   }
   return out
 }
 
+/**
+ * D-7：org 命中若在同一块内被某条 position 命中区间**包含**（如 org「某大学」被 position「某大学校长」包住）→ 抑制。
+ * 同一条 candidate 可能被多条 position 覆盖；只要有一条覆盖就抑制。原地修改 out.candidates。
+ */
+export function suppressOrgContainedInPositions(out: KbPassResult, fromIndex = 0): void {
+  const positions: { blockId: string; start: number; end: number }[] = []
+  for (let i = fromIndex; i < out.candidates.length; i++) {
+    const f = out.candidates[i]!
+    if (f.ruleId === 'KB-MK2-POSITION') positions.push({ blockId: f.blockId, start: f.charStart, end: f.charEnd })
+  }
+  if (positions.length === 0) return
+  let w = 0
+  for (let i = 0; i < out.candidates.length; i++) {
+    const f = out.candidates[i]!
+    const covered = f.ruleId === 'KB-MK2-ORG' && positions.some((p) =>
+      p.blockId === f.blockId && p.start <= f.charStart && f.charEnd <= p.end)
+    if (!covered) out.candidates[w++] = f
+  }
+  out.candidates.length = w
+}

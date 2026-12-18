@@ -194,6 +194,23 @@ export interface CitationRef {
 const NUMERIC_CITE_RE = /[\[［]\s*(\d{1,4}(?:\s*[-–—~,，]\s*\d{1,4})*)\s*[\]］]/g
 const AUTHOR_YEAR_RE = /[（(]\s*([\u4e00-\u9fffA-Za-z·.\-]{2,20}(?:\s*(?:等|et al\.?))?(?:\s*[,，、]\s*[\u4e00-\u9fffA-Za-z·.\-]{2,20})*)\s*[,，]\s*((?:19|20)\d{2})[a-z]?\s*[）)]/g
 
+/**
+ * 数学区间 / 矩阵下标语境判定（M7）：「区间 [1,2]」「x ∈ [1,2]」「取值 [1, 2]」不是文献引用。
+ * 命中时该 `[n]` / `[n,m]` 不当作引用编号（不报越界）。
+ */
+function isMathIntervalContext(text: string, index: number): boolean {
+  const pre = text.slice(Math.max(0, index - 10), index)
+  if (/(?:∈|区间|范围|取值|值域|定义域|闭区间|开区间|半开区间|矩阵|向量|数组|下标|索引)\s*$/.test(pre)) return true
+  // 前一个非空白字符是 [ / = / ∈（如 `[[1,2],[3,4]]`、`x = [1,2]`、`x ∈ [1,2]`）→ 数学集合写法
+  // 注意：不把「，[3]」当数学写法——「……，[3]」是正文里常见的引用标点。
+  const t = pre.replace(/\s+$/, '')
+  const last = t.slice(-1)
+  if (last === '[' || last === '［' || last === '=' || last === '＝' || last === '∈') return true
+  // 前一个非空白字符是半角逗号且「逗号后紧跟 [」的形态（如 `[[1,2],[3,4]]`：`]` 后跟 `,` 不判；`[1,2]` 内部的 `,` 由内层 m 的 index 判断）
+  if (last === ',') return true
+  return false
+}
+
 function expandIdList(s: string): number[] {
   const ids: number[] = []
   for (const part of s.split(/[,，]/)) {
@@ -224,6 +241,7 @@ export function scanCitations(bm: BookMap): CitationRef[] {
     const text = b.text
     NUMERIC_CITE_RE.lastIndex = 0
     for (let m = NUMERIC_CITE_RE.exec(text); m !== null; m = NUMERIC_CITE_RE.exec(text)) {
+      if (isMathIntervalContext(text, m.index)) continue
       const ids = expandIdList(m[1]!)
       if (ids.length === 0) continue
       out.push({ ids, blockId: b.blockId, charStart: m.index, charEnd: m.index + m[0].length, text: m[0], kind: 'numeric' })

@@ -49,19 +49,23 @@ function numToken(kind: CaptionKind, prefix: number | null, seq: number): string
 export function parseCaption(block: Pick<BookBlock, 'text' | 'type'>): { kind: CaptionKind; prefix: number | null; seq: number; charStart: number; charEnd: number; token: string } | null {
   const text = block.text
   if (typeof text !== 'string' || text.length === 0) return null
-  // 题注形态：figure_caption 块，或短段落（≤80 字且不含句号）——正文引用句（「图 1-1 所示…。」）不算题注
-  const looksCaption = block.type === 'figure_caption' || (text.length <= 80 && !/[。；;]/.test(text))
-  if (!looksCaption) return null
   if (block.type === 'table') return null
+  // 题注形态：figure_caption 块（解析器已判为图题），或短段落（≤80 字且不含句号）——
+  // 后者还必须「以图 X-Y / 表 X-Y 开头且编号后不是正文谓语」（「图 1-2 给出了三种类型的划分标准」是正文，不是题注）。
+  const typedCaption = block.type === 'figure_caption'
+  const looksCaption = typedCaption || (text.length <= 80 && !/[。；;]/.test(text))
+  if (!looksCaption) return null
 
   let m = FORMULA_CAPTION_RE.exec(text)
   if (m) {
+    if (!typedCaption && !captionTailOk(text.slice(m[0].length))) return null
     const prefix = Number.parseInt(m[2]!, 10)
     const seq = Number.parseInt(m[3]!, 10)
     return { kind: 'formula', prefix, seq, charStart: 0, charEnd: m[0].length, token: m[0].trim() }
   }
   m = FIG_TABLE_CAPTION_RE.exec(text)
   if (!m) return null
+  if (!typedCaption && !captionTailOk(text.slice(m[0].length))) return null
   const kind: CaptionKind = m[2] === '图' ? 'figure' : 'table'
   let prefix: number | null
   let seq: number
@@ -83,6 +87,16 @@ function tokenLabel(kind: CaptionKind, prefix: number | null, seq: number): stri
   return numToken(kind, prefix, seq)
 }
 
+/** 编号 token 之后的「正文谓语」：出现则说明这是正文句（「图 1-2 给出了…」）而不是题注。 */
+const CAPTION_PROSE_TAIL_RE = /^(?:所示|给出|可知|可见|表明|显示|说明|反映|展示|列出|呈现|指出|讲述|描述|介绍|表示|用来|用于|可以|是|为|有)/
+
+/** 题注编号之后的余文是否像题注名（空 / 分隔符 / 名词性题名），而不是正文谓语。 */
+function captionTailOk(rest: string): boolean {
+  const t = rest.replace(/^[\s\u3000:：、,，.．]+/, '')
+  if (t.length === 0) return true
+  return !CAPTION_PROSE_TAIL_RE.test(t)
+}
+
 // ---------------------------------------------------------------- 章 / 节编号
 
 /** 由一级标题文本解析章号（「第三章 …」/「第 3 章 …」/「Chapter 3」）；无编号返回 null。 */
@@ -98,15 +112,23 @@ export function parseChapterNumber(text: string): number | null {
 interface SectionRef {
   num: number
   major: number | null
+  /** 层级深度：cn / cnSection 恒为 1；dotted 为点分段数（1.1 → 2，1.1.1 → 3） */
+  depth: number
+  /** dotted 的父编号（1.1.1 → '1.1'，1.1 → '1'）；其它样式为 '' */
+  parent: string
   style: 'cn' | 'dotted' | 'cnSection'
   blockId: string
   charStart: number
   charEnd: number
   token: string
   chapterId: string
+  /** dotted 的完整数字 token（去空白，'1.1.1'）；其它样式为 '' */
+  dottedToken: string
 }
 
-function parseSectionHeading(block: BookBlock): Omit<SectionRef, 'chapterId'> | null {
+type SectionHeading = Omit<SectionRef, 'chapterId'>
+
+function parseSectionHeading(block: BookBlock): SectionHeading | null {
   const text = block.text
   const lead = text.length - text.trimStart().length
   const t = text.trim()
@@ -114,26 +136,37 @@ function parseSectionHeading(block: BookBlock): Omit<SectionRef, 'chapterId'> | 
   let m = /^([一二三四五六七八九十百]+)\s*[、．.]/.exec(t)
   if (m && block.type === 'heading') {
     const n = parseCnOrArabicNumber(m[1]!)
-    if (n !== null) return { num: n, major: null, style: 'cn', blockId: block.blockId, charStart: lead, charEnd: lead + m[0].length, token: m[0].trim() }
+    if (n !== null) {
+      return { num: n, major: null, depth: 1, parent: '', style: 'cn', blockId: block.blockId, charStart: lead, charEnd: lead + m[0].length, token: m[0].trim(), dottedToken: '' }
+    }
   }
-  // 3.2 / 3.2.1 数字小节号（只认标题块）
-  m = /^(\d{1,3})\s*[.．]\s*(\d{1,3})(?:\s*[.．]\s*(\d{1,3}))?(?![0-9])/.exec(t)
+  // 3.2 / 3.2.1 / 3.2.1.4 数字小节号（只认标题块）：整串 token 定层级，depth = 段数、parent = 去掉末段
+  m = /^(\d{1,3}(?:\s*[.．]\s*\d{1,3}){1,3})(?![0-9])/.exec(t)
   if (m && block.type === 'heading') {
-    return {
-      num: Number.parseInt(m[2]!, 10),
-      major: Number.parseInt(m[1]!, 10),
-      style: 'dotted',
-      blockId: block.blockId,
-      charStart: lead,
-      charEnd: lead + m[0].length,
-      token: m[0].trim(),
+    const dotted = m[0].replace(/\s+/g, '').replace(/．/g, '.')
+    const parts = dotted.split('.').map((x) => Number.parseInt(x, 10))
+    if (parts.length >= 2 && parts.every((x) => Number.isFinite(x))) {
+      return {
+        num: parts[parts.length - 1]!,
+        major: parts[0]!,
+        depth: parts.length,
+        parent: parts.slice(0, -1).join('.'),
+        style: 'dotted',
+        blockId: block.blockId,
+        charStart: lead,
+        charEnd: lead + m[0].length,
+        token: m[0].trim(),
+        dottedToken: parts.join('.'),
+      }
     }
   }
   // 第三节
   m = /^第\s*([零〇一二三四五六七八九十百两0-9０-９]+)\s*节/.exec(t)
   if (m && block.type === 'heading') {
     const n = parseCnOrArabicNumber(m[1]!)
-    if (n !== null) return { num: n, major: null, style: 'cnSection', blockId: block.blockId, charStart: lead, charEnd: lead + m[0].length, token: m[0].trim() }
+    if (n !== null) {
+      return { num: n, major: null, depth: 1, parent: '', style: 'cnSection', blockId: block.blockId, charStart: lead, charEnd: lead + m[0].length, token: m[0].trim(), dottedToken: '' }
+    }
   }
   return null
 }
@@ -203,33 +236,48 @@ export function checkNumbering(bm: BookMap): MechFinding[] {
     sectionsByChapter.set(chapterId, list)
   }
   for (const list of sectionsByChapter.values()) {
-    // 按节样式分别检查（中文序号 / 数字小节号 / 第X节 不混比）
-    const styles: SectionRef['style'][] = ['cn', 'dotted', 'cnSection']
-    for (const style of styles) {
-      const seq = list.filter((s) => s.style === style)
+    // 按「样式 × 层级 × 父编号」分组检查（中文序号 / 数字小节号 / 第X节 不混比；
+    // 数字小节号同父下才比较兄弟：1.1 / 1.2 / 1.3 一组，1.1.1 / 1.1.2 一组，1.2.1 一组——互不比较）
+    const groupKeys = new Map<string, SectionRef[]>()
+    for (const s of list) {
+      const key = s.style === 'dotted' ? `dotted|${s.depth}|${s.parent}` : `${s.style}|1|`
+      const arr = groupKeys.get(key) ?? []
+      arr.push(s)
+      groupKeys.set(key, arr)
+    }
+    for (const seq of groupKeys.values()) {
+      const style = seq[0]!.style
+      const depth = seq[0]!.depth
       let prev: SectionRef | null = null
       for (const s of seq) {
         const old = (blocks.find((x) => x.blockId === s.blockId)?.text ?? '').slice(s.charStart, s.charEnd)
         if (old.length === 0) continue
         if (prev === null) {
           if (s.num !== 1) {
+            const wanted = style === 'dotted' ? `${s.parent}.1` : '1'
             out.push(
               mkFinding({
                 checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: s.blockId, charStart: s.charStart, charEnd: s.charEnd, old,
-                message: `节编号未从 1 起：「${s.token}」是本章第一节标题`,
+                message: `节编号未从 1 起：「${s.token}」是该层级（${style === 'dotted' ? `${depth} 级号` : '节'}）首个编号标题，应为「${wanted}」`,
                 category: CAT, severity: 'MAJOR', triage: 'error',
-                detail: { kind: 'section', style, expected: 1, actual: s.num },
+                detail: { kind: 'section', style, depth, parent: s.parent, expected: 1, actual: s.num },
               }),
             )
           }
         } else if (s.num !== prev.num + 1) {
-          const what = s.num === prev.num ? `与上一节编号重复（仍为第 ${s.num} 节）` : s.num < prev.num ? `编号回退（上一节为第 ${prev.num} 节）` : `跳号：上一节为第 ${prev.num} 节，缺少第 ${prev.num + 1} 节`
+          const lbl = (n: number) => (style === 'dotted' ? `${s.parent}.${n}` : `第 ${n} 节`)
+          const what =
+            s.num === prev.num
+              ? `与上一条编号重复（仍为「${style === 'dotted' ? s.dottedToken : s.token}」）`
+              : s.num < prev.num
+                ? `编号回退（上一条为「${lbl(prev.num)}」）`
+                : `跳号：上一条为「${lbl(prev.num)}」，缺少「${lbl(prev.num + 1)}」`
           out.push(
             mkFinding({
               checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: s.blockId, charStart: s.charStart, charEnd: s.charEnd, old,
               message: `节编号不连续：${what}`,
               category: CAT, severity: 'MAJOR', triage: 'error',
-              detail: { kind: 'section', style, expected: prev.num + 1, actual: s.num },
+              detail: { kind: 'section', style, depth, parent: s.parent, expected: prev.num + 1, actual: s.num },
             }),
           )
         }
@@ -320,13 +368,13 @@ function collectCrossRefTargets(bm: BookMap): CrossRefTargets {
       if (ch !== null) chapters.add(ch)
       const s = parseSectionHeading(b)
       if (s) {
+        // 数字小节号（含三级 1.1.1）：存完整 token（不做 major.num 截断，否则 1.1.1 会被误当 1.1 → 落空）
+        if (s.style === 'dotted') sections.add(s.dottedToken)
         // 中文序号节（一、二、…）也要能对应「3.2 节」这类数字引用 → 用章号 + 节序号合成
         const chapNum = chapterNumberOfBlock(bm, b)
         if (chapNum !== null) {
           if (s.style === 'cn' || s.style === 'cnSection') sections.add(`${chapNum}.${s.num}`)
-          else if (s.major !== null) sections.add(`${s.major}.${s.num}`)
         }
-        if (s.major !== null) sections.add(`${s.major}.${s.num}`)
       }
     }
   }
@@ -377,6 +425,18 @@ interface CrossRefMatch {
 
 const CN_NUM = '[零〇一二三四五六七八九十百两0-9０-９]+'
 
+/**
+ * 参见动词前缀的「词边界」：前面必须是行首 / 非汉字（标点、空白、括号等），或一组常见承接字（另、又、还、再…）。
+ * 这样「常见图 1-9」「所见 图 1-9」「据我们所见图 1-9」不会被当成「见 图 1-9」的参见。
+ */
+const CROSSREF_LEAD = '(?:^|([^\\u4e00-\\u9fff]|[另又还再也可请并及与和或]))'
+const CROSSREF_VERB = '(?:参见|详见|参看|见|如(?:图)?)'
+
+/** 在第 m 次 exec 的 match 里，去掉被前缀边界吃掉的 1 个引导字符后的起点。 */
+function matchStartNoLead(m: RegExpExecArray): number {
+  return m.index + (m[1] ? m[1].length : 0)
+}
+
 /** 在一段正文里找「见…图/表/式 N-M」「图 N-M 所示」「见 3.2 节」「见第 3 章」类参见。 */
 function findCrossRefs(text: string): CrossRefMatch[] {
   const out: CrossRefMatch[] = []
@@ -392,25 +452,28 @@ function findCrossRefs(text: string): CrossRefMatch[] {
   const raws: Raw[] = []
   const push = (m: Raw) => raws.push(m)
 
-  // 见表 2-3 / 如图 1-2 / 见图1 / 参见表 4-1 / 详见式(1-1)
-  const FIGTAB_RE = new RegExp(`(?:参见|详见|参看|见|如(?:图)?)\\s*(图|表|式)\\s*[（(]?\\s*(\\d+(?:\\s*[-－–—.．]\\s*\\d+)?)`, 'g')
+  // 见表 2-3 / 如图 1-2 / 见图1 / 参见表 4-1 / 详见式(1-1)（「见」前须有词边界，见 CROSSREF_LEAD）
+  const FIGTAB_RE = new RegExp(`${CROSSREF_LEAD}\\s*${CROSSREF_VERB}\\s*(图|表|式)\\s*[（(]?\\s*(\\d+(?:\\s*[-－–—.．]\\s*\\d+)?)`, 'g')
   for (let m = FIGTAB_RE.exec(text); m !== null; m = FIGTAB_RE.exec(text)) {
-    push({ kind: m[1] as '图' | '表' | '式', token: m[2]!, start: m.index, end: m.index + m[0].length, text: m[0], priority: 1 })
+    const st = matchStartNoLead(m)
+    push({ kind: m[2] as '图' | '表' | '式', token: m[3]!, start: st, end: m.index + m[0].length, text: text.slice(st, m.index + m[0].length), priority: 1 })
   }
   // 图 1-2 所示 / 表 4-1 可知（无「见」字的参见）
   const SUFFIX_RE = new RegExp(`(图|表|式)\\s*[（(]?\\s*(\\d+\\s*[-－–—.．]\\s*\\d+)\\s*[)）]?\\s*(?:所示|可知|可见|表明|显示)`, 'g')
   for (let m = SUFFIX_RE.exec(text); m !== null; m = SUFFIX_RE.exec(text)) {
     push({ kind: m[1] as '图' | '表' | '式', token: m[2]!, start: m.index, end: m.index + m[0].length, text: m[0], priority: 2 })
   }
-  // 见 3.2 节 / 参见 2.1 节 / 详见第 3.2 节
-  const SEC_RE = /(?:参见|详见|参看|见|如)\s*第?\s*(\d{1,3}(?:\s*\.\s*\d{1,3})+)\s*节/g
+  // 见 3.2 节 / 见 1.1.1 节 / 参见 2.1 节 / 详见第 3.2 节（多段 token 整串保留）
+  const SEC_RE = new RegExp(`${CROSSREF_LEAD}\\s*(?:参见|详见|参看|见)\\s*第?\\s*(\\d{1,3}(?:\\s*\\.\\s*\\d{1,3}){1,3})\\s*节`, 'g')
   for (let m = SEC_RE.exec(text); m !== null; m = SEC_RE.exec(text)) {
-    push({ kind: '节', token: m[1]!.replace(/\s+/g, ''), start: m.index, end: m.index + m[0].length, text: m[0], priority: 1 })
+    const st = matchStartNoLead(m)
+    push({ kind: '节', token: m[2]!.replace(/\s+/g, ''), start: st, end: m.index + m[0].length, text: text.slice(st, m.index + m[0].length), priority: 1 })
   }
   // 见第 3 章 / 参见第 3 章
-  const CH_RE = new RegExp(`(?:参见|详见|参看|见)\\s*第\\s*(${CN_NUM})\\s*章`, 'g')
+  const CH_RE = new RegExp(`${CROSSREF_LEAD}\\s*(?:参见|详见|参看|见)\\s*第\\s*(${CN_NUM})\\s*章`, 'g')
   for (let m = CH_RE.exec(text); m !== null; m = CH_RE.exec(text)) {
-    push({ kind: '章', token: m[1]!, start: m.index, end: m.index + m[0].length, text: m[0], priority: 1 })
+    const st = matchStartNoLead(m)
+    push({ kind: '章', token: m[2]!, start: st, end: m.index + m[0].length, text: text.slice(st, m.index + m[0].length), priority: 1 })
   }
   // 重叠消解：同一位置只保留「优先级最高（数字小）+ 区间最长」的一条
   raws.sort((x, y) => x.start - y.start || x.priority - y.priority || y.end - x.end)

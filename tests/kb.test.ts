@@ -19,10 +19,15 @@
  *   6. basis.pack 必带且 effectiveFrom 按包校验（M-K2/M-K2N/M-K3 非空；M-K1/M-K4 null）。
  *   7. 全局不变量：old === block.text.slice(charStart,charEnd)；excluded 块不扫；确定性（两次 JSON 相同）；
  *      rule_k 恒 confirmState pending / triage suspected / severity ≤ MAJOR；stats 计数与 byRuleId / byPack 一致。
+ *   8. 验收后加固（task-29 / D-1…D-7）：
+ *      D-1 条款号就近归属（跨法规不再误报）；D-2 无条款元数据的条目不做存在性判定（不报落空，只 warn）；
+ *      D-3 纪年只认紧邻括注年份或同句无其他纪年时的年份（相邻年份不再误报 era_mismatch）；
+ *      D-4 P2 引述过滤收紧（引号区间须紧邻 oldPattern 且紧贴标记短语）；D-5 P1 no-data 也计 chainGaps 并 warn；
+ *      D-6 kb 告警文案不含禁语「不存在」；D-7 position 命中后抑制同块被包含的 org 命中。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,6 +42,8 @@ import {
   holderOf,
   isQuoteFiltered,
   quotedRanges,
+  attributeArticleToLaw,
+  validateCandidates,
   DEFINITION_LABEL,
   KB_CHECKER_ID,
   KB_CATEGORY,
@@ -963,4 +970,183 @@ test('真包冒烟：loadPack(packs/*.bpkg) → checkKb 不变量成立、dataAs
   assert.ok(r.findings.some((f) => f.ruleId === 'KB-MK1-ERA' && f.ruleTag === 'era_mismatch'))
   // 确定性（两次 JSON 相同）
   assert.equal(JSON.stringify(checkKb(bm, packs, { asOf: '2026-01-20', effectiveNow: '2026-01-20', claims: [] })), JSON.stringify(r))
+})
+
+// ================================================================ 8. 验收后加固（task-29 / D-1…D-7）
+
+test('D-1 条款号就近归属：跨法规并列引用不再把另一条的条款号挂到本文法规（不报 law_article_not_found）', () => {
+  const pack = mkPack('M-K3', [
+    mkEntry('mk3:law:cp', 'M-K3', 'law', '中华人民共和国著作权法', undefined, {
+      effectiveFrom: '2021-06-01', lawName: '中华人民共和国著作权法', article: '第二十四条', articles: ['第二十四条', '第二十五条'],
+    }),
+    mkEntry('mk3:law:pub', 'M-K3', 'law', '出版管理条例', undefined, {
+      effectiveFrom: '2020-01-01', lawName: '出版管理条例', article: '第二十五条', articles: ['第二十五条'],
+    }),
+  ])
+  const blocks = [
+    // 两条法规各带自己的条款号：著作权法→第二十四条（已知），出版管理条例→第二十五条（已知）
+    mkBlock(0, '《中华人民共和国著作权法》第二十四条和《出版管理条例》第二十五条都作了规定。'),
+    // 归属不明的条款号（与任何法规名称距离 > 窗口）→ 跳过不报落空
+    mkBlock(1, '《中华人民共和国著作权法》已作规定，另见某处所述。此时再补一句与正文无关的话，第十条并不指向任何法规名称。'),
+  ]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [pack], OPTS)
+  assertInvariants(bm, r)
+  const missing = byRule(r, 'KB-MK3-LAW-ARTICLE-MISSING')
+  assert.equal(missing.length, 0, JSON.stringify(missing.map((f) => [f.blockId, f.old])))
+  const art = byRule(r, 'KB-MK3-LAW-ARTICLE')
+  assert.deepEqual(art.map((f) => [f.blockId, f.old]), [['ch01.b001', '第二十四条'], ['ch01.b001', '第二十五条']])
+  // 归属结果：第二十四条 → 著作权法；第二十五条 → 出版管理条例；第十条（超窗口）→ null
+  const mentions = [
+    { start: 1, end: 12, literal: '中华人民共和国著作权法' },
+    { start: 16, end: 22, literal: '出版管理条例' },
+  ]
+  assert.equal(attributeArticleToLaw('《中华人民共和国著作权法》第二十四条和《出版管理条例》第二十五条都作了规定。', 13, mentions), '中华人民共和国著作权法')
+  const t2 = '《中华人民共和国著作权法》已作规定，另见某处所述。此时再补一句与正文无关的话，第十条并不指向任何法规名称。'
+  assert.equal(attributeArticleToLaw(t2, t2.indexOf('第十条'), [{ start: 1, end: 12, literal: '中华人民共和国著作权法' }]), null)
+})
+
+test('D-1 反例：条款号确实属于该法规但不在已知集合 → 仍报 law_article_not_found；相邻条款号不串条目', () => {
+  const r = run([mkBlock(0, '《中华人民共和国著作权法》第五十七条另有规定。')], [k3Pack()])
+  const missing = r.findings.filter((f) => f.ruleId === 'KB-MK3-LAW-ARTICLE-MISSING')
+  assert.equal(missing.length, 1)
+  assert.equal(missing[0]!.old, '第五十七条')
+  assert.equal(missing[0]!.basis.entryId, 'mk3:law:001')
+})
+
+test('D-2 条目无条款元数据 → 不做存在性判定（不报 law_article_not_found，只 warn）', () => {
+  const pack = mkPack('M-K3', [
+    mkEntry('mk3:law:noart', 'M-K3', 'law', '无条款条例', undefined, { effectiveFrom: '2020-01-01', lawName: '无条款条例' }),
+  ])
+  const bm = mkBm([mkBlock(0, '无条款条例第九十九条与第九十八条都很重要。')])
+  const r = checkKb(bm, [pack], OPTS)
+  assertInvariants(bm, r)
+  assert.equal(byRule(r, 'KB-MK3-LAW-ARTICLE-MISSING').length, 0)
+  assert.equal(byRule(r, 'KB-MK3-LAW-ARTICLE').length, 0)
+  assert.ok(byRule(r, 'KB-MK3-LAW-NAME').length === 1, '法规名称仍照常命中')
+  assert.ok(r.warnings.some((w) => w.includes('条款') && w.includes('mk3:law:noart')), JSON.stringify(r.warnings))
+})
+
+test('D-3 纪年：相邻纪年的括号年份不再误报 era_mismatch（只认紧邻括注 / 同句无其他纪年）', () => {
+  const pack = mkPack('M-K1', [
+    mkEntry('mk1:era:qianlong', 'M-K1', 'era', '乾隆四十年', '1775年', { effectiveFrom: null }),
+    mkEntry('mk1:era:guangxu', 'M-K1', 'era', '光绪二十四年', '1898年', { effectiveFrom: null }),
+  ])
+  const blocks = [
+    // 相邻纪年：乾隆四十年 后面跟着的是 光绪 的括号年份 → 乾隆 按 era_convert（不升 BLOCKER），光绪 一致
+    mkBlock(0, '乾隆四十年与光绪二十四年（1898年）均有记载。'),
+    // 紧邻括注：乾隆四十年（1770年）→ 仍差 5 年 → era_mismatch
+    mkBlock(1, '乾隆四十年（1770年）的记载。'),
+    // 同句、中间无其他纪年 → 仍认年份（差 1 年 → era_mismatch）
+    mkBlock(2, '乾隆四十年，即公元 1776 年的事。'),
+    // 同句但中间夹着另一处纪年 → 不认（era_convert）
+    mkBlock(3, '乾隆四十年与光绪二十四年相距一世纪，光绪二十四年（1898年）更晚。'),
+  ]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [pack], OPTS)
+  assertInvariants(bm, r)
+  const era = byRule(r, 'KB-MK1-ERA')
+  const at = (b: string, old: string) => era.find((f) => f.blockId === b && f.old === old)!
+  assert.equal(at('ch01.b001', '乾隆四十年').ruleTag, 'era_convert')
+  assert.equal(at('ch01.b001', '乾隆四十年').confirmSeverity, 'MAJOR')
+  assert.equal(at('ch01.b001', '光绪二十四年').ruleTag, 'era_convert') // 紧邻括注 1898 vs 1898 → 一致
+})
+
+test('D-4 P2 引述过滤收紧：「文件明确不再使用「高质量发展」，但以前常说又快又好发展。」→ 仍判 P2（不再被窗口内任意引号+标记过滤）', () => {
+  const blocks = [
+    mkBlock(0, '文件明确不再使用「高质量发展」，但以前常说又快又好发展。'), // 引号区间不在 oldPattern 处、也不紧邻 → 不过滤 → P2 命中
+    mkBlock(1, '所谓「高质量发展」又叫又快又好发展。'), // 引号紧邻 oldPattern 且紧贴标记「所谓」→ 过滤（只进 risk）
+    mkBlock(2, '文件不再使用「高质量发展」这一提法，也少提又快又好发展。'), // 引号与 oldPattern 间距超限 → 不过滤 → P2 命中
+  ]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [k2nPack()], OPTS)
+  assertInvariants(bm, r)
+  const p2 = byRule(r, 'KB-MK2N-P2')
+  assert.deepEqual(p2.map((f) => f.blockId).sort(), ['ch01.b001', 'ch01.b003'], JSON.stringify(p2.map((f) => f.blockId)))
+  assert.ok(p2.every((f) => f.ruleTag === 'affairs_p2_quote_old' && f.old === '又快又好发展' && f.newText === '高质量发展'))
+  const filtered = r.riskItems.filter((f) => f.ruleId === 'KB-MK2N-P2' && f.ruleTag === 'affairs_p2_quoted')
+  assert.equal(filtered.length, 1)
+  assert.equal(filtered[0]!.blockId, 'ch01.b002')
+  assert.equal(r.stats.quoteFiltered, 1)
+})
+
+test('D-4 isQuoteFiltered 单元：引号须紧邻 oldPattern 且紧贴标记；窗口内任意引号+任意标记不触发', () => {
+  const loose = '文件明确不再使用「高质量发展」，但以前常说又快又好发展。'
+  const i = loose.indexOf('又快又好发展')
+  assert.equal(isQuoteFiltered(loose, i, i + 6), false)
+  const tight = '所谓「高质量发展」又叫又快又好发展。'
+  const j = tight.indexOf('又快又好发展')
+  assert.equal(isQuoteFiltered(tight, j, j + 6), true)
+  const inside = '不再使用「又快又好发展」这一提法。'
+  const k = inside.indexOf('又快又好发展')
+  assert.equal(isQuoteFiltered(inside, k, k + 6), true)
+  const far = '不再使用某一旧说法，但以前常说又快又好发展。'
+  const m = far.indexOf('又快又好发展')
+  assert.equal(isQuoteFiltered(far, m, m + 6), false)
+})
+
+test('D-5 P1 任职链 no-data（appointments 全部 validFrom > asOf）→ 计 chainGaps 并 warn，不判 P1', () => {
+  const claimText = '王明任某大学校长。'
+  const blocks = [mkBlock(0, claimText)]
+  const pack = k2nPack({
+    entries: [mkEntry('mk2n:ev-nodata', 'M-K2N', 'affairs', '...', undefined, {
+      eventId: 'ev-nodata', date: '2026-01-15', category: '人事', effectiveFrom: '2020-01-01',
+      appointments: [{ person: '赵六', position: '某大学·校长', org: '某大学', title: '校长', validFrom: '2027-01-01', validTo: null, predecessor: null }],
+    })],
+  })
+  const claims: Claim[] = [{
+    claimId: 'clm-d5', person: '王明', position: '某大学·校长', asOfQuote: claimText,
+    blockId: 'ch01.b001', charStart: 0, charEnd: claimText.length, source: 'rule',
+  }]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [pack], { ...OPTS, claims })
+  assertInvariants(bm, r)
+  assert.equal(byRule(r, 'KB-MK2N-P1').length, 0)
+  assert.equal(r.chainGaps, 1)
+  assert.equal(r.claimsNotExtracted, 0)
+  assert.ok(r.warnings.some((w) => w.includes('no-data')), JSON.stringify(r.warnings))
+})
+
+test('D-6 kb 告警文案不含禁语「不存在」：validateCandidates 对坏 blockId 用「找不到」', () => {
+  const bm = mkBm([mkBlock(0, '普通文字。')])
+  const base = {
+    checkerId: 'kb' as const, origin: 'rule_k' as const, packId: 'M-K3', basis: { packId: 'M-K3', packVersion: '1.0.0', entryId: 'e1', refText: 'r', effectiveFrom: '2020-01-01', packBuiltAt: BUILT, supersedes: null },
+    blockId: 'ch01.b999', charStart: 0, charEnd: 1, old: '普', message: 'm', category: 'compliance', triage: 'suspected' as const,
+    severity: 'MAJOR' as const, confidence: 'certain' as const, confirmState: 'pending' as const, confirmSeverity: 'BLOCKER' as const,
+  }
+  const warnings: string[] = []
+  const out = validateCandidates([base as unknown as KbFinding], bm, warnings)
+  assert.equal(out.length, 0)
+  assert.equal(warnings.length, 1)
+  assert.ok(warnings[0]!.includes('找不到'), warnings[0])
+  for (const bad of ['已核实', '伪造', '不存在']) assert.ok(!warnings[0]!.includes(bad), `禁用断言 ${bad} 出现在告警里`)
+  // 源码级：kb/ 全部文件不含禁语
+  const dir = join(REPO_ROOT, 'src', 'mechanical', 'kb')
+  for (const name of readdirSync(dir)) {
+    const src = readFileSync(join(dir, name), 'utf8')
+    for (const bad of ['已核实', '伪造', '不存在']) assert.ok(!src.includes(bad), `${name} 含禁语「${bad}」`)
+  }
+})
+
+test('D-7 M-K2：position 命中后抑制同块被包含的 org 命中（某大学 / 某大学校长 只出 position 一条）', () => {
+  const pack = mkPack('M-K2', [
+    mkEntry('mk2:org:uni', 'M-K2', 'org', '某大学', undefined, { effectiveFrom: '2024-01-01' }),
+    mkEntry('mk2:position:uni', 'M-K2', 'position', '某大学·校长', undefined, {
+      effectiveFrom: '2024-01-01', person: '张建国', org: '某大学', title: '校长', position: '某大学·校长', validFrom: '2024-01-01', validTo: null,
+    }),
+  ])
+  const blocks = [
+    mkBlock(0, '张建国任某大学校长。'), // 「某大学」被「某大学校长」包住 → org 抑制
+    mkBlock(1, '某大学召开会议。'), // 无 position 命中 → org 照出
+  ]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [pack], OPTS)
+  assertInvariants(bm, r)
+  const pos = byRule(r, 'KB-MK2-POSITION')
+  assert.equal(pos.length, 1)
+  assert.equal(pos[0]!.old, '某大学校长')
+  const org = byRule(r, 'KB-MK2-ORG')
+  assert.equal(org.length, 1)
+  assert.equal(org[0]!.blockId, 'ch01.b002')
+  assert.equal(org[0]!.old, '某大学')
 })

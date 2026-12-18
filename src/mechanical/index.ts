@@ -206,12 +206,14 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
   // ---- 7) 收尾：去重 + 排序（确定性）----
   const finalFindings = finalizeFindings(bm, findings)
 
-  // ---- 8) 覆盖账本（100% 块扫描）----
+  // ---- 8) 覆盖账本（100% 块扫描；有检查器抛错 → failedCheckers 记入，本次标「未完成」）----
+  const failedCheckers = [...new Set(errors.map((e) => e.checkerId))]
   const coverage = safe('coverage', () => runMechanicalCoverage(bm, finalFindings, errors), {
     scannedBlocks: 0,
     totalBlocks: Array.isArray(bm?.blocks) ? bm.blocks.length : 0,
     scannedRatio: 0,
     errors: errors.slice(),
+    failedCheckers,
   })
 
   return { findings: finalFindings, citationAudit, coverage, errors }
@@ -220,6 +222,7 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
 // ---------------------------------------------------------------- 便捷再导出（供 fuse / CLI 直接引用）
 
 export { runMechanicalCoverage, coverageComplete } from './coverage-mech.ts'
+export type { MechanicalCoverageDetail } from './coverage-mech.ts'
 export { checkNumbering, checkCrossrefs, checkNumberingAll, parseCaption, parseChapterNumber } from './checkers/numbering.ts'
 export { checkArithmetic } from './checkers/arithmetic.ts'
 export { checkDuplicate, simhash64, hamming64, SHINGLE_SIZE, MIN_EXACT_CHARS } from './checkers/duplicate.ts'

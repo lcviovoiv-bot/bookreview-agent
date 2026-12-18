@@ -11,6 +11,9 @@
  *      meta.supersededBy / meta.supersedes 非空 → ruleTag 'law_superseded'（旧版本表述）。
  *   5. 条款号存在性：块内出现法规名称、且块内引用的「第…条」不在该条目已知条款集合（meta.articles，
  *      缺省 [meta.article]）里 → KB-MK3-LAW-ARTICLE-MISSING，ruleTag 'law_article_not_found'。
+ *      · D-1：条款号**就近归属**到最近的法规名称（仅当归属结果 === 本条目法规名称时才判）；
+ *        归属不明（与任何法规名称的距离都超过 LAW_ARTICLE_WINDOW，或中间夹着另一部《…》书名号）→ 跳过。
+ *      · D-2：条目没有任何条款元数据（knownArticles 为空）→ 不做条款号存在性判定（不报落空），只 warn。
  *
  * 命中一律：origin 'rule_k'、confirmState 'pending'、triage 'suspected'、severity 'MAJOR'（pending 上限）、
  * confidence 'certain'、category 'compliance'、confirmSeverity 'BLOCKER'、basis.pack 必带。
@@ -32,6 +35,7 @@ import {
   scannableBlocks,
   sortedEntries,
   supersedesOf,
+  warnOnce,
 } from './shared.ts'
 import type { PackInfo } from './shared.ts'
 import type { KbCtx, KbPassResult } from './types.ts'
@@ -51,6 +55,32 @@ export function articlesInBlock(text: string): { start: number; end: number; val
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) out.push({ start: m.index, end: m.index + m[0].length, value: m[0] })
   return out
+}
+
+/** 「第…条」归属窗口：条款号与法规名称字面之间的距离上限（UTF-16 code unit）。 */
+export const LAW_ARTICLE_WINDOW = 20
+
+/**
+ * 把块内一个条款号就近归属到法规名称字面（D-1）：
+ *  - 取**最近的前置**法规名称字面，且条款号须落在它之后的 window 字窗口内；
+ *  - 若二者之间出现另一个「《」（夹着别的书名的法规）→ 归属不明 → null；
+ *  - 归属不明 → null（调用方跳过，不报 law_article_not_found）。
+ * 只认「名称之后的条款号」（不向后回退找名称），避免「第五十七条……见《某法》」被错挂。
+ */
+export function attributeArticleToLaw(
+  text: string,
+  aStart: number,
+  mentions: { start: number; end: number; literal: string }[],
+  window = LAW_ARTICLE_WINDOW,
+): string | null {
+  let prev: { start: number; end: number; literal: string } | null = null
+  for (const m of mentions) {
+    if (m.end <= aStart && (prev === null || m.end > prev.end)) prev = m
+  }
+  if (prev === null) return null
+  if (aStart - prev.end > window) return null
+  if (text.slice(prev.end, aStart).includes('《')) return null
+  return prev.literal
 }
 
 /** 条目已知条款号集合（meta.articles[] + meta.article 的条号部分）。 */
@@ -92,6 +122,12 @@ export function checkLaw(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
 
   for (const pack of packs) {
     if (pack.packId !== 'M-K3') continue
+    // 全包法规名称字面（含缺日期 / 晚于 asOf 的条目）：只用于把「第…条」就近归属到正确的法规（D-1）。
+    const allLawNames = dedupeStrings(pack.entries.flatMap((e) => {
+      if (str(e.kind) !== 'law') return []
+      const em = (e.meta ?? {}) as Record<string, unknown>
+      return [str(em.lawName), str(e.text)]
+    }))
     for (const entry of sortedEntries(pack)) {
       if (str(entry.kind) !== 'law') continue
       const ef = effectiveFromOf('M-K3', entry)
@@ -162,17 +198,23 @@ export function checkLaw(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
       //    口径：**条款号存在性**（「第…条」不属于该条目已知条款 → law_article_not_found）；
       //    「该条目记载的条款号」本身出现在稿件里只是合规提示（ruleTag 'law_article'），
       //    不与「条款号落空」重复计数（同一 (block, 条号) 只出 1 条：落空优先）。
+      //    D-1：条款号就近归属（只判归属到本条目法规名称的「第…条」；归属不明跳过）。
+      //    D-2：known 为空（条目无条款元数据）→ 不做存在性判定，只 warn。
+      if (known.length === 0) {
+        warnOnce(ctx, `M-K3 ${String(entry.entryId ?? '')}: 条目没有条款元数据（meta.articles / meta.article 为空）→ 跳过条款号存在性判定`)
+        continue
+      }
       const knownLower = known.join('、')
-      const artRe = /第[一二三四五六七八九十百千零〇\d]+条(?:之[一二三四五六七八九十]+)?/g
       for (const { block } of blocks) {
         const nameHits = scanLiterals(block.text, lawName)
         if (nameHits.length === 0) continue
-        let m: RegExpExecArray | null
-        artRe.lastIndex = 0
-        while ((m = artRe.exec(block.text)) !== null) {
-          const aStart = m.index
-          const aEnd = m.index + m[0].length
-          const value = m[0]
+        const mentions = scanLiterals(block.text, allLawNames)
+        for (const art of articlesInBlock(block.text)) {
+          const owner = attributeArticleToLaw(block.text, art.start, mentions)
+          if (owner === null || !lawName.includes(owner)) continue
+          const aStart = art.start
+          const aEnd = art.end
+          const value = art.value
           const found = known.includes(value)
           out.candidates.push(ruleKCandidate({
             packId: 'M-K3',

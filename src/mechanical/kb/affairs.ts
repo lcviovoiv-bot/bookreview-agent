@@ -27,12 +27,15 @@
  * ── P2  oldPattern ∈ manuscript && asOf ≥ effectiveFrom ────────────────────────────────────
  *  对 formulations[{ oldPattern, newPattern, effectiveFrom, sourceEventId }]（entry.effectiveFrom ≤ asOf 且
  *  formulation.effectiveFrom ≤ asOf）：在可扫描块里找 oldPattern 的字面出现。
- *  **引述过滤（收紧）**：仅当 oldPattern
+ *  **引述过滤（收紧，D-4）**：仅当 oldPattern
  *      · 位于引号内（“” 「」 『』 ""），或
- *      · 与明确引述 / 否定标记共现**且带引号**（±20 字窗口内有引号字符 + 引述/否定标记短语，
+ *      · **紧邻**一个引号区间（引号区间包住 oldPattern 或与 oldPattern 间距 ≤ QUOTE_ADJACENT_GAP），
+ *        且该引号区间**紧贴**明确引述 / 否定标记短语（标记间距 ≤ QUOTE_ADJACENT_GAP，
  *        如「过去曾称『…』」「不再使用『…』」）
  *     → 不命中，只进 risk 待核（ruleId 'KB-MK2N-P2'、ruleTag 'affairs_p2_quoted'）并计 quoteFiltered；
  *  「原 / 以前 / 过去 / 曾」等高频词**单独出现不触发过滤**（标记必须是短语，且必须带引号）。
+ *  窗口内「任意有引号 + 任意有标记」**不再**触发过滤（如
+ *  「文件明确不再使用「高质量发展」，但以前常说又快又好发展。」→ 仍判 P2）。
  *  未过滤 → P2 命中（ruleId 'KB-MK2N-P2'、ruleTag 'affairs_p2_quote_old'、confirmSeverity 'CRITICAL'、
  *  newText = newPattern）。
  *
@@ -271,24 +274,65 @@ function inQuotedRanges(ranges: { start: number; end: number }[], start: number,
   return false
 }
 
+/** 引号区间（不含引号本身）与 [start, end) 之间的间隔字数；引号字符本身不计入间隔。 */
+function quoteGap(text: string, q: { start: number; end: number }, start: number, end: number): number {
+  if (q.end <= start) {
+    let s = text.slice(q.end, start)
+    if (s.length > 0 && CLOSERS[s[0]!] !== undefined) s = s.slice(1)
+    return s.length
+  }
+  if (q.start >= end) {
+    let s = text.slice(end, q.start)
+    if (s.length > 0 && QUOTE_PAIRS[s[s.length - 1]!] !== undefined) s = s.slice(0, -1)
+    return s.length
+  }
+  return 0
+}
+
 /**
  * 明确引述 / 否定标记**短语**。注意：不让「原 / 以前 / 过去 / 曾」等高频词单独进入（v1.7 收紧口径）。
  */
 const QUOTE_MARKERS =
   /(?:过去曾称|曾称|曾用|旧称|原称|以前称|曾有|被称为|被称作|称之为|所谓|不再使用|不再沿用|不再提|不再采用|停止使用|弃用|废止使用|误称为|错称|旧提法|原提法|旧表述)/
 
-/** 引述过滤窗口半径（± 字）。v1.4 复审判注「P2 引述过滤（±20 字）」。 */
+/** 引述过滤旧窗口半径（± 字）——D-4 起不再用于「任意引号 + 任意标记」判定，保留导出兼容。 */
 export const QUOTE_FILTER_WINDOW = 20
 
+/** 引号区间与 oldPattern / 标记短语之间的最大间距（字）。D-4：必须「紧邻」。 */
+export const QUOTE_ADJACENT_GAP = 2
+
+/** 标记短语与区间 [start, end) 的最小间距（≤ gap 视为紧贴）；无则 null。 */
+function markerGap(text: string, start: number, end: number, re: RegExp): number | null {
+  let best: number | null = null
+  const g = new RegExp(re.source, 'g')
+  let m: RegExpExecArray | null
+  while ((m = g.exec(text)) !== null) {
+    if (m[0].length === 0) { g.lastIndex++; continue }
+    const ms = m.index
+    const me = m.index + m[0].length
+    const gap = me <= start ? start - me : ms >= end ? ms - end : 0
+    if (gap <= QUOTE_ADJACENT_GAP && (best === null || gap < best)) best = gap
+  }
+  return best
+}
+
 /**
- * P2 引述过滤：oldPattern 位于引号内，或 ±20 字窗口内「带引号 + 引述/否定标记短语」→ true（不命中，只进 risk）。
+ * P2 引述过滤（D-4 收紧）：
+ *   1. oldPattern 位于引号区间内 → true；
+ *   2. 否则，存在一个**紧邻 oldPattern**（间距 ≤ QUOTE_ADJACENT_GAP）的引号区间，且该引号区间
+ *      **紧贴**引述 / 否定标记短语（间距 ≤ QUOTE_ADJACENT_GAP）→ true；
+ *   3. 窗口内「任意有引号 + 任意有标记」→ false（不再触发过滤）。
  */
 export function isQuoteFiltered(text: string, start: number, end: number, ranges?: { start: number; end: number }[]): boolean {
   const qr = ranges ?? quotedRanges(text)
   if (inQuotedRanges(qr, start, end)) return true
-  const win = text.slice(Math.max(0, start - QUOTE_FILTER_WINDOW), Math.min(text.length, end + QUOTE_FILTER_WINDOW))
-  const hasQuote = /[“”「」『』"]/.test(win)
-  return hasQuote && QUOTE_MARKERS.test(win)
+  for (const q of qr) {
+    if (quoteGap(text, q, start, end) > QUOTE_ADJACENT_GAP) continue
+    if (markerGap(text, q.start, q.end, QUOTE_MARKERS) !== null) return true
+    // 标记紧贴 oldPattern 本身（引号与标记分居 oldPattern 两侧时也算）
+    if (markerGap(text, start, end, QUOTE_MARKERS) !== null) return true
+  }
+  return false
 }
 
 // ---------------------------------------------------------------- helpers
@@ -351,9 +395,12 @@ function p1(pack: PackInfo, appts: Appointment[], claims: Claim[], ctx: KbCtx, o
     const state = holderOf(recs, ctx.asOf)
 
     // 两个计数器彼此独立：
-    //  · chainGaps：该 position 的 appointments 构不成可算任职链（不可算 → 不命中，只计数）
+    //  · chainGaps：该 position 的 appointments 构不成可算任职链（gap 或 no-data 都不可算 → 不命中，只计数；D-5：no-data 也计）
     //  · claimsNotExtracted：该 position 有 appointments 但 claims 无对应声明（不判 P1，强制 risk 待核）
-    if (state.status === 'gap') out.chainGaps = (out.chainGaps ?? 0) + 1
+    if (state.status !== 'ok') out.chainGaps = (out.chainGaps ?? 0) + 1
+    if (state.status === 'no-data') {
+      warnOnce(ctx, `M-K2N position「${pos}」在 asOf ${ctx.asOf} 无可算任职链（no-data）→ 计 chainGaps，不判 P1`)
+    }
 
     if (matchedClaims.length === 0) {
       out.claimsNotExtracted = (out.claimsNotExtracted ?? 0) + 1
