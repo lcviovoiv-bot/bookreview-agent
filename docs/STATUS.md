@@ -22,8 +22,14 @@
 
 | 编号 | 任务板 id | 工程师 | 审查员 | 状态 | 证据 |
 | --- | --- | --- | --- | --- | --- |
-| B0-01 | | | | DOING | |
-| B0-02 | | | | DOING | |
-| B0-03 | | | | DOING | |
-| B0-04 | | | | DOING | |
-| B0-05 | | | | DOING | |
+| B0-01 | task-1 | eng-b0-01 | | DOING | |
+| B0-02 | task-2 | eng-b0-02 | | DOING | |
+| B0-03 | task-3 | eng-b0-03 | | DOING | |
+| B0-04 | task-4 | eng-b0-04 | | DOING | |
+| B0-05 | task-5 | eng-b0-05 | | DOING | |
+| B1-01 | task-6 | eng-b1-01 | | DOING | |
+| B1-02 | task-7 | eng-b1-02 | | DOING | |
+| B2-01 | task-8 | eng-b2-01 | | DOING | |
+| B2-02 | task-9 | (待派：等 task-8 类型) | | TODO | |
+| B2-03 | task-10 | eng-b2-03 | | DOING | |
+| B2-04 | (待建) | | | TODO | |

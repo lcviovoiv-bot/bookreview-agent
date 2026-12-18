@@ -1,0 +1,110 @@
+/**
+ * structure/anchors.ts —— 引文锚点回定位与 BookLocation 校验（B0-05）。
+ *
+ * 口径（docs/CONTRACTS.md §0/§2）：
+ *  - 所有偏移为 UTF-16 code unit、半开区间 [charStart, charEnd)，相对块原文 block.text。
+ *  - resolveQuote：原文（raw）命中优先（多命中按 hintStart / prefix / suffix 消歧），
+ *    否则在 NFKC 规范化文本上回定位并把结果映射回原偏移；失配返回 null（不抛错——调用方据此记 unanchored）。
+ *  - makeBookLocation：给定块内区间生成 BookLocation，quoteSelector 自动取 ±24 字上下文。
+ *  - verifyLocation：块存在 && 区间合法 && slice === quoteSelector.exact && chapterId 一致。
+ */
+import type { BookBlock, BookLocation, BookMap, Chapter } from '../contracts.ts'
+import { BrError } from '../util/errors.ts'
+import { locateQuote, makeSelector } from '../util/text.ts'
+
+/** quoteSelector 上下文半径（字符数）。CONTRACTS §2：±24 字。 */
+export const QUOTE_CONTEXT = 24
+
+export interface QuoteHit {
+  start: number
+  end: number
+}
+
+/**
+ * 在块文本中回定位一段引文。
+ * 命中规则完全由 util/text.locateQuote 给出：raw indexOf 全部命中 → 有 hintStart 取最近 →
+ * 多命中且有 prefix/suffix 时按上下文得分取最优；raw 无命中则 NFKC 规范化后查找并映射回原偏移。
+ * 无命中（含 exact 为空串）返回 null。
+ */
+export function resolveQuote(
+  blockText: string,
+  exact: string,
+  prefix?: string,
+  suffix?: string,
+  hintStart?: number,
+): QuoteHit | null {
+  if (typeof blockText !== 'string' || typeof exact !== 'string' || exact.length === 0) return null
+  const hint = typeof hintStart === 'number' && Number.isFinite(hintStart) ? hintStart : -1
+  const hit = locateQuote(blockText, exact, prefix ?? '', suffix ?? '', hint)
+  if (!hit) return null
+  // 防御：locateQuote 的结果必须落在块内且非空
+  if (hit.start < 0 || hit.end > blockText.length || hit.end <= hit.start) return null
+  return { start: hit.start, end: hit.end }
+}
+
+/** 按 blockId 取块（不存在返回 undefined）。O(n) 线性扫描，块数量级为千，够用。 */
+export function blockById(bm: BookMap, id: string): BookBlock | undefined {
+  if (!bm || typeof id !== 'string') return undefined
+  const blocks = bm.blocks ?? []
+  for (const b of blocks) if (b.blockId === id) return b
+  return undefined
+}
+
+/** 取块所属章（块不存在返回 undefined）。 */
+export function chapterOfBlock(bm: BookMap, blockId: string): Chapter | undefined {
+  const block = blockById(bm, blockId)
+  if (!block) return undefined
+  for (const c of bm.chapters ?? []) if (c.chapterId === block.chapterId) return c
+  return undefined
+}
+
+/**
+ * 由块内区间生成 BookLocation（quoteSelector 自动取 ±24 字上下文）。
+ * 块不存在抛 BrError('ANCHOR_BLOCK_NOT_FOUND')；区间非法（非整数 / 越界 / 空区间）抛 BrError('ANCHOR_RANGE_INVALID')。
+ * 确定性：同 bm + 参数两次调用逐字段相同。
+ */
+export function makeBookLocation(bm: BookMap, blockId: string, start: number, end: number): BookLocation {
+  const block = blockById(bm, blockId)
+  if (!block) {
+    throw new BrError('ANCHOR_BLOCK_NOT_FOUND', `block not found: ${blockId}`)
+  }
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end > block.text.length ||
+    end <= start
+  ) {
+    throw new BrError(
+      'ANCHOR_RANGE_INVALID',
+      `invalid range [${start}, ${end}) for block ${blockId} (length ${block.text.length})`,
+    )
+  }
+  return {
+    chapterId: block.chapterId,
+    blockId: block.blockId,
+    charStart: start,
+    charEnd: end,
+    quoteSelector: makeSelector(block.text, start, end, QUOTE_CONTEXT),
+  }
+}
+
+/**
+ * 校验 BookLocation 是否在当前 BookMap 上仍成立（纯判定，不抛错）：
+ *  - 块存在；
+ *  - chapterId 与块所属章一致；
+ *  - 区间为整数且 0 ≤ charStart < charEnd ≤ block.text.length；
+ *  - block.text.slice(charStart, charEnd) === loc.quoteSelector.exact（且 exact 非空）。
+ */
+export function verifyLocation(bm: BookMap, loc: BookLocation): boolean {
+  if (!bm || !loc || typeof loc !== 'object') return false
+  const block = blockById(bm, loc.blockId)
+  if (!block) return false
+  if (loc.chapterId !== block.chapterId) return false
+  const { charStart: s, charEnd: e } = loc
+  if (!Number.isInteger(s) || !Number.isInteger(e)) return false
+  if (s < 0 || e > block.text.length || e <= s) return false
+  const sel = loc.quoteSelector
+  if (!sel || typeof sel.exact !== 'string' || sel.exact.length === 0) return false
+  return block.text.slice(s, e) === sel.exact
+}
