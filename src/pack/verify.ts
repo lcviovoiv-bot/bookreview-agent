@@ -2,10 +2,11 @@
  * src/pack/verify.ts —— .bpkg 验签（B2-03；v1.7 §5.2 签名与信任 / 防回滚）。
  *
  * verifyPack(file, trust) 做完全部确定性校验，任一项不符返回 `{ ok:false, reason }`（不抛错）：
- *   1. zip 可读，成员齐备：manifest.json / entries.jsonl.gz / origins.jsonl / signature.bin
+ *   1. zip 可读；成员集合**恰为** 4 个固定成员 manifest.json / entries.jsonl.gz / origins.jsonl / signature.bin（无重名 / 无多余 / 无缺失）
  *   2. manifest.json 结构合法（packId ∈ PACK_IDS、version / minPrevVersion 是合法版本号、builtAt、entries 计数、sha 表）
  *   3. manifest.sha 绑定：成员文件原始字节的 sha256 必须与 manifest.sha[成员名] 一致
- *   4. 签名：signature.bin（base64）是 trust.current 公钥对 **manifest.json 原始字节** 的 ed25519 有效签名
+ *   4. 签名：signature.bin 必须是 88 字节规范 base64（解码恰 64 字节、重新编码逐字符相同，不做 trim），
+ *      且是 trust.current 公钥对 **manifest.json 原始字节** 的 ed25519 有效签名
  *   5. entries.jsonl.gz 可 gunzip、逐行 JSON 合法、每条 PackEntry 形状合法、entryId 唯一、
  *      packId 与 manifest.packId 一致、条数 === manifest.entries
  *   6. origins.jsonl 逐行 JSON 合法（每行一个对象）
@@ -21,7 +22,7 @@ import { gunzipSync } from 'node:zlib'
 import { readFileSync } from 'node:fs'
 import { sha256 } from '../util/hash.ts'
 import { zipRead } from '../util/zip.ts'
-import { currentPublicKey, verifySignature } from './trust.ts'
+import { currentPublicKey, verifySignature, ED25519_SIG_BASE64_LEN } from './trust.ts'
 import { isPackId } from './types.ts'
 import type { PackEntry, PackManifest, PackOrigin, TrustFile } from './types.ts'
 import { compareVersions, isValidVersion } from './version.ts'
@@ -115,13 +116,24 @@ function validateManifestShape(m: unknown): string | null {
 /** 对已读入内存的 .bpkg 字节做全部校验。 */
 export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'): VerifyResult {
   const fail = (reason: string, code: VerifyResult['code'] = 'MANIFEST'): VerifyResult => ({ ok: false, code, reason, sha256: sha256(buf) })
-  let members: Map<string, Buffer>
+  let rawEntries: { name: string; data: Buffer }[]
   try {
-    members = new Map(zipRead(buf).map((e) => [e.name, e.data]))
+    rawEntries = zipRead(buf)
   } catch (e) {
     return fail(`not a valid .bpkg zip (${file}): ${e instanceof Error ? e.message : String(e)}`, 'ZIP')
   }
-  for (const name of PACK_MEMBERS) if (!members.has(name)) return fail(`missing member: ${name}`, 'MISSING_MEMBER')
+  // 成员集合必须恰为 4 个固定成员：无重名、无多余成员、无缺失
+  const seenNames = new Set<string>()
+  for (const e of rawEntries) {
+    if (seenNames.has(e.name)) return fail(`duplicate zip member: ${e.name}`, 'ZIP')
+    seenNames.add(e.name)
+  }
+  for (const name of PACK_MEMBERS) if (!seenNames.has(name)) return fail(`missing member: ${name}`, 'MISSING_MEMBER')
+  for (const name of seenNames) {
+    if (!(PACK_MEMBERS as readonly string[]).includes(name)) return fail(`unexpected zip member: ${name} (only ${PACK_MEMBERS.join(' / ')} allowed)`, 'ZIP')
+  }
+  const members = new Map(rawEntries.map((e) => [e.name, e.data]))
+  if (rawEntries.length !== PACK_MEMBERS.length) return fail(`zip has ${rawEntries.length} members, expected exactly ${PACK_MEMBERS.length}`, 'ZIP')
 
   const manifestRaw = members.get(MEMBER_MANIFEST)!
   let parsedManifest: unknown
@@ -155,8 +167,17 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
   } catch (e) {
     return fail(`trust: ${e instanceof Error ? e.message : String(e)}`)
   }
-  const sig = members.get(MEMBER_SIGNATURE)!.toString('utf8').trim()
-  if (sig.length === 0) return fail('signature.bin is empty', 'SIGNATURE')
+  // signature.bin 严格校验：不加 trim、不靠宽松 base64 —— 字节必须恰为 64 字节规范 base64（88 字符），
+  // 重新编码后逐字符相同；尾字节改一格 / 追加垃圾 / 前后换行一律拒。
+  const sigRaw = members.get(MEMBER_SIGNATURE)!
+  if (sigRaw.length === 0) return fail('signature.bin is empty', 'SIGNATURE')
+  const sig = sigRaw.toString('utf8')
+  if (Buffer.byteLength(sig, 'utf8') !== sigRaw.length || sigRaw.length !== ED25519_SIG_BASE64_LEN) {
+    return fail(`signature.bin: must be exactly ${ED25519_SIG_BASE64_LEN} bytes of canonical base64 (got ${sigRaw.length} bytes)`, 'SIGNATURE')
+  }
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(sig) || Buffer.from(sig, 'base64').toString('base64') !== sig) {
+    return fail('signature.bin: not canonical base64 for a 64-byte ed25519 signature', 'SIGNATURE')
+  }
   if (!verifySignature(pub, manifestRaw, sig)) return fail(`signature invalid: manifest.json is not signed by trust.current ('${String(trust?.current)}')`, 'SIGNATURE')
 
   // entries.jsonl.gz

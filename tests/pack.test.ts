@@ -14,7 +14,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,13 +25,13 @@ import { zipRead, zipWrite } from '../src/util/zip.ts'
 import { BrError } from '../src/util/errors.ts'
 import { sha256 } from '../src/util/hash.ts'
 import { generateKeyPair, signBytes, verifySignature, createTrust, saveTrust, loadTrust, currentPublicKey } from '../src/pack/trust.ts'
-import { verifyPack, packContentSha256 } from '../src/pack/verify.ts'
+import { verifyPack, packContentSha256, PACK_MEMBERS } from '../src/pack/verify.ts'
 import { loadPack, installPack, listInstalled, readInstalledIndex } from '../src/pack/load.ts'
 import { compareVersions, isValidVersion } from '../src/pack/version.ts'
 import { isIsoDate, isIsoDateTime } from '../src/pack/validate.ts'
 import { buildPack } from '../src/tools/build-pack.ts'
 import type { PackEntry, PackManifest, TrustFile } from '../src/pack/types.ts'
-import { buildNewsPack, validateNews, normalizePosition, validateSignoff } from '../tools/build-news-pack.ts'
+import { buildNewsPack, validateNews, normalizePosition, validateSignoff, newsContentSha256, verifyOnly, EXACT_TEXT_MAX_CHARS } from '../tools/build-news-pack.ts'
 import type { NewsItem, Signoff } from '../tools/build-news-pack.ts'
 import { buildMockPacks, mockK2NNews, mockK2NSignoff, MOCK_BUILT_AT, MOCK_SIGNED_OFF_AT } from '../tools/build-mock-packs.ts'
 
@@ -157,7 +158,16 @@ test('version: compareVersions / isValidVersion', () => {
   assert.equal(compareVersions('2.0.0', '1.99.99'), 1)
   assert.equal(compareVersions('1.0', '1.0.0'), 0)
   assert.equal(compareVersions('1.0.0', '1.0'), 0)
-  assert.equal(compareVersions('1.0.0-rc1', '1.0.0'), 1) // 非数字段 < 数字段
+  // semver：预发布后缀 < 无后缀
+  assert.equal(compareVersions('1.0.0-rc1', '1.0.0'), -1)
+  assert.equal(compareVersions('1.0.0', '1.0.0-rc1'), 1)
+  assert.equal(compareVersions('1.0.0-rc1', '1.0.0-rc2'), -1)
+  assert.equal(compareVersions('1.0.0-rc', '1.0.0-rc.1'), -1)
+  assert.equal(compareVersions('1.0.0-alpha', '1.0.0-beta'), -1)
+  assert.equal(compareVersions('1.0.0-1', '1.0.0-alpha'), -1) // 数字标识符 < 非数字
+  assert.equal(compareVersions('1.0.0-rc1', '1.0.0-rc1'), 0)
+  assert.equal(compareVersions('1.0.1-rc1', '1.0.0'), 1) // core 更大就是更大
+  assert.equal(compareVersions('1.0.0-rc1', '0.9.9'), 1)
   assert.ok(isValidVersion('1.0.0'))
   assert.ok(isValidVersion('2026.01.15'))
   assert.ok(!isValidVersion(''))
@@ -440,14 +450,13 @@ test('M-K2N 审签不完整：A/B 同一人 / sha 不符 / 缺 countersignedBy �
     entryId: 'mk2n:ev-1', packId: 'M-K2N', kind: 'affairs', text: 't', meta: { eventId: 'ev-1' },
   }] as PackEntry[]
   const contentSha = packContentSha256(entries.map((e) => JSON.stringify(e)).join('\n') + '\n', '')
-  // 正常双签 → signedOff:true
+  // 正常双签 → signedOff:true（不再有 if 跳过断言；entriesDir 的 JSON 字段序与 normalizeEntry 一致，contentSha 必然匹配）
   const good = await build(entriesDir(entries), {
     packId: 'M-K2N', signedOffBy: 'A', countersignedBy: 'B', signedOffAt: '2026-01-15T00:00:00.000Z', signedOffSha256: contentSha,
   })
-  if (verifyPack(good.file, TRUST).signedOff !== true) {
-    // entriesDir 序列化字段序与 buildPack normalizeEntry 一致时才成立；否则仅断言反向
-    assert.equal(verifyPack(good.file, TRUST).signedOff, false)
-  }
+  const vg = verifyPack(good.file, TRUST)
+  assert.equal(vg.ok, true, vg.reason)
+  assert.equal(vg.signedOff, true)
   const samePerson = await build(entriesDir(entries), {
     packId: 'M-K2N', signedOffBy: 'A', countersignedBy: 'A', signedOffAt: '2026-01-15T00:00:00.000Z',
   })
@@ -741,4 +750,293 @@ test('mock K2N 夹具：validateNews(mockK2NNews()) 通过，2 条事件均带 a
   // 首任显式 predecessor:null，第二任带前任人名
   assert.equal(news[0]!.appointments![0]!.predecessor, null)
   assert.equal(news[1]!.appointments![0]!.predecessor, '王立新')
+})
+
+
+// ================================================================ 审查员加固轮（rev-b2-03 D-1 … D-11）
+
+const NODE = process.execPath
+const NEWS_CLI = join(REPO_ROOT, 'tools', 'build-news-pack.ts')
+
+/** 改 zip 里某个成员的原始字节（不做重签）→ 写回新文件。 */
+async function tamperMember(built: BuiltPack, member: string, mutate: (data: Buffer) => Buffer, name: string): Promise<string> {
+  const map = readZipMap(built.file)
+  const cur = map.get(member)!
+  map.set(member, mutate(cur))
+  const f = join(built.dir, name)
+  writeZipMap(f, map)
+  return f
+}
+
+// ---------------- D-1 signature.bin 严格规范 base64
+
+test('D-1 signature.bin 尾字节改一格 / 追加垃圾 / 前后换行 / 丢填充 → 全部拒（不再 trim、不靠宽松 base64）', async () => {
+  const b = await build(entriesDir(sampleEntries('M-K1', 3)))
+  const sig = readZipMap(b.file).get('signature.bin')!.toString('utf8')
+  assert.equal(sig.length, 88)
+  assert.equal(Buffer.from(sig, 'base64').length, 64)
+  assert.equal(Buffer.from(sig, 'base64').toString('base64'), sig)
+  assert.equal(verifyPack(b.file, TRUST).signedOff, true)
+
+  const last = sig[sig.length - 1]!
+  const swapped = last === '=' ? 'A' : '='
+  const variants: [string, () => Buffer][] = [
+    ['last-char-flipped-padding', () => Buffer.from(sig.slice(0, -1) + 'A', 'utf8')], // 末位 '=' → 'A'（末字节被改）
+    ['last-char-flipped-byte', () => Buffer.from(sig.slice(0, 86) + (sig[86] === 'A' ? 'B' : 'A') + '==', 'utf8')], // 末数据字符改一格
+    ['append-garbage', () => Buffer.from(sig + 'GARBAGE', 'utf8')],
+    ['append-newline', () => Buffer.from(sig + '\n', 'utf8')],
+    ['leading-newline', () => Buffer.from('\n' + sig, 'utf8')],
+    ['strip-padding', () => Buffer.from(sig.replace(/==$/, ''), 'utf8')],
+    ['spaces', () => Buffer.from(sig.slice(0, 10) + ' ' + sig.slice(11), 'utf8')],
+  ]
+  for (const [label, mutate] of variants) {
+    const f = await tamperMember(b, 'signature.bin', mutate, `sig-${label}.bpkg`)
+    const v = verifyPack(f, TRUST)
+    assert.equal(v.ok, false, `${label}: should be rejected (got ok:true)`)
+    assert.equal(v.code, 'SIGNATURE', `${label}: code=${String(v.code)} reason=${String(v.reason)}`)
+    assert.ok(v.reason && v.reason.includes('signature'), `${label}: ${v.reason}`)
+  }
+  assert.notEqual(swapped, last) // 上面的 'A' 分支确保真的改了一个字符
+  // verifySignature 直接调用同样严格
+  const kp = generateKeyPair('strict')
+  const data = Buffer.from('x')
+  const goodSig = signBytes(kp.privateKeyPem, data)
+  assert.equal(verifySignature(kp.publicKeyPem, data, goodSig), true)
+  assert.equal(verifySignature(kp.publicKeyPem, data, goodSig + '\n'), false)
+  assert.equal(verifySignature(kp.publicKeyPem, data, goodSig + 'AAAA'), false)
+  assert.equal(verifySignature(kp.publicKeyPem, data, ' ' + goodSig), false)
+  assert.equal(verifySignature(kp.publicKeyPem, data, goodSig.slice(0, -1) + 'A'), false)
+  assert.equal(verifySignature(kp.publicKeyPem, data, goodSig.replace(/=$/, '')), false)
+})
+
+// ---------------- D-2 预发布后缀
+
+test('D-2 预发布版本不算升级：已装 1.0.0 后装 1.0.0-rc1 → PACK_ROLLBACK；1.0.0-rc1 → 1.0.0 可升', async () => {
+  const dir = tmp('bpkg-prerelease-')
+  const rel = await build(entriesDir(sampleEntries('M-K1', 2)), { version: '1.0.0' })
+  installPack(rel.file, dir, TRUST)
+  const rc = await build(entriesDir(sampleEntries('M-K1', 2)), { version: '1.0.0-rc1' })
+  assert.equal(verifyPack(rc.file, TRUST).ok, true) // 包本身签名有效（rc >= minPrevVersion 0.0.0）
+  assert.throws(() => installPack(rc.file, dir, TRUST), (e: unknown) => e instanceof BrError && e.code === 'PACK_ROLLBACK')
+  assert.equal(listInstalled(dir)[0]!.version, '1.0.0')
+
+  // rc 先装 → 正式版可升
+  const dir2 = tmp('bpkg-prerelease2-')
+  installPack(rc.file, dir2, TRUST)
+  assert.equal(listInstalled(dir2)[0]!.version, '1.0.0-rc1')
+  assert.equal(installPack(rel.file, dir2, TRUST).record.version, '1.0.0')
+  // 再装 rc1 → 回滚拒
+  assert.throws(() => installPack(rc.file, dir2, TRUST), (e: unknown) => e instanceof BrError && e.code === 'PACK_ROLLBACK')
+  // 版本串 rc1 vs rc2 可升
+  const rc2 = await build(entriesDir(sampleEntries('M-K1', 2)), { version: '1.0.0-rc2' })
+  installPack(rc2.file, tmp('bpkg-prerelease3-'), TRUST) // 空目录首装 rc2 ok
+  const dir3 = tmp('bpkg-prerelease4-')
+  installPack(rc.file, dir3, TRUST)
+  assert.equal(installPack(rc2.file, dir3, TRUST).record.version, '1.0.0-rc2')
+})
+
+// ---------------- D-3 contentSha 与审签人无关
+
+test('D-3 contentSha256 与审签人无关：--dump-sha（不带审签 flags）== 实际打包的 signedOffSha256 == newsContentSha256', async () => {
+  const w = tmp('bpkg-dump-')
+  const newsFile = join(w, 'news.json')
+  writeFileSync(newsFile, JSON.stringify([newsItem({ eventId: 'ev-dump' })]), 'utf8')
+
+  const dump = spawnSync(NODE, [NEWS_CLI, newsFile, '--dump-sha'], { encoding: 'utf8' })
+  assert.equal(dump.status, 0, dump.stderr)
+  const dumped = JSON.parse(dump.stdout) as { contentSha256: string; validationErrors: string[] }
+  assert.deepEqual(dumped.validationErrors, [])
+  assert.ok(dump.stderr.includes('independent of signers'), dump.stderr)
+
+  // 不带审签 flags 的 dump == 带审签 flags 的 dump
+  const dumpSigned = spawnSync(NODE, [NEWS_CLI, newsFile, '--dump-sha', '--signed-by', '甲', '--countersigned-by', '乙', '--signed-at', '2026-01-15T00:00:00.000Z'], { encoding: 'utf8' })
+  assert.equal(dumpSigned.status, 0, dumpSigned.stderr)
+  assert.equal((JSON.parse(dumpSigned.stdout) as { contentSha256: string }).contentSha256, dumped.contentSha256)
+
+  // 与库函数 / 实际打包一致
+  assert.equal(newsContentSha256([newsItem({ eventId: 'ev-dump' })]).contentSha256, dumped.contentSha256)
+  const out = join(w, 'news.bpkg')
+  writeFileSync(join(w, 'priv.pem'), KEY.privateKeyPem, 'utf8')
+  // 用 dump 出来的 sha 当 --sha 打包（先 dump 后签的真实流程）
+  const pack = spawnSync(NODE, [NEWS_CLI, newsFile, '--out', out, '--key', join(w, 'priv.pem'), '--version', '1.0.0', '--built-at', '2026-01-15T00:00:00.000Z', '--signed-by', '值班编辑A', '--countersigned-by', '复核编辑B', '--signed-at', '2026-01-15T00:00:00.000Z', '--sha', dumped.contentSha256, '--no-signoff-sidecar'], { encoding: 'utf8' })
+  assert.equal(pack.status, 0, pack.stderr)
+  const r = JSON.parse(pack.stdout) as { contentSha256: string; sha256: string; file: string }
+  assert.equal(r.contentSha256, dumped.contentSha256)
+  const v = verifyPack(out, TRUST)
+  assert.equal(v.ok, true, v.reason)
+  assert.equal(v.signedOff, true)
+  assert.equal(v.manifest!.signedOffSha256, dumped.contentSha256)
+
+  // 反过来：给一个「不带 --sha、只给审签 flags」的打包，其 signedOffSha256 也等于 dump 值
+  const out2 = join(w, 'news2.bpkg')
+  const pack2 = spawnSync(NODE, [NEWS_CLI, newsFile, '--out', out2, '--key', join(w, 'priv.pem'), '--version', '1.0.0', '--built-at', '2026-01-15T00:00:00.000Z', '--signed-by', '别的审签人', '--countersigned-by', '另一个复核人', '--signed-at', '2026-02-01T00:00:00.000Z', '--no-signoff-sidecar'], { encoding: 'utf8' })
+  assert.equal(pack2.status, 0, pack2.stderr)
+  assert.equal((JSON.parse(pack2.stdout) as { contentSha256: string }).contentSha256, dumped.contentSha256)
+  assert.equal(verifyPack(out2, TRUST).signedOff, true)
+})
+
+// ---------------- D-4 buildPack origins 行必须是对象
+
+test('D-4 buildPack：origins 行不是对象 / 非法 JSON → BrError PACK_BUILD（不再出现 build 成功 verify 拒）', async () => {
+  const d1 = tmp('bpkg-orig-')
+  writeFileSync(join(d1, 'entries.jsonl'), sampleEntries('M-K1', 1).map((e) => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(d1, 'origins.jsonl'), JSON.stringify({ entryId: 'M-K1:e0' }) + '\n' + '"just-a-string"\n', 'utf8')
+  await assert.rejects(build(d1), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD' && /origins/.test(e.message))
+
+  const d2 = tmp('bpkg-orig2-')
+  writeFileSync(join(d2, 'entries.jsonl'), sampleEntries('M-K1', 1).map((e) => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(d2, 'origins.jsonl'), '{not json}\n', 'utf8')
+  await assert.rejects(build(d2), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD')
+
+  // origins 数组里塞非对象
+  const d3 = entriesDir(sampleEntries('M-K1', 1))
+  await assert.rejects(build(d3, { origins: ['nope'] }), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD')
+  // 合法 origins 仍过
+  const ok = await build(entriesDir(sampleEntries('M-K1', 1)), { origins: [{ entryId: 'M-K1:e0', license: 'internal-dev' }] })
+  assert.equal(verifyPack(ok.file, TRUST).ok, true)
+})
+
+// ---------------- D-5 --pack-id 不再被忽略
+
+test('D-5 buildNewsPack / CLI 的 packId：M-K2N 通过；别的 packId → PACK_NEWS（CLI exit 2）', async () => {
+  const out = tmp('bpkg-pid-')
+  await assert.rejects(buildNews([newsItem()], SIGNOFF, out, { packId: 'M-K1' }), (e: unknown) => e instanceof BrError && e.code === 'PACK_NEWS' && /M-K2N/.test(e.message))
+  const ok = await buildNews([newsItem()], SIGNOFF, out, { packId: 'M-K2N' })
+  assert.equal(verifyPack(ok.file, TRUST).manifest!.packId, 'M-K2N')
+
+  const w = tmp('bpkg-pid-cli-')
+  const newsFile = join(w, 'news.json')
+  writeFileSync(newsFile, JSON.stringify([newsItem()]), 'utf8')
+  writeFileSync(join(w, 'priv.pem'), KEY.privateKeyPem, 'utf8')
+  const bad = spawnSync(NODE, [NEWS_CLI, newsFile, '--out', join(w, 'x.bpkg'), '--key', join(w, 'priv.pem'), '--pack-id', 'M-K1', '--signed-by', 'A', '--countersigned-by', 'B', '--signed-at', '2026-01-15T00:00:00Z'], { encoding: 'utf8' })
+  assert.equal(bad.status, 2, bad.stderr)
+  assert.ok(bad.stderr.includes('pack-id must be M-K2N'))
+  assert.ok(!existsSync(join(w, 'x.bpkg')))
+})
+
+// ---------------- D-6 --verify-only 实现
+
+test('D-6 --verify-only：有效包 exit 0 打印 ok:true；篡改包 exit 1 打印 ok:false + reason', async () => {
+  const w = tmp('bpkg-verifyonly-')
+  const trustFile = join(w, 'trust.json')
+  saveTrust(trustFile, TRUST)
+  const b = await build(entriesDir(sampleEntries('M-K1', 2)))
+  const good = spawnSync(NODE, [NEWS_CLI, '--verify-only', b.file, '--trust', trustFile], { encoding: 'utf8' })
+  assert.equal(good.status, 0, good.stderr)
+  const goodJson = JSON.parse(good.stdout) as Record<string, unknown>
+  assert.equal(goodJson.ok, true)
+  assert.equal(goodJson.packId, 'M-K1')
+  assert.equal(goodJson.version, '1.0.0')
+  assert.equal(goodJson.signedOff, true)
+  assert.equal(goodJson.entries, 2)
+
+  const badFile = await tamperMember(b, 'entries.jsonl.gz', (d) => Buffer.concat([d, Buffer.from([0])]), 'tampered.bpkg')
+  const bad = spawnSync(NODE, [NEWS_CLI, '--verify-only', badFile, '--trust', trustFile], { encoding: 'utf8' })
+  assert.equal(bad.status, 1, bad.stdout)
+  const badJson = JSON.parse(bad.stdout) as Record<string, unknown>
+  assert.equal(badJson.ok, false)
+  assert.ok(typeof badJson.reason === 'string' && badJson.reason.length > 0)
+  // 库函数同口径
+  assert.equal(verifyOnly(b.file, trustFile).ok, true)
+  assert.equal(verifyOnly(badFile, trustFile).ok, false)
+  // 缺参数 → usage exit 2
+  const noArgs = spawnSync(NODE, [NEWS_CLI, '--verify-only'], { encoding: 'utf8' })
+  assert.equal(noArgs.status, 2)
+})
+
+// ---------------- D-7 多余成员 / 重名成员 / 成员集合必须恰为 4 个
+
+test('D-7 verify：多余成员 / 重名成员 / 成员集合不恰为 4 → 拒（ZIP 类）', async () => {
+  const b = await build(entriesDir(sampleEntries('M-K1', 2)))
+  const raw = readZipMap(b.file)
+
+  // 多余成员
+  const extra = new Map(raw)
+  extra.set('extra.txt', Buffer.from('hi'))
+  const f1 = join(b.dir, 'extra-member.bpkg')
+  writeZipMap(f1, extra)
+  const v1 = verifyPack(f1, TRUST)
+  assert.equal(v1.ok, false)
+  assert.equal(v1.code, 'ZIP')
+  assert.ok(v1.reason && v1.reason.includes('unexpected zip member'), v1.reason)
+
+  // 重名成员（同名两份，内容同）
+  const dup = join(b.dir, 'dup-member.bpkg')
+  writeFileSync(dup, zipWrite([
+    { name: 'manifest.json', data: raw.get('manifest.json')! },
+    { name: 'manifest.json', data: raw.get('manifest.json')! },
+    { name: 'entries.jsonl.gz', data: raw.get('entries.jsonl.gz')! },
+    { name: 'origins.jsonl', data: raw.get('origins.jsonl')! },
+    { name: 'signature.bin', data: raw.get('signature.bin')! },
+  ]))
+  const v2 = verifyPack(dup, TRUST)
+  assert.equal(v2.ok, false)
+  assert.ok(v2.reason && v2.reason.includes('duplicate zip member'), v2.reason)
+
+  // 成员名集合恰为 4（正常包）
+  assert.deepEqual([...raw.keys()].sort(), [...PACK_MEMBERS].sort())
+
+  // 缺一个成员
+  const missing = new Map(raw)
+  missing.delete('origins.jsonl')
+  const f3 = join(b.dir, 'missing-origins.bpkg')
+  writeZipMap(f3, missing)
+  const v3 = verifyPack(f3, TRUST)
+  assert.equal(v3.ok, false)
+  assert.equal(v3.code, 'MISSING_MEMBER')
+})
+
+// ---------------- D-8 空数组 / D-9 exactText 超长
+
+test('D-8 validateNews([]) 拒（至少一条事件）；buildNewsPack 同样拒', async () => {
+  const v = validateNews([])
+  assert.equal(v.ok, false)
+  assert.ok(v.errors.some((e) => e.includes('at least one event')), v.errors.join('; '))
+  await assert.rejects(buildNews([], SIGNOFF, tmp('bpkg-empty-news-')), (e: unknown) => e instanceof BrError && e.code === 'PACK_NEWS' && /at least one event/.test(e.message))
+})
+
+test('D-9 exactText 超 400 字（AFFAIRS.entryMaxChars）→ 拒；400 字整通过', async () => {
+  assert.equal(EXACT_TEXT_MAX_CHARS, 400)
+  const ok400 = newsItem({ eventId: 'ev-len-ok', exactText: '字'.repeat(400) })
+  assert.equal(validateNews([ok400]).ok, true, validateNews([ok400]).errors.join('; '))
+  const tooLong = newsItem({ eventId: 'ev-len-bad', exactText: '字'.repeat(401) })
+  const v = validateNews([tooLong])
+  assert.equal(v.ok, false)
+  assert.ok(v.errors.some((e) => e.includes('exactText too long')), v.errors.join('; '))
+  await assert.rejects(buildNews([tooLong], SIGNOFF, tmp('bpkg-long-news-')), (e: unknown) => e instanceof BrError && e.code === 'PACK_NEWS' && /exactText too long/.test(e.message))
+  // emoji / 代理对按码点计数（401 个 emoji 也算超）
+  const emoji = newsItem({ eventId: 'ev-len-emoji', exactText: '😀'.repeat(401) })
+  assert.equal(validateNews([emoji]).ok, false)
+})
+
+// ---------------- D-11 entries 非数组
+
+test('D-11 buildPack：opts.entries 非数组 / opts.origins 非数组非字符串 → BrError PACK_BUILD（不是 TypeError）', async () => {
+  const d = entriesDir(sampleEntries('M-K1', 1))
+  await assert.rejects(build(d, { entries: { not: 'array' } }), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD')
+  await assert.rejects(build(d, { entries: 'nope' }), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD')
+  await assert.rejects(build(d, { entries: 42 }), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD')
+  await assert.rejects(build(d, { origins: 42 }), (e: unknown) => e instanceof BrError && e.code === 'PACK_BUILD')
+})
+
+// ---------------- mock packs 仍可验签（加固后回归）
+
+test('回归：加固后 buildMockPacks 产物仍全部验签通过且审签有效；M-K2N 内容 sha 与 newsContentSha256 一致', async () => {
+  const dir = tmp('bpkg-mock-hard-')
+  await buildMockPacks(dir)
+  const trust = loadTrust(join(dir, 'trust.json'))
+  for (const id of ['M-K1', 'M-K2', 'M-K3', 'M-K4', 'M-K2N']) {
+    const v = verifyPack(join(dir, `${id}-1.0.0.bpkg`), trust)
+    assert.equal(v.ok, true, `${id}: ${v.reason}`)
+    assert.equal(v.signedOff, true, `${id} signedOff`)
+  }
+  const k2n = loadPack(join(dir, 'M-K2N-1.0.0.bpkg'), trust)
+  assert.equal(k2n.manifest.signedOffSha256, newsContentSha256(mockK2NNews()).contentSha256)
+  // 负控：把 M-K2N 的 signature.bin 尾位改一格 → 拒
+  const map = readZipMap(join(dir, 'M-K2N-1.0.0.bpkg'))
+  const sig = map.get('signature.bin')!.toString('utf8')
+  map.set('signature.bin', Buffer.from(sig.slice(0, -1) + 'A', 'utf8'))
+  const bad = join(dir, 'bad-sig.bpkg')
+  writeZipMap(bad, map)
+  assert.equal(verifyPack(bad, trust).ok, false)
 })

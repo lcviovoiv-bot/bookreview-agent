@@ -56,13 +56,24 @@ export function signBytes(privateKeyPem: string, data: string | Uint8Array): str
   return sign(null, toBytes(data), privateKey(privateKeyPem)).toString('base64')
 }
 
-/** 用 ed25519 公钥验签（sig 为 base64）。任何异常（坏公钥 / 坏 base64 / 空签名）→ false。 */
+/** ed25519 原始签名长度（字节）。 */
+export const ED25519_SIG_BYTES = 64
+/** 64 字节规范 base64 的长度（88 字符，带 '==' 填充）。 */
+export const ED25519_SIG_BASE64_LEN = 88
+
+/**
+ * 用 ed25519 公钥验签（sig 为 base64）。任何异常（坏公钥 / 坏 base64 / 空签名）→ false。
+ * 严格：sig 必须是**规范 base64**（无空白 / 无换行 / 无尾随垃圾，重新编码后逐字符相同）且解码恰为 64 字节；
+ * 否则一律 false（尾字节追加 / 改填充 / 加换行都拒）。
+ */
 export function verifySignature(publicKeyPem: string, data: string | Uint8Array, sig: string): boolean {
   if (typeof publicKeyPem !== 'string' || publicKeyPem.length === 0) return false
   if (typeof sig !== 'string' || sig.length === 0) return false
+  if (sig.length !== ED25519_SIG_BASE64_LEN) return false
   try {
     const raw = Buffer.from(sig, 'base64')
-    if (raw.length === 0) return false
+    if (raw.length !== ED25519_SIG_BYTES) return false
+    if (raw.toString('base64') !== sig) return false // 规范 base64 精确比对（宽松解码的别名一律拒）
     return verify(null, toBytes(data), publicKey(publicKeyPem), raw)
   } catch {
     return false

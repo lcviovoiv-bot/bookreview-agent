@@ -9,7 +9,8 @@
  *   至少一项结构化字段（appointments 或 formulations 非空）。
  *
  * 校验（任一不过 → 拒打包，退出码 1 + stderr 列全部问题；不写任何文件）：
- *   1. eventId 唯一；date / effectiveFrom 是合法 YYYY-MM-DD；category ∈ 五类；exactText 非空；sourceUrl 非空
+ *   0. 数组非空（至少一条事件）
+ *   1. eventId 唯一；date / effectiveFrom 是合法 YYYY-MM-DD；category ∈ 五类；exactText 非空且 ≤400 字（AFFAIRS.entryMaxChars）；sourceUrl 非空
  *   2. appointments：person 非空；org、title 均非空（position 归一 = org·title，不能为空）；
  *      validFrom 合法、validTo 可选但须 ≥ validFrom；
  *      **重大职务变动必带 predecessor**：字段必须存在；可为 null（首任显式 null）或非空人名；
@@ -18,7 +19,8 @@
  *   4. 每日条目量 ≤40：按 date 分组 appointments + formulations 合计 ≤40 条/日（AFFAIRS.dailyEntryLimit）
  *   5. 审签（A/B 角双签，全必填）：
  *        signedOffBy（A 角）、countersignedBy（B 角，必须与 A 角不同）、signedOffAt（ISO 时间）、
- *        signedOffSha256 === 内容 sha256（用与 src/pack/verify.ts 相同的 packContentSha256 计算）
+ *        signedOffSha256 === 内容 sha256（= packContentSha256(entriesText, originsText)，与审签人无关；
+ *        可用 --dump-sha 预先算出）
  *      审签字段可在 CLI 传入（--signed-by / --countersigned-by / --signed-at / --sha）；
  *      或写在 sidecar 文件（默认 <news.json 去 .json>.signoff.json）：{ signedOffBy, countersignedBy, signedOffAt, signedOffSha256? }；
  *      给了 signedOffSha256 就必须与计算值一致。
@@ -27,26 +29,31 @@
  *   node tools/build-news-pack.ts <news.json> --out <file.bpkg> --key <priv.pem> --key-id <id>
  *        --version <v> --pack-id M-K2N --built-at <iso> [--min-prev-version <v>]
  *        [--signed-by A] [--countersigned-by B] [--signed-at iso] [--sha hex] [--signoff <file>] [--verify-only] [--dump-sha]
- *   --dump-sha：只打印计算结果（内容 sha256 / 审签 sha256）并退出。
+ *   --dump-sha：只打印 contentSha256（= packContentSha256(entriesText, originsText)；**与审签人无关**，
+ *               只由 news.json 每条自带的 enteredBy/reviewedBy/reviewedAt 决定）并退出（校验有错则 exit 1）。
+ *   --verify-only <file.bpkg> [--trust packs/trust.json]：只验签并打印 { ok, reason, packId, version, signedOff, … }，exit 0/1。
+ *   --pack-id 只接受 M-K2N（news 包即 M-K2N；其它值 exit 2）。
  *
  * 也导出 buildNewsPack(opts) / validateNews(...) 给测试与 build-mock-packs 用。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gzipSync } from 'node:zlib'
 import { BrError } from '../src/util/errors.ts'
-import { sha256 } from '../src/util/hash.ts'
 import { PACK_IDS } from '../src/pack/types.ts'
 import type { PackEntry, PackOrigin, PackId } from '../src/pack/types.ts'
 import { isValidVersion } from '../src/pack/version.ts'
 import { isIsoDate, isIsoDateTime, isPlainObject } from '../src/pack/validate.ts'
-import { packContentSha256 } from '../src/pack/verify.ts'
+import { packContentSha256, verifyPack } from '../src/pack/verify.ts'
+import { loadTrust } from '../src/pack/trust.ts'
 import { buildPack, entriesToJsonl, originsToJsonl } from '../src/tools/build-pack.ts'
 import { AFFAIRS } from '../src/config/constants.ts'
+import { countChars } from '../src/util/text.ts'
 
 export const NEWS_CATEGORIES = ['会议', '文件', '讲话', '人事', '口径'] as const
 export const DAILY_ENTRY_LIMIT = AFFAIRS.dailyEntryLimit
+/** exactText 单条上限（v1.7 §5.1「只存必要片段，默认 ≤400 字 / 条」） */
+export const EXACT_TEXT_MAX_CHARS = AFFAIRS.entryMaxChars
 
 export interface NewsAppointment {
   person: string
@@ -108,6 +115,7 @@ export function validateNews(input: unknown): NewsValidation {
   const errors: string[] = []
   const warnings: string[] = []
   if (!Array.isArray(input)) return { ok: false, errors: ['news.json: root must be an array of events'], warnings, items: [] }
+  if (input.length === 0) return { ok: false, errors: ['news.json: at least one event required (empty array)'], warnings, items: [] }
   const items: NewsItem[] = []
   const seenEvent = new Set<string>()
   const perDay = new Map<string, { count: number; fields: { eventId: string; field: string; index: number }[] }>()
@@ -125,6 +133,9 @@ export function validateNews(input: unknown): NewsValidation {
       errors.push(`${where}: category invalid ('${String(raw.category)}', must be one of ${NEWS_CATEGORIES.join('/')})`)
     }
     if (typeof raw.exactText !== 'string' || raw.exactText.trim() === '') errors.push(`${where}: exactText missing`)
+    else if (countChars(raw.exactText) > EXACT_TEXT_MAX_CHARS) {
+      errors.push(`${where}: exactText too long (${countChars(raw.exactText)} chars > ${EXACT_TEXT_MAX_CHARS}; keep only the necessary excerpt — v1.7 §5.1)`)
+    }
     if (!isIsoDate(raw.effectiveFrom)) errors.push(`${where}: effectiveFrom invalid ('${String(raw.effectiveFrom)}', need YYYY-MM-DD)`)
     if (typeof raw.sourceUrl !== 'string' || raw.sourceUrl.trim() === '') errors.push(`${where}: sourceUrl missing`)
     if (raw.supersedes !== undefined && raw.supersedes !== null && typeof raw.supersedes !== 'string') errors.push(`${where}: supersedes must be a string or null`)
@@ -192,6 +203,10 @@ export function validateNews(input: unknown): NewsValidation {
     if (v.count > DAILY_ENTRY_LIMIT) {
       errors.push(`daily entry limit exceeded on ${day}: ${v.count} appointments+formulations > ${DAILY_ENTRY_LIMIT} (defer the rest to the next day)`)
     }
+  }
+  for (const it of items) {
+    if (typeof it.enteredBy !== 'string' || it.enteredBy.trim() === '') warnings.push(`event ${it.eventId}: no enteredBy (origins.jsonl 应记录入人)`)
+    if (typeof it.reviewedBy !== 'string' || it.reviewedBy.trim() === '') warnings.push(`event ${it.eventId}: no reviewedBy (origins.jsonl 应记复核人)`)
   }
   return { ok: errors.length === 0, errors, warnings, items }
 }
@@ -286,9 +301,16 @@ export interface BuildNewsPackOptions {
   keyId: string
   version: string
   minPrevVersion?: string
+  /** 仅 M-K2N（news 包固定 M-K2N；传别的值 → BrError('PACK_NEWS')） */
   packId?: PackId
   builtAt: string
   signoff?: Partial<Signoff>
+  /**
+   * origins 的录入/复核回退值（**内容级**，与 signoff 无关）。
+   * 内容 sha256 = packContentSha256(entriesText, originsText) 只由 items 的逐条 enteredBy/reviewedBy/reviewedAt
+   * 与此回退值决定，**不含任何审签字段** —— 所以先 --dump-sha 再签、再打包得到同一个 sha。
+   */
+  originsFallback?: { enteredBy?: string; reviewedBy?: string; reviewedAt?: string }
 }
 
 export interface BuildNewsPackResult {
@@ -307,15 +329,18 @@ export async function buildNewsPack(opts: BuildNewsPackOptions): Promise<BuildNe
   const input = opts.items !== undefined ? opts.items : JSON.parse(readFileSync(opts.newsFile!, 'utf8'))
   const v = validateNews(input)
   const items = v.items
+  const packId = opts.packId ?? 'M-K2N'
   const entries = newsToEntries(items)
   const entriesText = entriesToJsonl(entries)
-  const originsText = originsToJsonl(newsToOrigins(items, { enteredBy: opts.signoff?.signedOffBy }))
+  // 内容 sha 与审签人无关：origins 只取 items 的逐条字段 + 内容级回退（不使用 signoff）
+  const originsText = originsToJsonl(newsToOrigins(items, opts.originsFallback ?? {}))
   const contentSha = packContentSha256(entriesText, originsText)
   const signErrors = validateSignoff(opts.signoff, contentSha)
   const all = [...v.errors, ...signErrors]
   if (all.length > 0) {
     throw new BrError('PACK_NEWS', `news pack rejected (${all.length} problem(s)): ${all.join('; ')}`)
   }
+  if (packId !== 'M-K2N') throw new BrError('PACK_NEWS', `buildNewsPack only builds M-K2N news packs (got packId '${String(packId)}')`)
   const signoff = opts.signoff as Signoff
   if (!isValidVersion(opts.version)) throw new BrError('PACK_NEWS', `invalid version '${opts.version}'`)
   const built = await buildPack('', {
@@ -324,7 +349,7 @@ export async function buildNewsPack(opts: BuildNewsPackOptions): Promise<BuildNe
     privateKeyPem: opts.privateKeyPem,
     version: opts.version,
     minPrevVersion: opts.minPrevVersion ?? '0.0.0',
-    packId: 'M-K2N',
+    packId,
     builtAt: opts.builtAt,
     entries,
     origins: originsText,
@@ -372,11 +397,58 @@ function isMain(): boolean {
   try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
 }
 
+/** 内容 sha256（与审签人无关；只由 items 的逐条 enteredBy/reviewedBy/reviewedAt 决定）。 */
+export function newsContentSha256(items: NewsItem[]): { contentSha256: string; entriesText: string; originsText: string } {
+  const entriesText = entriesToJsonl(newsToEntries(items))
+  const originsText = originsToJsonl(newsToOrigins(items, {}))
+  return { contentSha256: packContentSha256(entriesText, originsText), entriesText, originsText }
+}
+
+/** 验签一份 .bpkg（--verify-only）：返回 { ok, exitCode, report }。 */
+export function verifyOnly(packFile: string, trustFile: string): { ok: boolean; report: Record<string, unknown> } {
+  let trust
+  try {
+    trust = loadTrust(trustFile)
+  } catch (e) {
+    return { ok: false, report: { ok: false, reason: e instanceof Error ? e.message : String(e) } }
+  }
+  const r = verifyPack(packFile, trust)
+  return {
+    ok: r.ok,
+    report: {
+      ok: r.ok,
+      reason: r.reason,
+      code: r.code,
+      packId: r.manifest?.packId,
+      version: r.manifest?.version,
+      signedOff: r.signedOff,
+      entries: r.entries?.length,
+      sha256: r.sha256,
+    },
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const { positional, flags } = parseArgs(argv)
+
+  // --verify-only <file.bpkg> [--trust <trust.json>]：只验签并打印结果（exit 0 / 1），不打包
+  const verifyOnlyArg = typeof flags['verify-only'] === 'string' ? flags['verify-only'] : null
+  if (verifyOnlyArg !== null || flags['verify-only'] === true) {
+    const packFile = verifyOnlyArg ?? positional[0]
+    if (!packFile) {
+      process.stderr.write('usage: node tools/build-news-pack.ts --verify-only <file.bpkg> [--trust <trust.json>]\n')
+      return 2
+    }
+    const trustFile = typeof flags['trust'] === 'string' ? flags['trust'] : 'packs/trust.json'
+    const r = verifyOnly(packFile, trustFile)
+    process.stdout.write(JSON.stringify(r.report, null, 2) + '\n')
+    if (!r.ok) process.stderr.write(`build-news-pack: verify-only FAILED: ${String(r.report.reason ?? 'unknown')}\n`)
+    return r.ok ? 0 : 1
+  }
+
   const newsFile = typeof flags['news'] === 'string' ? flags['news'] : positional[0]
   if (!newsFile) {
-    process.stderr.write('usage: node tools/build-news-pack.ts <news.json> --out <file.bpkg> --key <priv.pem> --key-id <id> --version <v> --built-at <iso> [--signoff <file>] [--signed-by A --countersigned-by B --signed-at iso] [--dump-sha]\n')
+    process.stderr.write('usage: node tools/build-news-pack.ts <news.json> --out <file.bpkg> --key <priv.pem> --key-id <id> --version <v> --built-at <iso> [--signoff <file>] [--signed-by A --countersigned-by B --signed-at iso] [--dump-sha]\n       node tools/build-news-pack.ts --verify-only <file.bpkg> [--trust packs/trust.json]\n')
     return 2
   }
   const items = JSON.parse(readFileSync(newsFile, 'utf8'))
@@ -391,14 +463,15 @@ async function main(argv: string[]): Promise<number> {
   for (const [k, f] of [['signedOffBy', 'signed-by'], ['countersignedBy', 'countersigned-by'], ['signedOffAt', 'signed-at'], ['signedOffSha256', 'sha']] as const) {
     if (typeof flags[f] === 'string') (signoff as Record<string, unknown>)[k] = flags[f]
   }
-  // 先算内容 sha（需要归一后的 entries/origins）
+  // 内容 sha 与审签人无关（origins 不再回退 signedOffBy）；同一 news.json 先 --dump-sha 再打包必得同一个值
   const entries = newsToEntries(v.items)
   const entriesText = entriesToJsonl(entries)
-  const originsText = originsToJsonl(newsToOrigins(v.items, { enteredBy: signoff.signedOffBy }))
+  const originsText = originsToJsonl(newsToOrigins(v.items, {}))
   const contentSha = packContentSha256(entriesText, originsText)
 
   if (flags['dump-sha'] === true) {
-    process.stdout.write(JSON.stringify({ contentSha256: contentSha, validationErrors: v.errors }, null, 2) + '\n')
+    process.stdout.write(JSON.stringify({ contentSha256: contentSha, validationErrors: v.errors, warnings: v.warnings }, null, 2) + '\n')
+    process.stderr.write('build-news-pack: contentSha256 is independent of signers (enteredBy/reviewedBy 逐条写在 news.json 里时也已计入)；直接用它做 signedOffSha256 即可，无需重复带审签 flags。\n')
     return v.errors.length === 0 ? 0 : 1
   }
 
@@ -424,6 +497,10 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write(`build-news-pack: invalid --pack-id '${packId}'\n`)
     return 2
   }
+  if (packId !== 'M-K2N') {
+    process.stderr.write(`build-news-pack: --pack-id must be M-K2N (news pack) — got '${packId}'\n`)
+    return 2
+  }
   try {
     const r = await buildNewsPack({
       newsFile,
@@ -432,6 +509,7 @@ async function main(argv: string[]): Promise<number> {
       keyId,
       version,
       minPrevVersion,
+      packId,
       builtAt,
       signoff: signoff as Signoff,
     })

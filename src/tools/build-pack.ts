@@ -25,7 +25,7 @@ import { signBytes } from '../pack/trust.ts'
 import { isPackId } from '../pack/types.ts'
 import type { PackEntry, PackManifest, PackOrigin, PackId } from '../pack/types.ts'
 import { isValidVersion } from '../pack/version.ts'
-import { isIsoDateTime, isPlainObject } from '../pack/validate.ts'
+import { isPlainObject } from '../pack/validate.ts'
 import { MEMBER_ENTRIES, MEMBER_MANIFEST, MEMBER_ORIGINS, MEMBER_SIGNATURE, packContentSha256 } from '../pack/verify.ts'
 
 export interface BuildPackOptions {
@@ -160,8 +160,9 @@ export async function buildPack(inputDir: string, opts: BuildPackOptions): Promi
   if (typeof opts.privateKeyPem !== 'string' || opts.privateKeyPem.length === 0) throw new BrError('PACK_BUILD', 'privateKeyPem is required')
   if (typeof opts.keyId !== 'string' || opts.keyId.length === 0) throw new BrError('PACK_BUILD', 'keyId is required')
 
-  const rawRows = opts.entries !== undefined ? opts.entries : readEntriesInput(inputDir, opts.entriesFile ?? '')
-  const entries = rawRows.map((r, i) => normalizeEntry(r, opts.packId, i))
+  const rawRows: unknown = opts.entries !== undefined ? opts.entries : readEntriesInput(inputDir, opts.entriesFile ?? '')
+  if (!Array.isArray(rawRows)) throw new BrError('PACK_BUILD', `entries must be an array (got ${Array.isArray(rawRows) ? 'array' : typeof rawRows})`)
+  const entries = rawRows.map((r: unknown, i: number) => normalizeEntry(r, opts.packId, i))
   const ids = new Set<string>()
   for (const e of entries) {
     if (ids.has(e.entryId)) throw new BrError('PACK_BUILD', `duplicate entryId '${e.entryId}'`)
@@ -171,13 +172,22 @@ export async function buildPack(inputDir: string, opts: BuildPackOptions): Promi
 
   let originsText: string
   if (typeof opts.origins === 'string') originsText = opts.origins
-  else if (Array.isArray(opts.origins)) originsText = originsToJsonl(opts.origins)
-  else {
+  else if (Array.isArray(opts.origins)) {
+    opts.origins.forEach((o, i) => {
+      if (!isPlainObject(o)) throw new BrError('PACK_BUILD', `origins[${i}]: not an object`)
+    })
+    originsText = originsToJsonl(opts.origins as PackOrigin[])
+  } else if (opts.origins !== undefined) {
+    throw new BrError('PACK_BUILD', `origins must be an array or JSONL string (got ${typeof opts.origins})`)
+  } else {
     const p = resolve(inputDir, 'origins.jsonl')
     originsText = existsSync(p) ? readFileSync(p, 'utf8') : ''
   }
-  // origins 每行必须是 JSON object（空行允许）
-  parseJsonlText(originsText, 'origins.jsonl')
+  // origins 每行必须是 JSON object（空行允许）——与 verifyPack 同口径，避免「buildPack 成功但 verify 拒」
+  const originRows = parseJsonlText(originsText, 'origins.jsonl')
+  for (let i = 0; i < originRows.length; i++) {
+    if (!isPlainObject(originRows[i])) throw new BrError('PACK_BUILD', `origins.jsonl: line ${i + 1} is not a JSON object`)
+  }
 
   const entriesGz = gzipSync(Buffer.from(entriesText, 'utf8'), { level: 9 })
 

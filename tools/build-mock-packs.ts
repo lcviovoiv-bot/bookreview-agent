@@ -100,7 +100,6 @@ export function mockK1Entries(): PackEntry[] {
 
 export function mockK2Entries(): PackEntry[] {
   const out: PackEntry[] = []
-  const eff = '2024-01-01'
   // 领导人姓名（带生效时间）
   const persons: [string, string, string][] = [
     ['张建国', '现任职务', '2024-01-01'], ['李海燕', '现任职务', '2024-01-01'], ['王立新', '现任职务', '2023-06-01'],
