@@ -390,9 +390,10 @@ test('node tools/make-fixtures.ts 作为 CLI 可执行且输出 6 行文件摘�
 test('若 src/doc 已合入：sample-book.md / .txt / .docx 均可被 parseDocument 解析为 12 章', async () => {
   const docIndex = join(ROOT, 'src', 'doc', 'index.ts')
   if (!existsSync(docIndex)) return // B0-02 未合入时跳过（任务口径：可被 python-docx 打开即可）
-  let parseDocument: (p: string) => Promise<{ chapters: { title: string; blocks: { type: string; headingLevel?: number }[] }[]; blocks: { type: string; text: string }[] }>
+  type ParsedLike = { chapters: { title: string }[]; blocks: { type: string; text: string; headingLevel?: number }[] }
+  let parseDocument: (p: string) => Promise<ParsedLike>
   try {
-    const mod = await import('../src/doc/index.ts')
+    const mod = (await import('../src/doc/index.ts')) as unknown as { parseDocument: (p: string) => Promise<ParsedLike> }
     parseDocument = mod.parseDocument
   } catch {
     return // 依赖方模块在变动中：不让本测试变红

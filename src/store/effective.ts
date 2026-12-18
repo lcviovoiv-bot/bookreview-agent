@@ -312,9 +312,17 @@ function resolveCancelled(actions: readonly ActionRecordWithBatch[]): Set<number
     if (typeof a.actionId === 'string' && a.actionId) idxById.set(a.actionId, i)
   }
   const cancelled = new Set<number>()
+  const cancelBatch = (b: string | undefined, before: number) => {
+    if (!b) return
+    for (let j = 0; j < before; j++) {
+      const x = actions[j]!
+      if (x.action !== 'undo' && x.batchId === b) cancelled.add(j)
+    }
+  }
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i]!
     if (a.action !== 'undo') continue
+    // undo 必带 targetActionId（§8A.4）；target 必须指向它之前的一条非 undo 动作
     if (!a.targetActionId) throw new BrError('UNDO_TARGET_MISSING', `undo seq=${a.seq} 必带 targetActionId`)
     const ti = idxById.get(a.targetActionId)
     if (ti === undefined) throw new BrError('UNDO_TARGET_NOT_FOUND', `undo seq=${a.seq} 的 targetActionId=${a.targetActionId} 不存在`)
@@ -322,14 +330,10 @@ function resolveCancelled(actions: readonly ActionRecordWithBatch[]): Set<number
     const t = actions[ti]!
     if (t.action === 'undo') throw new BrError('UNDO_TARGET_INVALID', `undo seq=${a.seq} 不能撤销另一条 undo`)
     cancelled.add(ti)
-    const batch = t.batchId && (t.action === 'batch_adopt' || t.batchId) ? t.batchId : undefined
-    for (const b of [batch, a.batchId]) {
-      if (!b) continue
-      for (let j = 0; j < i; j++) {
-        const x = actions[j]!
-        if (x.action !== 'undo' && x.batchId === b) cancelled.add(j)
-      }
-    }
+    // 批量撤销：撤销 batch_adopt 记录本身，或 undo 自带 batchId → 整批取消
+    if (t.action === 'batch_adopt') cancelBatch(t.batchId, i)
+    else if (t.batchId) cancelBatch(t.batchId, i)
+    cancelBatch(a.batchId, i)
   }
   return cancelled
 }
@@ -347,13 +351,19 @@ function needState(ctx: FoldContext, cid: string | undefined, a: ActionRecordWit
   return st
 }
 
-function applyOffsets(ctx: FoldContext, offsets: Record<string, WorkLocation> | undefined): boolean {
+/**
+ * 应用 `offsetsAfter`（`edit` / `adopt` / `batch_adopt` 可带）：受影响条目的 `location.work` 重算结果。
+ * 值为 `null` 表示该条目锚点失效（原文已改动）→ `editorState = 'stale'`（§8A.2「锚点失效」留档，不静默丢）。
+ */
+function applyOffsets(ctx: FoldContext, offsets: Record<string, WorkLocation | null> | undefined): boolean {
   if (!offsets) return false
   let any = false
   for (const cid of Object.keys(offsets)) {
     const st = ctx.states.get(cid)
-    const loc = offsets[cid]
-    if (!st || !loc) continue
+    const loc = offsets[cid] as WorkLocation | null | undefined
+    if (!st) continue
+    if (loc === null) { st.editorState = 'stale'; any = true; continue }
+    if (!loc) continue
     st.work = { blockId: loc.blockId, charStart: loc.charStart, charEnd: loc.charEnd }
     any = true
   }
@@ -406,17 +416,16 @@ function doOverride(ctx: FoldContext, st: CommentState, a: ActionRecordWithBatch
   const view = materialize(st)
   const confirmed = view.editorState === 'adopted' || view.confirmState === 'confirmed'
   if (!confirmed) throw new BrError('OVERRIDE_FORBIDDEN', `override_severity seq=${a.seq}：条目尚未确认（editorState=${view.editorState} / confirmState=${String(view.confirmState)}）`)
+  // 调级校验的基准 = 定级表默认值（不含既有 override），避免「先调一级再调一级」越过 ±1 边界
+  const baseView: ReviewComment = { ...view, severity: st.baseSeverity, severityOverride: null, severityOverrideReason: null }
+  const builtin = canOverrideSeverity(baseView, next)
+  if (!builtin.ok) throw new BrError('OVERRIDE_FORBIDDEN', `override_severity seq=${a.seq}：${builtin.reason}`)
   const checkFn = ctx.opts.canOverrideSeverity
-  let check: OverrideCheck
   if (checkFn) {
-    // 注入实现只做级别边界判断；hint 行 / 长尾候选 / A 类的结构性禁调仍由内置规则兜底（红线不可被注入放松）
-    const builtin = canOverrideSeverity(view, next)
-    if (!builtin.ok) throw new BrError('OVERRIDE_FORBIDDEN', `override_severity seq=${a.seq}：${builtin.reason}`)
-    check = checkFn(view, next)
-  } else {
-    check = canOverrideSeverity(view, next)
+    // 注入实现（fuse/verdict.canOverrideSeverity）只做级别边界判断；hint 行 / 长尾候选 / A 类的结构性禁调已由内置规则先拦（红线不可被注入放松）
+    const injected = checkFn(baseView, next)
+    if (!injected.ok) throw new BrError('OVERRIDE_FORBIDDEN', `override_severity seq=${a.seq}：${injected.reason ?? '不允许调级'}`)
   }
-  if (!check.ok) throw new BrError('OVERRIDE_FORBIDDEN', `override_severity seq=${a.seq}：${check.reason ?? '不允许调级'}`)
   st.override = next
   st.overrideReason = a.reason ?? null
 }
