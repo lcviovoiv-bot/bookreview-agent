@@ -1,0 +1,94 @@
+/**
+ * src/report/types.ts —— 报告层输入上下文（ReportContext）与报告层自用类型。
+ *
+ * 报告层只吃 `ReviewDocument | EffectiveDocument` + 本文件的 `ReportContext`。
+ * **不依赖 `src/fuse/*`**（B4-01 并行开发）：disagreement 记录按结构兼容声明（与 fuse 的
+ * DisagreementRecord 同形，结构化类型可直接传入）。
+ *
+ * 全部字段可选：缺省时报告层用 doc 顶层字段 / doc.stats / 明示「未提供」兜底。
+ */
+import type { EffectiveDocument, ReviewComment, ReviewDocument } from '../contracts.ts'
+import type { Coverage } from '../agents/windows.ts'
+import type { CitationAudit, MechanicalCoverage } from '../mechanical/types.ts'
+import type { QualityReport } from '../doc/quality.ts'
+import type { BookCard, ChapterCard } from '../agents/cards.ts'
+
+export type ReportDoc = ReviewDocument | EffectiveDocument
+
+/** 与 `src/fuse/*` 的 DisagreementRecord 同形（结构化兼容；报告层不 import fuse）。 */
+export interface ReportDisagreementRecord {
+  disagreementId: string
+  anchor: string
+  commentId?: string
+  pathsYes: string[]
+  pathsNo: string[]
+  outcome: 'downgraded' | 'upheld' | 'unadjudicated'
+  at: string
+}
+
+export interface ReportPackVersion {
+  packId: string
+  version: string
+  builtAt: string
+  signedOff: boolean
+}
+
+/** 书稿画像（章节数 / 块数 / 字符数 / 体裁），报告 §1 用。 */
+export interface ReportManuscriptProfile {
+  chapterCount?: number
+  blockCount?: number
+  charCount?: number
+  genre?: string
+  language?: string
+}
+
+/** 方正 `etype` 对照覆盖（§9 用；缺省按方案 11/13 基线披露）。 */
+export interface ReportEtypeCoverage {
+  covered: number
+  total: number
+  /** 待补项名称（如 ['译文检查', '不规范名词']） */
+  gaps: string[]
+}
+
+export interface ReportContext {
+  /** Q0 质检（src/doc/quality.ts → QualityReport） */
+  quality?: QualityReport | null
+  /** 窗口覆盖账本（src/agents/windows.ts → Coverage） */
+  coverage?: Coverage | null
+  /** 机械层扫描覆盖（MechanicalCoverage） */
+  mechanical?: MechanicalCoverage | null
+  /** 引文 / 文献表审计（CitationAudit） */
+  citationAudit?: CitationAudit | null
+  /** disagreement 记录（§12 附录摘要） */
+  disagreement?: ReportDisagreementRecord[] | null
+  /** K 包版本与日期 */
+  packVersions?: ReportPackVersion[] | null
+  /** 任职链缺口 N */
+  chainGaps?: number
+  /** 职务声明未抽取 N */
+  claimsNotExtracted?: number
+  /** 未锚定候选数 */
+  unanchored?: number
+  /** 被否决（编辑判不修改）数；缺省按 editorState==='dismissed' 计 */
+  rejected?: number
+  /** 未确认候选（长尾）N 条；缺省取 EffectiveDocument.unconfirmedLongtail 或按字段计 */
+  unconfirmedLongtail?: number
+  /** 未完成通道（如 ['C5', 'C9']） */
+  unfinishedChannels?: string[] | null
+  /** 章卡（章节结构摘要 / 章标题） */
+  chapterCards?: Record<string, ChapterCard> | null
+  /** 书卡（总体评估可选的摘要 / 主旨） */
+  bookCard?: BookCard | null
+  /** 书稿画像 */
+  manuscript?: ReportManuscriptProfile | null
+  /** `etype` 覆盖（缺省 11/13） */
+  etype?: ReportEtypeCoverage | null
+  /** 覆盖 doc 顶层字段（如有效视图重放后 asOf / dataAsOf 被重算时） */
+  asOf?: string
+  dataAsOf?: string | null
+  asOfStale?: boolean
+  staleAtReview?: boolean
+}
+
+/** 排序/分组用的最小公共形状。 */
+export type CommentLike = ReviewComment
