@@ -377,8 +377,9 @@ async function cmdFormat(a: Args): Promise<number> {
     rollbackFormat: (outDir: string, id: string) => { ok: boolean; reverted: number; problems: string[] }
     draftFormatSpec: (llm: unknown, text: string, outDir: string) => Promise<unknown>
   }>(pathToFileURL(resolve('src/format/index.ts')).href)
-  const outDir = await resolveOutDir(a)
+  // list-rules 不需要输出目录（format 默认关闭，未给 --out 时也不建任何目录）
   if (sub === 'list-rules') { outJson(mod.listRules()); return 0 }
+  const outDir = await resolveOutDir(a)
   const request = str(a.flags.request)
   if (sub === 'plan' || sub === 'scan') {
     if (!request) throw new BrError('FORMAT_DEFAULT_OFF', '未提供 --request <format/request.json>：format 默认关闭，不做任何修改')
@@ -395,10 +396,14 @@ async function cmdFormat(a: Args): Promise<number> {
     return 0
   }
   if (sub === 'apply') {
+    // 非 docx 输入也要能按 blockId 取块文本校验 old → 传入 bookmap（apply 不改 review.json / effective）
+    const bmPath = join(outDir, 'bookmap.json')
+    const bm = existsSync(bmPath) ? readJsonFile<import('./contracts.ts').BookMap>(bmPath) : undefined
     const res = await mod.applyFormat({
       outDir,
       requestId: str(a.flags['request-id']) ?? '',
-      sourcePath: str(a.flags.source) ?? '',
+      sourcePath: str(a.flags.source) ?? bm?.sourcePath ?? '',
+      bm,
       mode: (str(a.flags.mode) === 'errata' ? 'errata' : 'tracked') as 'tracked' | 'errata',
       includeQuotes: bool(a.flags['include-quotes']),
       forceDismissed: str(a.flags['force-dismissed']),
