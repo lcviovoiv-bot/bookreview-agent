@@ -1546,3 +1546,49 @@ test('某大学 / 某公司 / 某医院 等短机构（ORG_SRC 基础段最小�
     assert.deepEqual(extractClaims(makeBm([[t]])), [], t)
   }
 })
+
+test('D-048：person 尾部本身是完整任职动词 → 整条作废（可证明是动词片段，不依赖人名词典）', () => {
+  // `周受聘担任…`：正则把 person 吃成 `周受聘`、verb 拿到 `担任`——末字+动词拼不出新动词，
+  // 但 person 的尾部 `受聘` 本身就是一个完整任职动词 → 这几个字属于动词、不是人名。
+  // 修复前会产出假人名 `周受聘` 并写进 claims 台账 normalized（污染跨章比对）。
+  assert.equal(claimsOf('周受聘担任复旦大学教授。').length, 0, '尾部成动词 → 不抽')
+  assert.equal(claimsOf('周受聘为复旦大学教授。').length, 0)
+})
+
+test('D-048 边界：2 字名 + 末字成动词一律保留（与 D-016 冲突，不引人名词典无法区分）', () => {
+  // `李现`+`任`（拼成 `现任`，D-016 明确要保留的真名）与 `陈出`+`任`（拼成 `出任`，假人名）
+  // 结构完全相同 → 一律保留，假人名 `陈出`/`王兼`/`赵现` 记为已知边界。
+  const kept = claimsOf('李现任复旦大学教授。')
+  assert.equal(kept.length, 1)
+  assert.equal(kept[0]!.person, '李现', 'D-016 要求保留的真名不得被误杀')
+  // 已知边界：假人名仍会被抽出（记录在案，不假装已修）
+  const fake = claimsOf('陈出任复旦大学校长。')
+  assert.equal(fake.length, 1)
+  assert.equal(fake[0]!.person, '陈出', '已知边界：姓+动词首字仍会被当人名')
+})
+
+test('D-048：MODIFIER 剥不动时「修饰词+非机构词」不得当 org（org 作废 → 退回纯职称）', () => {
+  // 根因：stripConnectors 要求 rest.length>=3 且以机构后缀结尾，单字后缀（部/局/厅/委/署/办/
+  // 社/馆/系/所/院/台/站）过宽 + ORG_SRC {1,16} 放宽后，「修饰词+普通名词」整体满足后缀判定。
+  // 修复：剥离后仍以连接词开头 → 不是机构名 → org 作废。
+  const bad = ['张三，著名全部教授。', '张三，知名局部主任。', '张三，著名外部顾问。', '张三，著名本系教授。',
+               '张三，知名该社社长。', '张三，著名总部部长。', '张三，著名支部书记。']
+  for (const t of bad) {
+    const cs = claimsOf(t)
+    assert.equal(cs.length, 1, t)
+    assert.equal(cs[0]!.org, undefined, `${t} → org 必须作废（实得 ${String(cs[0]!.org)}）`)
+  }
+  // 反例：能剥掉的必须仍然剥
+  const good: [string, string][] = [
+    ['张三，著名复旦大学教授。', '复旦大学'],
+    ['李四，知名广告公司总经理。', '广告公司'],
+    ['王五，青年政治学院院长。', '青年政治学院'],
+    ['钱七，著名中科院院士。', '中科院'],
+    ['孔八，著名现代文学研究所所长。', '现代文学研究所'],
+  ]
+  for (const [t, org] of good) {
+    const cs = claimsOf(t)
+    assert.equal(cs.length, 1, t)
+    assert.equal(cs[0]!.org, org, `${t} → org 应剥成 ${org}`)
+  }
+})

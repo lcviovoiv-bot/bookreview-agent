@@ -29,7 +29,7 @@
 | 步骤 | 结果 |
 | --- | --- |
 | typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
-| unit-tests | PASS（`tests 807 / pass 807 / fail 0 / skipped 0`，31 个测试文件） |
+| unit-tests | PASS（`tests 810 / pass 810 / fail 0 / skipped 0`，31 个测试文件） |
 | ci-assert | PASS（10 项静态断言全 ok） |
 | fixtures | PASS（fixtures + mock packs 重建一致） |
 | e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |
@@ -69,7 +69,8 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 | rev-dr2 | 复验 D-1…D-10 | PASS（4 条残留已修 D-039） | ACCEPTANCE §7.1 |
 | rev-s5b | S5 章级归并 | PASS（2 MAJOR 已修 D-043） | ACCEPTANCE §7.2 |
 | rev-b0-01c | B0-01 LLM 层（含 D-034） | PASS（1 低已修 D-044） | ACCEPTANCE §7.3 |
-| rev-b4-recheck3 | D-042 / D-032 改动 | PASS（2 中 + 3 低已修 D-047） | ACCEPTANCE §7.4 |**（10 条核心均成立），另留 4 条残留已在 `6415150` 全部修复（D-039）：
+| rev-b4-recheck3 | D-042 / D-032 改动 | PASS（2 中 + 3 低已修 D-047） | ACCEPTANCE §7.4 |
+| rev-b1-02f | B1-02 台账抽取（四验） | PASS（1 Major 已修 + 1 Major 部分修并记边界，D-048） | ACCEPTANCE §7.5 |**（10 条核心均成立），另留 4 条残留已在 `6415150` 全部修复（D-039）：
 未完成窗口只按本次统计（不再被上次遗留的结果文件骗过）、S2 中止时 PARSE_REF 不进 `baseCalls`、
 `audit.json` 另记真实 HTTP 数、区段全未覆盖时的措辞。
 

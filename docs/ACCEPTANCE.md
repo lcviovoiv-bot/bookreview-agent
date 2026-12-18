@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 807 / pass 807 / fail 0 / skipped 0`（31 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 810 / pass 810 / fail 0 / skipped 0`（31 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
@@ -197,6 +197,20 @@ B0-01 原契约（URL 白名单 0 请求、400 降级粘性、JSON 修复、leng
 
 **补的测试**：`tests/llm-auth.test.ts`（8 例，把 auth 覆盖补到 llm 层）：401/403 不重试 + 粘性、400/404/500/429 不误判、
 鸭子类型、503→401 序列、并发不误杀、`chatJson` 不重跑、D-044 记账口径、3xx 不跟随。
+
+### 7.5 B1-02 台账抽取的第四轮复验（rev-b1-02f，PASS）
+
+Team 任务板 task-30（`[RE-REVIEW#4 B1-02]`）此前 `in_progress` 且 owner 已 inactive、无结论；
+rev-b1-02e 因 429 中断后，rev-b1-02f 重派 → **PASS**（40 用例 + 门禁全绿），提出 2 条 Major，已在 D-048 处理：
+
+| 编号 | 严重度 | 缺陷 | 处理 |
+| --- | --- | --- | --- |
+| 2 | Major | MODIFIER 剥不动时「修饰词+非机构词」被当 org（单字后缀过宽 + `ORG_SRC` `{1,16}` 放宽；`该` 开头作废检查在剥离之后才执行）——`著名全部` / `知名局部` / `著名外部` / `著名本系` / `知名该社` / `著名总部` / `著名支部` | 新增 `CONNECTOR_PREFIX_RE`（TIME + MODIFIER 连接词）：剥离后仍以连接词开头 → org 作废、退回纯职称。实测 7 个假阳性全部作废，5 个反例仍正确剥离 |
+| 1 | Major（部分修） | 2 字名遇多字动词造出假人名——正则把动词**拆开**匹配（`陈出`+`任` / `赵现担`+`任` / `周受聘`+`担任`），`rawVerb.length` 判据不成立 | 按「可证明是动词片段」收敛：① person 尾部本身是完整任职动词（`受聘`）→ 作废；② 2 字名末字 + verb 拼出**多字**动词（`受聘为`/`获聘为`/`被聘为`）→ 作废。实测 `周受聘担任…`/`周受聘为…`/`吴获聘为…`/`郑被聘为…` 全部不抽 |
+| 1 | **已知边界（未修）** | `陈出` / `王兼` / `赵现` 仍会被当人名 | `李现`+`任`（拼成 `现任`，**D-016 明确要求保留的真名**）与 `陈出`+`任`（拼成 `出任`，假人名）结构完全相同，不引入人名用字词典无法区分；误杀已确认真名与造假人名代价相当 → 保留 D-016 口径。回归测试同时断言「真名不被误杀」与「假人名仍会抽出」（不假装已修） |
+| — | Minor（未修） | 1 字真名（`王任复旦大学校长`）、`现为`/`当选` 等谓词不在模式动词集 → 漏抽 | 记录（漏抽不产生假数据） |
+
+**rev-b1-02f 独立复现的关键结论**：R1 动词回拨（3 字回拨 / 2 字不回拨）、R2 MODIFIER 剥离、R3 分桶与 `noCrossChapter` 持久化（`saveLedger`→`loadLedger` 往返后 `noCrossChapter: true` 原样保留、跨章不一致数不变）全部符合 D-016。
 
 ### 7.4 D-042 / D-032 改动的独立验收（rev-b4-recheck3，PASS）
 

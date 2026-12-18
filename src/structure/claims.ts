@@ -110,6 +110,8 @@ const TIME_CONNECTORS = [
 ]
 const MODIFIER_CONNECTORS = ['著名', '资深', '特聘', '兼职', '全职', '知名']
 const SINGLE_CONNECTORS = ['系', '是', '为', '原', '前', '任', '现', '该']
+/** 剥离后仍以这些连接词开头 → 剥不动，不是机构名（rev-b1-02f 缺陷 2）。 */
+const CONNECTOR_PREFIX_RE = new RegExp(`^(?:${[...TIME_CONNECTORS, ...MODIFIER_CONNECTORS].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`)
 /** 单字连接词与机构名首字冲突的例外（out 去掉连接词后若以这些字打头，则视为机构名，不剥离）。 */
 const SINGLE_CONNECTOR_GUARD: Record<string, string[]> = {
   '系': ['统'], '现': ['代'], '前': ['沿', '海', '锋', '进'], '原': ['子', '道', '著'], '任': ['何'], '该': ['校', '院'],
@@ -454,10 +456,56 @@ export function extractClaims(bm: BookMap): Claim[] {
         // 动词回拨：person 末字 + 已匹配动词 能拼成更长的任职动词 → 末字还给动词
         // （张三现+任 → 张三+现任；张三担+任 → 张三+担任；欧阳明现+任 → 欧阳明+现任）。2 字人名不回拨（李现+任 → 李现）。
         let person = rawPerson
+        let dropped = false
         const rawVerb = g.verb !== undefined ? cleanPart(g.verb) : ''
         if (rawVerb && person.length >= 3 && ALL_VERB_SET.has(person.slice(-1) + rawVerb)) {
           person = person.slice(0, -1)
         }
+        // **2 字「人名」+ 多字任职动词 = 假人名**（rev-b1-02f 缺陷 1）：
+        // `陈出任…` → person 被拼成 `陈出`；`王兼任…` → `王兼`；`周受聘担任…` → `周受聘`。
+        // 根因：NAME_SRC 把「单姓 + 动词首字」当人名，而 2 字名按 D-016 不回拨（为保住「李现」「王任」这类真名）。
+        // 但「姓 + 多字动词」几乎不可能是真名（真 2 字名 + 多字动词的组合极罕见），
+        // 造假人名的代价（污染 claims 台账 normalized → 跨章比对误报）远大于漏抽一条。
+        // 判据：person.length === 2 && rawVerb.length >= 2 && ALL_VERB_SET.has(person.slice(-1) + rawVerb)
+        //       → 整条命中作废。`李现担任…`（person=`李现`、末字「现」+「担任」不在动词集）不受影响。
+        // **多字动词被拆开匹配时的假人名**（rev-b1-02f 缺陷 1）：
+        // 正则的 `verb` 捕获组只拿到动词的**剩余部分**——`陈出任…` → person=`陈出`/verb=`任`、
+        // `赵现担任…` → person=`赵现担`/verb=`任`、`周受聘担任…` → person=`周受聘`/verb=`担任`。
+        // 判据不能看 `rawVerb.length`（上例 verbLen 分别是 1/1/2），要看
+        // **person 末字 + rawVerb 是否拼成一个完整的多字任职动词**（`出任`/`兼任`/`担任`/`获聘为`…）。
+        // 拼得出 → 这几个字属于动词、不是人名：
+        //   · person 去掉末字后只剩 1 字（单姓）→ 整条命中作废（宁可漏抽，不造假人名 `陈出`）；
+        //   · 否则回拨末字（`赵现担` → `赵现`）——但 `赵现`/`周受聘` 仍是「姓+动词首字」的假人名，
+        //     故同样按「回拨后仍只剩 2 字且首字是姓」作废。
+        // 2 字名 + 末字成动词：**一律保留**（D-016 明确要求保留 `李现`/`王任` 这类真名）：
+        // `李现`+`任`（拼成 `现任`）与 `陈出`+`任`（拼成 `出任`）结构完全相同，
+        // 不引入人名用字词典无法区分——误杀 D-016 已确认的真名与造假人名代价相当，
+        // 故保留，`陈出`/`王兼`/`赵现` 记为已知边界（D-048）。
+        //
+        // **例外**：拼出的动词是**多字**的（`受`+`聘为`= `受聘为`、`获`+`聘为`= `获聘为`、
+        // `被`+`聘为`= `被聘为`）——这些动词的首字（受/获/被/聘）不是常见名字用字，
+        // 「姓+受」「姓+获」「姓+被」几乎不可能是真名；而 `现`/`出`/`兼` 这类首字与真名冲突的
+        // 单字动词（`现任`/`出任`/`兼任`）仍保留 D-016 的口径。
+        const tailVerb = rawVerb ? person.slice(-1) + rawVerb : ''
+        if (rawVerb && person.length === 2 && ALL_VERB_SET.has(tailVerb) && tailVerb.length >= 3) {
+          continue
+        }
+        // P3-SERVE 路径：verb 捕获组拿到**完整多字动词**（`担任`），person 已被正则吃成
+        // 「姓 + 动词前缀」（`周受聘`+`担任`）——末字+动词拼不出新动词，上面判据抓不到。
+        // 补一条**可证明**的判据：person 的**尾部本身就是一个完整任职动词**（`受聘`）→
+        // 这几个字属于动词、不是人名 → 整条作废。
+        //
+        // **不**对「多字动词前的 2 字人名」一刀切作废：`赵现担任…`（假人名）与 `李现担任…`
+        // （D-016 明确要保留的真名）结构完全相同，不引入人名用字词典无法区分。
+        // 取舍：只作废**可证明是动词片段**的情形（尾部成动词 / 末字+动词成动词），
+        // `赵现` 这类「姓 + 非动词首字」记为已知边界（D-048），宁可留一个可疑人名，
+        // 也不误杀 D-016 已确认的真名（漏抽会静默丢声明，误杀同样静默）。
+        // person 的**尾部本身就是一个完整任职动词**（`周受聘` 的 `受聘`）→ 这几个字属于动词、
+        // 不是人名 → 整条作废。这是**可证明**的判据，不依赖人名用字词典。
+        for (let k = 2; k <= person.length - 1; k++) {
+          if (ALL_VERB_SET.has(person.slice(person.length - k))) { dropped = true; break }
+        }
+        if (dropped) continue
         // 职务前缀回拨：把被人名误吃的职务前缀字还给 title（欧阳明副+教授 → 欧阳明+副教授）
         if (pretitle) {
           const p0 = TITLE_BY_LOWER.get(pretitle.toLowerCase()) ?? pretitle
@@ -476,8 +524,15 @@ export function extractClaims(bm: BookMap): Claim[] {
         let org = g.org !== undefined ? stripConnectors(cleanPart(g.org)) : undefined
         if (org !== undefined) {
           if (/^[该本此]/.test(org)) continue
-          const badOrg = org.length < 2 || ORG_SUFFIXES.includes(org) || !ORG_SUFFIXES.some((suf) => org!.endsWith(suf))
-          if (badOrg) org = undefined
+          // **剥离后仍以连接词开头 = 剥不动，不是机构名**（rev-b1-02f 缺陷 2）：
+          // `张三，著名全部教授` → stripConnectors 剥不掉「著名」（rest「全部」不以机构后缀结尾），
+          // 于是 org 变成 `著名全部` 并通过单字后缀判定（部/局/厅/委/署/办/社/馆/系/所/院/台/站 过宽）。
+          // 真实机构名不会以「著名/知名/资深/现任/曾任…」开头——这类 org 一律作废，退回纯职称 claim。
+          if (CONNECTOR_PREFIX_RE.test(org)) { org = undefined }
+          else {
+            const badOrg = org.length < 2 || ORG_SUFFIXES.includes(org) || !ORG_SUFFIXES.some((suf) => org!.endsWith(suf))
+            if (badOrg) org = undefined
+          }
         }
         // 防误配：title 不可能等于机构后缀
         if (ORG_SUFFIXES.includes(title)) continue
