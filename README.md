@@ -140,6 +140,8 @@ out/<bookId>/
 - **S5 章级归并未实现**（方案 §3 的 12 次调用）：同锚点合并/去重由 fuse 程序完成 → 实际 `2N + 7W + 12`，与方案 328 的差额即 S5。
 - 硬上限 `CALL_BUDGET.hardCap = 492`（1.5×）；触顶停止新增调用、`hitCap=true`、在 `audit.json`/warnings 披露未完成阶段。
 - `formatCalls` 单独记账（每需求单 ≤10 次），**不计入** 328 / 492。
+- `parseRefCalls`（脏题录 → PARSE_REF 模型抽取）也**单独记账**（每本 ≤10 条），**不计入** 328 / 492；
+  只在 arm B 且存在脏题录（程序解析缺 title / authors / year）时才发调用，arm A 仍为 0 次。
 
 ## 6. 红线（任何阶段不得违反）
 
@@ -156,7 +158,7 @@ out/<bookId>/
 ```bash
 node --test tests/*.test.ts            # 全量单元测试（不依赖 gitignored 的 packs/：相关用例在临时目录自建 mock 包）
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 类型检查（或 node tools/typecheck.ts）
-node eval/ci-assert.ts                 # 静态断言（9 项）：无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立
+node eval/ci-assert.ts                 # 静态断言（10 项）：无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色
 node eval/replay-check.ts out/<bookId> # 有效视图独立第二实现重放复核
 node eval/gate.ts                      # 一键全门禁（typecheck + tests + ci-assert + fixtures + e2e 冒烟 + eval）
 node eval/eval.ts --mock --as-of 2026-01-20   # 评测指标（as-of 取 mock 知识包的数据日期，否则 K 组按设计降为 risk）
@@ -172,4 +174,8 @@ node eval/eval.ts --mock --as-of 2026-01-20   # 评测指标（as-of 取 mock �
 4. **M-K2N mock 包 builtAt = 2026-01-15**，按 §5.2 口径在评审日已 `stale` → 涉政结论强制降为 risk 待核（正确行为，非缺陷）。
 5. `format` 的 `edition` 参数仅记录（`R-REF-GBT7714` 未消费）。
 6. 评测的 168 项植入 / 三臂 McNemar / Wilson CI 见 `eval/eval.ts` 与 `docs/ACCEPTANCE.md`（含「未验证」标注）。
+7. **PARSE_REF 只做字段补空**：模型抽取的题录字段不覆盖程序已解析的非空字段，冲突只记入 `fieldComparisons` 供编辑核对；
+   含模型字段的题录一律 `ref_llm` → B 类 confirm / pending / suspected / MAJOR（不得自动改）。
+8. **视觉 token 借鉴自 MIT 仓库 `lcviovoiv-bot/deepreview`**（Material 3 系统色 + 严重度形状）：只复刻视觉语言，
+   不搬品牌资产（不用 Google Sans、无商标、无署名），见 `docs/DECISIONS.md` D-033。
 7. 无真实 dsapi 与真实书稿：全部验收在 `tools/mock-dsapi.ts` + 合成样书上完成（方案 §11「开工零外部输入」）。

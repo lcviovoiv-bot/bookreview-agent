@@ -29,8 +29,8 @@
 | 步骤 | 结果 |
 | --- | --- |
 | typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
-| unit-tests | PASS（`tests 730 / pass 730 / fail 0 / skipped 0`，24 个测试文件） |
-| ci-assert | PASS（8 项静态断言全 ok） |
+| unit-tests | PASS（`tests 770 / pass 770 / fail 0 / skipped 0`，29 个测试文件） |
+| ci-assert | PASS（10 项静态断言全 ok） |
 | fixtures | PASS（fixtures + mock packs 重建一致） |
 | e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |
 | eval | PASS（13 项阈值全 PASS；`--mock --as-of 2026-01-20`） |
@@ -49,6 +49,13 @@
 | `export` × 4 | ok |
 | `learn`、`pack verify/install/list`、`replay-check` | ok |
 
+## 借鉴 MIT 仓库 `lcviovoiv-bot/deepreview`（2026-12-18）
+
+用本地 `gh` 克隆并通读后落地 6 项（只借逻辑与视觉语言，不搬品牌资产、不引第三方依赖、不碰联网）：
+token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 token + 严重度三重编码、
+覆盖措辞纪律 + 连续区段、LLM 凭证失效快速中止、题录逐字段比对（并**首次把 PARSE_REF 接入流水线**）。
+详见 `docs/ACCEPTANCE.md` §7 与 `docs/DECISIONS.md` D-033/D-034/D-035。
+
 ## 已知缺口（如实记录）
 
 1. **S5 章级归并 0 次 LLM 调用**（方案 §3 的 12 次未实现；同锚点合并由 fuse 程序完成）。调用账公式 `2N + 7W + 12`（12 章 12 窗 = 120）已写入 run-review.ts 文件头。
@@ -58,3 +65,5 @@
 5. `format` 的 `edition` 参数仅记录（R-REF-GBT7714 未消费）。
 6. **评测是 mock 回放**：100 个候选来自 `eval/fixtures/mock-candidates.json`，100% 召回验证的是管线与口径，不代表真实模型能力。
 7. 真实 dsapi 未接入（需用户提供 `--base-url` / `--model` / `--api-key`）。
+8. **PARSE_REF 只补空**：模型抽取的题录字段不覆盖程序已解析的非空字段；含模型字段的题录一律 `ref_llm` → B 类 confirm。
+9. 视觉 token 借鉴自 MIT 仓库（Material 3 系统色 + 严重度形状），未搬品牌资产。

@@ -15,8 +15,8 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 730 / pass 730 / fail 0 / skipped 0`（24 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
-| ci-assert | PASS | 8 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结） |
+| unit-tests | PASS | `tests 770 / pass 770 / fail 0 / skipped 0`（29 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
 | eval | PASS | 13 项阈值全 PASS（见 §2） |
@@ -108,3 +108,22 @@ node eval/gate.ts
 7. **评测为 mock 回放**：长尾/审读组的 100 个候选来自 `eval/fixtures/mock-candidates.json`（确定性回放），故召回 100% 是「管线连通性 + 阈值口径」验证，不代表真实模型能力；真实召回需真 dsapi + 真书稿（§11）。
 8. **`n<30` 组只作冒烟**：时政组 8 项、规范组 20 项、试读 BC 子集（现 n=40）——按 §9.3 口径标注。
 9. 生成器 `tools/make-eval-fixtures.ts` 由 lead 编写（原 B6-01 工程师任务因网关 429 中断）；`tools/make-fixtures.ts` 保持原样（原 6 个 fixtures 字节不变）。
+
+## 7. 借鉴 MIT 仓库 `lcviovoiv-bot/deepreview` 的落地项（2026-12-18）
+
+来源：本地 `gh` 克隆 `lcviovoiv-bot/deepreview`（MIT；内容为对 Google `research.google/deepreview` 的四层黑盒解剖
++ 一个中文产品层）。**只借逻辑与视觉语言，不搬品牌资产、不引第三方依赖、不碰联网**（该仓 LICENSE 明确排除
+Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS.md` D-033 / D-034 / D-035。
+
+| # | 借鉴内容 | 本仓落地 | 验证 |
+| --- | --- | --- | --- |
+| 1 | `LOCAL-ESTIMATE-DESIGN` §1.5 的 token 系数（CJK 1.0 / Latin 3.0，均为上界）+「单一系数对中文低估 1.6 倍」的缺陷分析 | `src/config/tokens.ts`；`runReview` 落 `runtime.json.tokenEstimate`，单窗预算超 `contextWindow` 时告警（**只披露不阻断**） | `tests/tokens.test.ts`（6 例）；实测 contextWindow=8192 → 告警、32768 → 不告警 |
+| 2 | `boundingBoxesOf` 教训：真实数据里键会缺，直接解构打崩整页 | `viewer/state.workLoc` 返回 `null` 不抛错；未定位条目不标黄但卡片仍在、顶部披露条数 | `tests/viewer-render.test.ts`（7 种畸形 location 变体全部不崩页） |
+| 3 | `UI-GOOGLE-STYLE-DESIGN` §3–§6 的 Material 3 token + WCAG 对比度复核表；`severity.css` 的形状 | `src/report/tokens.ts` 为唯一来源，report HTML 与 viewer 共用；严重度**三重编码**（色 + 形状 + 标签） | `tests/report-tokens.test.ts`（9 例）；`ci-assert` 新增 `no-hardcoded-colors`（组件层 0 处，负例已验证会 FAIL） |
+| 4 | `coverageStatement` 的措辞铁律：「未产生批注」≠「未审阅」≠「无问题」 | `insufficientSegmentsOf` 连续「覆盖不充分」区段 + 报告 §12.1 明写「覆盖次数不足，不等于未审阅、也不等于无问题」 | `tests/coverage-segments.test.ts`（4 例，含反向断言） |
+| 5 | `AUTH_HOLD`：上游凭证失效时 LRO 仍在跑，判失败会让用户白丢一次长审阅 | `LlmClient` 401/403 → `LLM_AUTH`（不重试、粘性短路）；`run-review` 立刻停止新增调用并披露未完成窗口 / 通道，可 `--resume` 续跑 | `tests/auth-abort.test.ts`（5 例）；实测注入「第 4 次起 401」→ baseCalls 4（全量 120）、12 窗 + 9 通道全记未完成 |
+| 6 | `CitationReport.fieldComparisons`（`{fieldKey, match, detail}[]` 逐字段比对） | `src/agents/ref-compare.ts`：同一题录的**程序解析 vs PARSE_REF 模型抽取**逐字段比对；只补空不覆盖、冲突不改写；`ref_llm` → B 类 confirm | `tests/ref-compare.test.ts`（7 例）；实测 2 条题录（1 脏 1 净）→ parseRefCalls 1、baseCalls 仍 = 2N+7W+12 |
+
+**未采纳**（并记录理由）：支付 / 配额 / 定价 / 同意书（与本项目无关）；`CitationReport` 的联网核查 `groundingUrls` /
+`searchVerdict`（本项目离线）；NestJS + React + PostgreSQL 技术栈（本项目零运行时依赖）；Google 品牌资产
+（`Google Sans` / 商标 / 页脚署名）。
