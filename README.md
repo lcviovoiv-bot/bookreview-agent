@@ -156,10 +156,10 @@ out/<bookId>/
 ```bash
 node --test tests/*.test.ts            # 全量单元测试（不依赖 gitignored 的 packs/：相关用例在临时目录自建 mock 包）
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 类型检查（或 node tools/typecheck.ts）
-node eval/ci-assert.ts                 # 静态断言：无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结
+node eval/ci-assert.ts                 # 静态断言（9 项）：无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立
 node eval/replay-check.ts out/<bookId> # 有效视图独立第二实现重放复核
 node eval/gate.ts                      # 一键全门禁（typecheck + tests + ci-assert + fixtures + e2e 冒烟 + eval）
-node eval/eval.ts --mock               # 评测指标
+node eval/eval.ts --mock --as-of 2026-01-20   # 评测指标（as-of 取 mock 知识包的数据日期，否则 K 组按设计降为 risk）
 ```
 
 `eval/gate.ts` 的 e2e 冒烟会起 `tools/mock-dsapi.ts`，依次跑 `doctor → review fixtures/sample-book.md → audit-review → replay-check → export×4 → learn`，任一步非 0 退出即失败。
