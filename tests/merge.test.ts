@@ -173,6 +173,45 @@ test('本章无窗口 → 不发调用（不把未评审的章报成已归并）
   assert.ok(r.chapters.every((c) => c.windows.length === 0))
 })
 
+test('S5 未完成章必须披露到报告 §12.3（不得把没归并的章报成已完成）', async () => {
+  const { runReview } = await import('../src/agents/run-review.ts')
+  const { LlmClient } = await import('../src/llm/index.ts')
+  const mock = await startMockDsapi({ port: 0, quiet: true } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-s5-disc-'))
+  try {
+    let n = 0
+    // S2 25 + S4 84 = 109；第 112 次落在 S5 第 3 章内部 → 9 章未归并
+    const llm = new LlmClient({
+      baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1,
+      fetchImpl: (async (u: string, init: unknown) => {
+        n += 1
+        if (n > 112) return new Response('{"error":"unauthorized"}', { status: 401 })
+        return (globalThis.fetch as unknown as (a: string, b: unknown) => Promise<Response>)(u, init)
+      }) as never,
+    })
+    const r = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: join(dir, 'out'), baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm,
+    })
+    assert.equal(r.authAborted, true)
+    assert.ok((r.unfinishedMergeChapters?.length ?? 0) > 0, '前提：S5 有未完成章')
+    assert.ok((r.mergeCalls ?? 0) > 0, '凭证失效前已发出的 S5 调用要如实记账（不能报 0）')
+
+    const md = readFileSync(join(dir, 'out', 'report.md'), 'utf8')
+    const sec = md.slice(md.indexOf('### 12.3'), md.indexOf('### 12.4'))
+    assert.ok(sec.includes('未完成章级归并（S5）'), '§12.3 须有 S5 披露行')
+    assert.ok(sec.includes(`${r.unfinishedMergeChapters!.length} 章`), '须写未完成章数')
+    assert.ok(sec.includes('未做章级去重'), '须说明后果（候选按 S4 原样进裁决）')
+    assert.ok(sec.includes('--resume'), '须给出续跑办法')
+    // 已完成的章确实落了产物（不是整批丢）
+    const files = readdirSync(join(dir, 'out', 'chapter-review')).filter((f) => f.endsWith('.json'))
+    assert.ok(files.length > 0 && files.length < 12, `已完成章应落产物（实际 ${files.length} 个）`)
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('chapterIdOfBlock：按块查章；查不到退回前缀', () => {
   const bm = mkBm()
   assert.equal(chapterIdOfBlock(bm, 'ch01.b001'), 'ch01')

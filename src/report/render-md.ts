@@ -762,6 +762,8 @@ function section12(c: Ctx): string {
   const dismissed = c.comments.filter(x => x.editorState === 'dismissed').length
   const unfinished = ctx.unfinishedChannels ?? []
   const unfinishedWins = ctx.unfinishedWindows ?? []
+  // S5 章级归并未完成的章：与窗口 / 通道同一口径披露（不得把没归并的章报成已完成）
+  const unfinishedMerges = ctx.unfinishedMergeChapters ?? []
   const totalWins = typeof ctx.totalWindows === 'number' ? ctx.totalWindows : null
   const reviewedWins = typeof ctx.reviewedWindows === 'number' ? ctx.reviewedWindows : (totalWins === null ? null : totalWins - unfinishedWins.length)
   out.push(mdTable(['披露项', '数值'], [
@@ -769,16 +771,24 @@ function section12(c: Ctx): string {
     ['被否决（编辑判不修改）', String(rejected)],
     ['未完成通道', unfinished.length ? unfinished.join('、') : '无'],
     ['未完成窗口', unfinishedWins.length ? `${unfinishedWins.length} 个（${unfinishedWins.slice(0, 12).join('、')}${unfinishedWins.length > 12 ? ' …' : ''}）` : '无'],
+    ['未完成章级归并（S5）', unfinishedMerges.length ? `${unfinishedMerges.length} 章（${unfinishedMerges.slice(0, 12).join('、')}${unfinishedMerges.length > 12 ? ' …' : ''}）` : '无'],
     ['已评审窗口 / 切片窗口', totalWins === null ? '未提供' : `${reviewedWins} / ${totalWins}`],
     ['未确认候选（长尾）', String(unconfirmedLongtail(c))],
   ]))
-  if (unfinishedWins.length > 0 || unfinished.length > 0) {
+  if (unfinishedWins.length > 0 || unfinished.length > 0 || unfinishedMerges.length > 0) {
     out.push('')
+    if (unfinishedMerges.length > 0) {
+      // S5 未完成：这些章的候选按 S4 原样进裁决，**没有做章级去重 / 定级 / 章评**
+      out.push(`> **章级归并（S5）未完成 ${unfinishedMerges.length} 章**：这些章的候选按 S4 各窗原样进入裁决，**未做章级去重、统一严重度与章评**。` +
+        '窗口级评审已完成，故「已评审窗口」照常计数——但章级质量控制缺失。' +
+        (ctx.authAborted === true ? '**修复凭证后用 `--resume` 续跑**即可补齐（未完成的章不会落检查点）。' : '可重跑补齐。'))
+      out.push('')
+    }
     if (ctx.authAborted === true) {
       out.push('> **凭证失效中止**：LLM 端点返回 401 / 403（凭证无效或已过期），本次在上述「未完成」项之前停止新增调用。' +
         '这些窗口 / 通道**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。' +
         '已完成的阶段产物已落盘——**修复凭证后用 `--resume` 续跑**即可补齐（被中断的窗口不会落检查点）。')
-    } else {
+    } else if (unfinishedWins.length > 0 || unfinished.length > 0) {
       out.push('> 调用账触顶或通道失败：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。')
     }
   }

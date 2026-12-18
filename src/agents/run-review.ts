@@ -1033,6 +1033,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     unanchored: unanchoredOut.length,
     unfinishedChannels,
     unfinishedWindows,
+    unfinishedMergeChapters,
     reviewedWindows: windows.length - unfinishedWindows.length,
     totalWindows: windows.length,
     authAborted,

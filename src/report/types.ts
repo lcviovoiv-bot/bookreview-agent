@@ -77,6 +77,8 @@ export interface ReportContext {
   unfinishedChannels?: string[] | null
   /** 未完成窗口（因调用账触顶未评审的 windowId） */
   unfinishedWindows?: string[] | null
+  /** S5 章级归并未完成（失败 / 触顶 / 凭证失效）的章 id；§12.3 须披露 */
+  unfinishedMergeChapters?: string[] | null
   /** 实际已评审窗口数 / 切片总窗口数（触顶时 < 总数；缺省视为全部已评审） */
   reviewedWindows?: number
   totalWindows?: number
