@@ -74,30 +74,41 @@ function wsChar(c: string): boolean { return c === ' ' || c === '\t' || c === '\
 function admissibleStart(s: string, i: number, open: string): boolean {
   if (i <= 0) return true
   const p = s[i - 1]!
-  if (wsChar(p) || SEP_BEFORE.has(p) || p === '`' || p === '"' || p === '(' || p === '（') return true
+  // 中文左引号 / 书名号 / 直角引号后也算起头（rev-b0-01b D-3：`答案：“{"a":1}”` 要能抽）
+  if (wsChar(p) || SEP_BEFORE.has(p) || p === '`' || p === '"' || p === '(' || p === '（'
+    || p === '“' || p === '‘' || p === '《' || p === '「' || p === '【') return true
   // 「答案{...}」这类中文紧贴对象也算起头；数组 `[` 不行（避免 见[1] / 文献[3] 误抽）
   return open === '{' && p.charCodeAt(0) > 0x2e7f
 }
 
-/** 内容像不像 JSON：'{' 后必须是 '"' / '\'' / '}' / 合法的裸键首字母；'[' 后必须是合法值的起始。 */
+/** 内容像不像 JSON：'{' 后必须是 '"' / '\'' / '}' / 合法的裸键首字母（含 CJK 裸键）；'[' 后必须是合法值的起始。 */
 function plausibleContent(s: string, i: number): boolean {
   const open = s[i]!
   let j = i + 1
   while (j < s.length && wsChar(s[j]!)) j++
   if (j >= s.length) return false
   const n = s[j]!
-  if (open === '{') return n === '}' || n === '"' || n === "'" || n === '“' || n === '‘' || /[A-Za-z_$]/.test(n)
+  if (open === '{') {
+    // rev-b0-01b D-3：中文裸键（`答案：{书名: "审读", 页码: 3}`）是承诺的可修复形态
+    return n === '}' || n === '"' || n === "'" || n === '“' || n === '‘' || /[A-Za-z_$]/.test(n) || n.charCodeAt(0) > 0x2e7f
+  }
   return n === ']' || n === '{' || n === '[' || n === '"' || n === "'" || n === '“' || n === '‘'
     || (n >= '0' && n <= '9') || n === '-' || n === '+' || n === '.' || n === 't' || n === 'f' || n === 'n'
 }
 
 /**
- * 顶层数组候选的严格校验（仅用于非围栏的原文扫描）：`[1]` / `[1-2]` 这类像引文标注的片段不算 JSON；
- * 合法数组须为空数组、含顶层逗号（多元素）或首元素是对象 / 字符串 / 数组。
+ * 顶层数组候选的校验（仅用于非围栏的原文扫描）。
+ * rev-b0-01b D-3：`结果如下：[5]` / `[true]` / `[-1.5]` 这类「前面是空白/冒号/等号/分隔符」的
+ * 合法 JSON 标量数组要放行（旧规则只看顶层逗号，把单元素标量数组误杀）：
+ *   - 严格 JSON.parse 能过的数组（`[5]`、`[true]`、`[-1.5]`、`[1,2]`、`[{"a":1}]`）→ 合法；
+ *   - 严格过不了时：要求含顶层逗号（多元素，容许尾逗号/单引号待 repair），或首元素是对象 / 数组；
+ *   - `[严重]`、`[1-2]`、`[1, 2, 3` 之类非 JSON 内容仍拒绝。
+ * 注：`见[1]` / `文献[3]` 这类前面紧贴 CJK 正文的已在 admissibleStart 被拒，到不了这里。
  */
 function arrayLooksJson(text: string): boolean {
   const t = text.trim()
   if (t === '[]') return true
+  try { JSON.parse(t); return true } catch { /* 继续走宽容判定 */ }
   let depth = 0
   let inStr: string | null = null
   let esc = false

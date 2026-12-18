@@ -40,6 +40,12 @@ export interface ChatResult {
   calls: number
   /** 本次 chat 的续写次数（0..4） */
   continued: number
+  /**
+   * 追加可选（rev-b0-01b D-1）：true = 输出被判为「被长度截断而不完整」——
+   * finish_reason 仍为 'length'（续写 4 次仍截断），或 length 截断后后续续写轮没带来任何新内容
+   * （空串 / 只复述已有内容）。此时 chatJson 不接受 repairJson 补出来的半截对象。
+   */
+  truncated?: boolean
 }
 
 export interface LlmStats {

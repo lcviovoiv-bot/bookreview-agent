@@ -68,12 +68,11 @@ function isRetryableStatus(status: number): boolean {
 export function isResponseFormatError(text: string): boolean {
   const t = (text ?? '').toLowerCase()
   if (t === '') return false
-  // 直接点到 response_format / json_object / json mode
+  // 1) 直接点到 response_format / json_object / json mode / json schema（不认裸 "format" / 裸 "json"）
   if (/response[_\s-]?format|json[_\s-]?(?:object|mode|schema)/.test(t)) return true
-  // 「未知/多余参数」类报错（端点不认识 response_format 字段）
-  if (/(?:unknown|unrecognized|unexpected|extra|invalid)\s+(?:request\s+)?(?:parameter|argument|field)|unknown\s+field/.test(t)) return true
-  // 「不支持」类报错：须同时提到 json / format，避免把「unsupported model」等无关 400 误判
-  if (/(?:unsupported|not\s+supported|does\s+not\s+support|unsupport)/.test(t) && /json|format/.test(t)) return true
+  // 2) 「未知/非法参数」类：字段名必须紧跟 response_format / json_object 一类
+  //    （`Invalid parameter: temperature ...`、`Unrecognized request argument supplied: reasoning_effort` 等不命中）
+  if (/(?:unknown|unrecognized|unexpected|extra|invalid|unsupported|not\s+supported)\s+(?:request\s+)?(?:parameter|argument|field|key|option|property)\s*[:=]?\s*["'`]?(?:response[_\s-]?format|json[_\s-]?(?:object|mode|schema)|responseformat)/.test(t)) return true
   return false
 }
 
@@ -284,26 +283,40 @@ export class LlmClient {
     let accumulated = ''
     let continued = 0
     let calls = 0
-    let reasoning = ''
-    let finishReason: string | undefined
-    let promptTokens: number | undefined
-    let completionTokens: number | undefined
+   let reasoning = ''
+   let finishReason: string | undefined
+    let truncated = false
+   let promptTokens: number | undefined
+   let completionTokens: number | undefined
     for (;;) {
       const r = await this.requestChat(msgs, { temperature: o.temperature, json: o.json === true, maxTokens: o.maxTokens, url })
       calls += r.calls
+      const before = accumulated
       accumulated = continued === 0 ? r.content : spliceContinue(accumulated, r.content)
+      const grew = accumulated.length > before.length
       if (r.reasoningContent) reasoning += r.reasoningContent
       finishReason = r.finishReason
       if (r.usage) {
         if (typeof r.usage.promptTokens === 'number') promptTokens = (promptTokens ?? 0) + r.usage.promptTokens
         if (typeof r.usage.completionTokens === 'number') completionTokens = (completionTokens ?? 0) + r.usage.completionTokens
       }
-      if (r.finishReason === 'length' && continued < CONTINUE_MAX) {
-        continued++
-        msgs = buildContinueMessages(messages, accumulated, { round: continued, json: o.json === true && this.jsonModeSupported })
-        logger.info(`LLM 输出被长度截断（finish_reason=length），续写第 ${continued}/${CONTINUE_MAX} 次`)
-        continue
+      if (r.finishReason === 'length') {
+        truncated = true
+        if (continued < CONTINUE_MAX) {
+          continued++
+          msgs = buildContinueMessages(messages, accumulated, { round: continued, json: o.json === true && this.jsonModeSupported })
+          logger.info(`LLM 输出被长度截断（finish_reason=length），续写第 ${continued}/${CONTINUE_MAX} 次`)
+          continue
+        }
+        break
       }
+      // rev-b0-01b D-1：上一轮是 length 截断，本轮续写却「没带来新内容」（空串 / 只复述已有内容，
+      // spliceContinue 返回 prev）→ 即便本轮回 stop，输出仍不完整：最终 finishReason 保持 'length'。
+      if (truncated && !grew) {
+        finishReason = 'length'
+        break
+      }
+      if (grew) truncated = false
       break
     }
     const usage: ChatUsage | undefined = promptTokens === undefined && completionTokens === undefined
@@ -311,6 +324,7 @@ export class LlmClient {
       : { promptTokens, completionTokens }
     const out: ChatResult = { content: accumulated, finishReason, usage, calls, continued }
     if (reasoning !== '') out.reasoningContent = reasoning
+    if (truncated) out.truncated = true
     return out
   }
 
@@ -329,7 +343,8 @@ export class LlmClient {
       const result = await this.chat(attemptMessages, { temperature: o.temperature, json: true, maxTokens: o.maxTokens, url: o.url })
       // 续写已达上限仍 length → 输出可能被截断（半截 JSON）：只认严格 parse 通过的完整 JSON，
       // 绝不接受 repairJson 补出来的「半截对象」（rev-b0-01 #2b）
-      const truncated = result.finishReason === 'length'
+      // rev-b0-01b D-1：末轮 stop 但续写没带来新内容时 chat 已把 finishReason 保持 'length' 并置 truncated
+      const truncated = result.finishReason === 'length' || result.truncated === true
       let value: unknown = undefined
       let accepted = false
       const strict = extractJson(result.content)

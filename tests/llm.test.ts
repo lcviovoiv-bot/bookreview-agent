@@ -1250,3 +1250,210 @@ test('D-4 chatJson（mock-dsapi truncateOnce）：answer 含 x×80 quote → 端
     await mock.close()
   }
 })
+
+// ================================================================ rev-b0-01b 复验缺陷（D-1 / D-2 / D-3）
+
+// ---- D-1 chatJson 截断判定：length 截断后，续写轮返回空串 / 只复述已有内容的 stop，仍算截断
+
+test('D-1 chatJson：第 1 轮 length 截断半截 JSON，第 2 轮续写返回空串 + stop → 不当成完整结果，重跑 2 次后抛 LLM_JSON_INVALID', async () => {
+  const full = JSON.stringify({ candidates: Array.from({ length: 20 }, (_, i) => ({ id: i, quote: '甲乙丙丁' + i })) })
+  const half = full.slice(0, Math.floor(full.length / 2))
+  const halfObj = JSON.parse(repairJson(half)!) as { candidates: unknown[] }
+  assert.ok(halfObj.candidates.length < 20, '前提：半截 JSON 经 repairJson 能「修」出缺数据的对象')
+  let n = 0
+  await withStub(() => {
+    n++
+    // 每次尝试：第 1 个请求回半截（length），续写请求回空串（stop，不增长 → 仍判截断）
+    if (n % 2 === 1) return { json: completion(half, { finishReason: 'length' }) }
+    return { json: completion('', { finishReason: 'stop' }) } // 空续写 + stop
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chatJson<{ candidates: unknown[] }>(MSG), 'LLM_JSON_INVALID')
+    assert.equal(client.stats.reruns, 2)
+    // 每次尝试：1（length）+ 1（空串 stop，不增长 → 仍判截断）→ 2 次 HTTP × 3 次尝试 = 6
+    assert.equal(client.stats.calls, 6)
+  })
+})
+
+test('D-1 chatJson：第 2 轮续写只复述已有内容（half.slice(-200)）+ stop → 同样判截断，不静默接受 10 条', async () => {
+  const full = JSON.stringify({ candidates: Array.from({ length: 20 }, (_, i) => ({ id: i, quote: '甲乙丙丁' + i })) })
+  const half = full.slice(0, Math.floor(full.length / 2))
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n % 2 === 1) return { json: completion(half, { finishReason: 'length' }) }
+    return { json: completion(half.slice(-200), { finishReason: 'stop' }) } // 纯复述：spliceContinue 返回 prev、不增长
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chatJson<{ candidates: unknown[] }>(MSG), 'LLM_JSON_INVALID')
+    assert.equal(client.stats.reruns, 2)
+    assert.equal(client.stats.calls, 6)
+  })
+})
+
+test('D-1 chat：length 截断后空续写 / 纯复述 stop → 最终 finishReason 保持 length 且 truncated=true；有增长的续写则清掉截断标记', async () => {
+  // 空续写
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('{"a":1', { finishReason: 'length' }) }
+    return { json: completion('', { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG, { json: true })
+    assert.equal(r.content, '{"a":1')
+    assert.equal(r.finishReason, 'length')
+    assert.equal(r.truncated, true)
+    assert.equal(r.continued, 1)
+    assert.equal(r.calls, 2)
+  })
+  // 纯复述 stop
+  let m = 0
+  await withStub(() => {
+    m++
+    if (m === 1) return { json: completion('第一段：甲乙丙丁戊己庚辛', { finishReason: 'length' }) }
+    return { json: completion('第一段：甲乙丙丁', { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG)
+    assert.equal(r.content, '第一段：甲乙丙丁戊己庚辛')
+    assert.equal(r.finishReason, 'length')
+    assert.equal(r.truncated, true)
+  })
+  // 有真正增长的续写 → 截断标记清除、finishReason=stop
+  let p = 0
+  await withStub(() => {
+    p++
+    if (p === 1) return { json: completion('前半段文字', { finishReason: 'length' }) }
+    return { json: completion('后半段文字', { finishReason: 'stop' }) }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r = await client.chat(MSG)
+    assert.equal(r.content, '前半段文字后半段文字')
+    assert.equal(r.finishReason, 'stop')
+    assert.equal(r.truncated, undefined)
+  })
+})
+
+test('D-1 chatJson：length 截断 → 空续写 stop → 重跑（第 2 次尝试）返回完整 JSON → 成功且 reruns=1', async () => {
+  const full = JSON.stringify({ candidates: Array.from({ length: 20 }, (_, i) => ({ id: i, quote: '甲乙丙丁' + i })) })
+  const half = full.slice(0, Math.floor(full.length / 2))
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion(half, { finishReason: 'length' }) }
+    if (n === 2) return { json: completion('', { finishReason: 'stop' }) }
+    return { json: completion(full, { finishReason: 'stop' }) } // 重跑后一次成功
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value, result } = await client.chatJson<{ candidates: unknown[] }>(MSG)
+    assert.equal(value.candidates.length, 20)
+    assert.equal(result.finishReason, 'stop')
+    assert.equal(client.stats.reruns, 1)
+  })
+})
+
+// ---- D-2 isResponseFormatError 收窄：无关 400 不得误判为 response_format 相关
+
+test('D-2 isResponseFormatError 反例：温度/长度/未知参数/内容格式/模型不支持该格式 → 全部 false', () => {
+  const negatives = [
+    'Invalid parameter: temperature must be between 0 and 2',
+    'Invalid parameter: max_tokens is too large',
+    'Unrecognized request argument supplied: reasoning_effort',
+    'unsupported content format',
+    'The requested model does not support this format',
+    'maximum context length exceeded: context_length_exceeded',
+    'unsupported model: stub-model',
+    '{"error":{"message":"invalid request: missing field messages"}}',
+    'unknown parameter: reasoning_effort',
+  ]
+  for (const s of negatives) assert.equal(isResponseFormatError(s), false, `不应误判：${s}`)
+  const positives = [
+    'response_format is not supported by this model',
+    'no json mode',
+    '{"error":{"message":"unknown parameter: response_format","code":"response_format_unsupported"}}',
+    'Unrecognized request argument supplied: response_format',
+    'Invalid parameter: response_format must be an object',
+    'json_object is not supported',
+    'json schema is not supported',
+  ]
+  for (const s of positives) assert.equal(isResponseFormatError(s), true, `应识别：${s}`)
+})
+
+test('D-2 client：400「unsupported content format」/「Invalid parameter: temperature…」不降级（仍带 response_format、jsonModeSupported 保持 true）', async () => {
+  for (const msg of ['unsupported content format', 'Invalid parameter: temperature must be between 0 and 2']) {
+    let n = 0
+    await withStub(() => {
+      n++
+      if (n === 1) return { status: 400, json: { error: { message: msg } } }
+      return { json: completion('{"ok":true}') }
+    }, async (stub) => {
+      const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+      await assertRejectsCode(client.chat(MSG, { json: true }), 'LLM_HTTP')
+      assert.equal(client.jsonModeSupported, true)
+      assert.equal(client.stats.calls, 1)
+      assert.equal(client.stats.retries, 0)
+      // 下一次仍带 response_format
+      const r = await client.chat(MSG, { json: true })
+      assert.equal(r.content, '{"ok":true}')
+      assert.deepEqual(stub.requests[1]!.body.response_format, { type: 'json_object' })
+    })
+  }
+})
+
+// ---- D-3 #4 收紧后不得误杀合法可修复形态
+
+test('D-3 repairJson / extractJson：中文裸键对象、中文引号包裹 JSON、单元素标量数组仍可抽', () => {
+  // ① 中文裸键
+  const r1 = repairJson('答案：{书名: "审读", 页码: 3}')
+  assert.ok(r1 !== null)
+  assert.deepEqual(JSON.parse(r1!), { 书名: '审读', 页码: 3 })
+  // ② 中文左引号包裹
+  assert.deepEqual(extractJson('答案：“{"a":1}”'), { a: 1 })
+  assert.deepEqual(extractJson('答案：‘{"a":1}’'), { a: 1 })
+  assert.deepEqual(extractJson('答案：《{"a":1}》'), { a: 1 })
+  assert.deepEqual(extractJson('答案：「{"a":1}」'), { a: 1 })
+  // ③ 单元素标量数组（前面是空白 / 冒号 / 等号 / 分隔符）
+  assert.deepEqual(extractJson('结果如下：[5]'), [5])
+  assert.deepEqual(extractJson('结果如下：[true]'), [true])
+  assert.deepEqual(extractJson('结果如下：[-1.5]'), [-1.5])
+  assert.deepEqual(extractJson('结果=[3]'), [3])
+  assert.deepEqual(extractJson('[{"id":1}]'), [{ id: 1 }])
+  // 原有反例仍拒绝
+  assert.equal(extractJson('1. [严重] 第3页第2行有错别字。'), null)
+  assert.equal(extractJson('这一问题见[1]。'), null)
+  assert.equal(extractJson('参见文献[3][4]与图[2-1]。'), null)
+  assert.equal(repairJson('1. [严重] 第3页第2行有错别字。'), null)
+  assert.equal(repairJson('这一问题见[1]。'), null)
+  // [严重] / [1-2] 这类仍不算数组
+  assert.equal(extractJson('结果如下：[严重]'), null)
+  assert.equal(extractJson('结果如下：[1-2]'), null)
+})
+
+test('D-3 chatJson：中文裸键对象经 repairJson 修复后作为结果返回（reruns=0）', async () => {
+  await withStub(() => ({ json: completion('审读结果：{书名: "审读手册", 页码: 3, 问题: "错别字"}') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const { value } = await client.chatJson<{ 书名: string; 页码: number; 问题: string }>(MSG)
+    assert.equal(value.书名, '审读手册')
+    assert.equal(value.页码, 3)
+    assert.equal(client.stats.reruns, 0)
+    assert.equal(client.stats.calls, 1)
+  })
+})
+
+test('D-3 chatJson：中文引号包裹的 JSON 直接抽取成功；单元素数组 [5] 作为顶层数组可接受', async () => {
+  let n = 0
+  await withStub(() => {
+    n++
+    if (n === 1) return { json: completion('答案：“{"a":1}”') }
+    return { json: completion('结果如下：[5]') }
+  }, async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    const r1 = await client.chatJson<{ a: number }>(MSG)
+    assert.deepEqual(r1.value, { a: 1 })
+    const r2 = await client.chatJson<number[]>(MSG)
+    assert.deepEqual(r2.value, [5])
+    assert.equal(client.stats.reruns, 0)
+    assert.equal(client.stats.calls, 2)
+  })
+})
