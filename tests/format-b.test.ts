@@ -360,6 +360,39 @@ test('输入链按模式过滤：errata 的 .xlsx 不得作 tracked 批次的输
   assert.equal(recs[1]!.mode, 'tracked')
 })
 
+test('mode=tracked + 非 docx 输入 → 降级勘误表，输出扩展名与 run.json.mode 都是实际模式', async () => {
+  const outDir = makeOut('degrade')
+  const txt = join(tmp, 'plain.txt')
+  writeFileSync(txt, '他说"甲"。\n见附录(甲)。\n')
+  const txtBm = {
+    ...bm,
+    source: 'txt',
+    sourcePath: txt,
+    blocks: [
+      { blockId: 'b1', chapterId: 'ch01', type: 'paragraph', text: P0, bookStart: 0, bookEnd: P0.length },
+      { blockId: 'b2', chapterId: 'ch01', type: 'paragraph', text: P1, bookStart: P0.length, bookEnd: P0.length + P1.length },
+    ],
+  } as unknown as BookMap
+
+  const r = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm: txtBm, sourcePath: txt })
+  assert.equal(r.ok, true, r.problems.join('; '))
+  assert.match(r.outputFile!, /\.xlsx$/, '非 docx 输入只能出勘误表，扩展名必须是 .xlsx')
+  assert.match(r.problems.join('; '), /降级为勘误表/)
+  const recs = recordsOf(outDir)
+  assert.equal(recs[0]!.mode, 'errata', 'run.json 记实际模式')
+  assert.equal(recs[0]!.output, r.outputFile)
+  // 不得产出「xlsx 内容的 .docx」
+  assert.ok(!r.outputFile!.endsWith('.docx'))
+  const sheet = partOf(r.outputFile!, 'xl/worksheets/sheet1.xml')
+  for (const h of ['位置', '原文', '建议', '依据', '级别']) assert.ok(sheet.includes(h), `表头缺 ${h}`)
+
+  // 显式给 .docx 的 outputPath 也必须被改写为 .xlsx
+  const r2 = await applyFormat({ outDir, requestId: REQ2, mode: 'tracked', bm: txtBm, sourcePath: txt, outputPath: join(outDir, 'format', '显式.docx') })
+  assert.match(r2.outputFile!, /\.xlsx$/)
+  assert.ok(!existsSync(join(outDir, 'format', '显式.docx')))
+  assert.ok(existsSync(join(outDir, 'format', '显式.xlsx')))
+})
+
 test('requestId 为空 → dryRun，不写任何文件（rev-b5fc D4）', async () => {
   const outDir = makeOut('empty-req')
   const r = await applyFormat({ outDir, requestId: '', mode: 'tracked', bm, sourcePath: src })

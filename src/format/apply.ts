@@ -6,6 +6,8 @@
  *  - 不覆盖原稿 / 任何既有文件（output === input → BrError('FORMAT_OVERWRITE')）；不写 actions.jsonl；
  *    不改 review.json / review.effective.json（跑前跑后 sha256 校验，变了 → ok:false）。
  *  - 输入输出链：--input 缺省 = 最近一次未 reverted 的 apply 输出，否则原稿；连同 sha256 记入 format/run.json。
+ *  - **实际模式**：`tracked` 只在输入是 `.docx` 时成立；否则自动降级为勘误表（`.xlsx`），并在 problems 留痕。
+ *    输出扩展名与 `run.json.mode` 都按**实际模式**写——否则链式批次会把 xlsx 内容的 `.docx` 当文档读。
  *  - 幂等：每条 item 按**输入文档**块文本校验 `text.slice(charStart,charEnd) === old`，不匹配即跳过
  *    （以第一次输出为 input 重跑 → old 不再匹配 → applied 0）。
  *  - dedupOf 条目不应用、不写 changes.jsonl；conflicts.json 中未 forced 的条目跳过（dismissed 需 forceDismissed 并留痕）；
@@ -229,21 +231,30 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   if (!inputPath || !existsSync(inputPath)) return fail(problems.concat(inputPath ? [`输入文档不存在：${inputPath}`] : []), runFile, changesFile, 0)
 
   const st = stamp(now)
+  // 实际模式：tracked 需要 docx 输入；否则降级勘误表（与 fix 导出通道同口径）。
+  const isDocxInput = extname(inputPath).toLowerCase() === '.docx'
+  const effectiveMode: 'tracked' | 'errata' = input.mode === 'tracked' && isDocxInput ? 'tracked' : 'errata'
   let outputPath = input.outputPath
   if (outputPath === undefined) {
-    const base = join(fmtDir, input.mode === 'errata' ? `格式调整_勘误表_${st}.xlsx` : `格式调整_${st}.docx`)
+    const base = join(fmtDir, effectiveMode === 'errata' ? `格式调整_勘误表_${st}.xlsx` : `格式调整_${st}.docx`)
     outputPath = base
     // 缺省名撞上输入文档或既有产物时换后缀（-2、-3…），绝不覆盖任何既有文件。
     for (let n = 2; resolve(outputPath) === resolve(inputPath) || existsSync(outputPath); n++) {
       outputPath = base.replace(/(\.(?:docx|xlsx))$/, `-${n}$1`)
     }
+  } else if (effectiveMode === 'errata' && /\.docx$/i.test(outputPath)) {
+    // 显式给了 .docx 但实际只能出勘误表：换成 .xlsx，绝不产出「xlsx 内容的 .docx」。
+    outputPath = outputPath.replace(/\.docx$/i, '.xlsx')
   }
   if (resolve(outputPath) === resolve(inputPath)) throw new BrError('FORMAT_OVERWRITE', `拒绝覆盖输入文档：${outputPath}`)
+  if (effectiveMode !== input.mode) {
+    problems.push(`输入文档不是 .docx（${inputPath}）：mode=tracked 无法写修订痕迹，按口径降级为勘误表`)
+  }
 
   const reviewBefore = [sha256File(join(outDir, 'review.json')), sha256File(join(outDir, 'review.effective.json'))]
 
   // ---- 逐条判定（只做区间 / 状态比较，不做体例判定）
-  const isDocx = extname(inputPath).toLowerCase() === '.docx'
+  const isDocx = isDocxInput
   const paraTexts = isDocx ? docxParagraphTexts(inputPath) : null
   const blockById = new Map<string, BookMap['blocks'][number]>()
   for (const b of input.bm?.blocks ?? []) blockById.set(b.blockId, b)
@@ -297,7 +308,7 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
       skipped++
       continue
     }
-    if (input.mode === 'tracked' && isDocx && paraIndexOf(item) === undefined) {
+    if (effectiveMode === 'tracked' && isDocx && paraIndexOf(item) === undefined) {
       problems.push(`${label}：缺 docxParagraph 定位，跳过`)
       skipped++
       continue
@@ -314,7 +325,7 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   /** 实际写入成稿的 toApply 下标（升序）；null = 全部写入（errata 分支） */
   let appliedIdx: number[] | null = null
   try {
-    if (input.mode === 'tracked' && isDocx) {
+    if (effectiveMode === 'tracked' && isDocx) {
       const mod = await import('../edit/docx-track.ts')
       const r = mod.exportTrackedDocx({
         sourcePath: inputPath,
@@ -381,7 +392,7 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   }
   const notWritten = toApply.length - applied
   records.push({
-    requestId, mode: input.mode, input: inputPath, inputSha256: sha256File(inputPath) ?? '',
+    requestId, mode: effectiveMode, input: inputPath, inputSha256: sha256File(inputPath) ?? '',
     output: outputPath, outputSha256: sha256File(outputPath) ?? '', at, applied, skipped: skipped + notWritten,
   })
   writeJson(runFile, { records })
