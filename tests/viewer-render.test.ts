@@ -211,6 +211,50 @@ test('renderWorkspaceHtml：mark / 块数 / 按钮文案 / 批量 / 格式空态
   assert.ok(html2.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
 })
 
+test('防御式取值：location / book / 偏移缺键或为 null → 不崩页、未定位条目披露且卡片仍在（D-033）', () => {
+  // 真实数据里这些键都可能缺（Google Deep Review 的 boundingBoxes 同类坑：直接解构会打崩整页）
+  const variants: [string, (c: ReviewComment) => ReviewComment][] = [
+    ['location 缺键', (c) => { const o = { ...c }; delete (o as { location?: unknown }).location; return o as ReviewComment }],
+    ['location = null', (c) => ({ ...c, location: null as unknown as ReviewComment['location'] })],
+    ['location.book = null', (c) => ({ ...c, location: { book: null as unknown as ReviewComment['location']['book'] } })],
+    ['只有 work（book 缺键）', (c) => ({ ...c, location: { work: { blockId: 'ch01.b002', charStart: 5, charEnd: 7 } } as unknown as ReviewComment['location'] })],
+    ['blockId 为空串', (c) => ({ ...c, location: { book: { ...c.location.book, blockId: '' } } })],
+    ['charStart 非数', (c) => ({ ...c, location: { book: { ...c.location.book, charStart: 'x' as unknown as number } } })],
+    ['charEnd < charStart', (c) => ({ ...c, location: { book: { ...c.location.book, charStart: 9, charEnd: 2 } } })],
+  ]
+  for (const [name, mutate] of variants) {
+    const bad = mutate(mkComment({ commentId: 'c-bad', policy: 'auto' }))
+    const good = mkComment({ commentId: 'c-good', policy: 'auto' })
+    const state = mkState([bad, good])
+    // 三个派生函数与整页渲染都不得抛
+    const panes = paneBlocks(state)
+    assert.equal(counts(state).total, 2, `${name}: counts 正常`)
+    assert.equal(visibleComments(state).length, 2, `${name}: 卡片列表不丢条目`)
+    const html = renderWorkspaceHtml(state)
+    assert.ok(html.includes('<!DOCTYPE html>'), `${name}: 整页仍能渲染`)
+    assert.ok(html.includes('card-c-c-bad'), `${name}: 未定位条目的卡片仍在（不隐藏）`)
+    assert.ok(html.includes('card-c-c-good'), `${name}: 正常条目的卡片仍在`)
+    // 正常条目照常标黄（<mark> 上的 data-cid；卡片 div 也有 data-cid，故只数 mark）
+    assert.ok(html.includes('<mark data-cid="c-c-good"'), `${name}: 正常条目仍标黄`)
+    if (name !== '只有 work（book 缺键）') {
+      // 偏移不合法 → 不标黄，并在顶部披露未定位条数
+      assert.equal(html.includes('<mark data-cid="c-c-bad"'), false, `${name}: 未定位条目不标黄`)
+      assert.ok(html.includes('未定位 1 条'), `${name}: 顶部披露未定位条数`)
+      assert.equal(panes.unlocatable, 1, `${name}: unlocatable 计数`)
+    }
+  }
+})
+
+test('workLoc：work 优先于 book；两者都缺 → null', async () => {
+  const { workLoc } = await import('../src/viewer/state.ts')
+  const c = mkComment({ commentId: 'c1', policy: 'auto' })
+  assert.deepEqual(workLoc(c), { blockId: 'ch01.b001', charStart: 4, charEnd: 6 })
+  const withWork = { ...c, location: { ...c.location, work: { blockId: 'ch01.b002', charStart: 1, charEnd: 3 } } }
+  assert.deepEqual(workLoc(withWork), { blockId: 'ch01.b002', charStart: 1, charEnd: 3 }, 'work 优先')
+  assert.equal(workLoc({ ...c, location: null as unknown as ReviewComment['location'] }), null)
+  assert.equal(workLoc(null as unknown as ReviewComment), null)
+})
+
 test('renderWorkspaceHtml：格式调整有 request + plan 时按规则分组列出命中数', () => {
   const st = mkState([A_AUTO], {
     request: { requestId: 'req-1' },

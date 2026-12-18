@@ -64,6 +64,23 @@ export interface RuntimeInfo {
   precision?: Precision
   /** 追加可选：doctor 探测降级 / 回退记录 */
   warnings?: string[]
+  /**
+   * 追加可选：书稿规模与单窗 token 预检（本地估算**上界**，非实测；来源 src/config/tokens.ts）。
+   * 只披露，不阻断、不改 §3 的字符预算。
+   */
+  tokenEstimate?: {
+    manuscriptChars: number
+    manuscriptTokens: number
+    cjkChars: number
+    latinChars: number
+    windowBudgetChars: number
+    windowTokensUpperBound: number
+    contextWindow: number
+    reserveOutputTokens: number
+    windowFitsContext: boolean
+    /** needed / available；available=0 时为 null */
+    windowRatio: number | null
+  }
 }
 
 export const RUNTIME_DEFAULTS = {
@@ -142,9 +159,24 @@ export function normalizeRuntime(v: unknown): RuntimeInfo {
   }
   if (o.precision === 'accurate' || o.precision === 'recall') info.precision = o.precision
   if (Array.isArray(o.warnings)) info.warnings = o.warnings.filter((w): w is string => typeof w === 'string')
+  if (o.tokenEstimate && typeof o.tokenEstimate === 'object' && !Array.isArray(o.tokenEstimate)) {
+    const t = o.tokenEstimate as Record<string, unknown>
+    info.tokenEstimate = {
+      manuscriptChars: numOr(t.manuscriptChars, 0),
+      manuscriptTokens: numOr(t.manuscriptTokens, 0),
+      cjkChars: numOr(t.cjkChars, 0),
+      latinChars: numOr(t.latinChars, 0),
+      windowBudgetChars: numOr(t.windowBudgetChars, WINDOW_BUDGET.total),
+      windowTokensUpperBound: numOr(t.windowTokensUpperBound, 0),
+      contextWindow: numOr(t.contextWindow, RUNTIME_DEFAULTS.contextWindow),
+      reserveOutputTokens: numOr(t.reserveOutputTokens, RUNTIME_DEFAULTS.maxOutputTokens),
+      windowFitsContext: t.windowFitsContext === true,
+      windowRatio: typeof t.windowRatio === 'number' && Number.isFinite(t.windowRatio) ? t.windowRatio : null,
+    }
+  }
   // 其它未知附加字段原样保留（向前兼容）
   for (const k of Object.keys(o)) {
-    if (k === 'precision' || k === 'warnings') continue
+    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate') continue
     if (!(k in info)) (info as unknown as Record<string, unknown>)[k] = o[k]
   }
   return info

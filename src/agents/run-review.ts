@@ -86,8 +86,9 @@ import type {
   Severity,
 } from '../contracts.ts'
 import { SCHEMA_VERSION } from '../contracts.ts'
-import { CALL_BUDGET } from '../config/constants.ts'
-import { defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
+import { CALL_BUDGET, WINDOW_BUDGET } from '../config/constants.ts'
+import { RUNTIME_DEFAULTS, defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
+import { charsFitContext, estimateTokens } from '../config/tokens.ts'
 import type { ContextBudget } from '../config/runtime.ts'
 import { assessQuality, parseDocument } from '../doc/index.ts'
 import type { QualityReport } from '../doc/index.ts'
@@ -225,6 +226,10 @@ export interface RunReviewOptions {
   bookId?: string
   /** 通道 bookContext 上限（缺省 60000 字符） */
   maxBookChars?: number
+  /** 覆盖 contextWindow（token；缺省 RUNTIME_DEFAULTS.contextWindow = 32768）。只用于单窗 token 预检告警 */
+  contextWindow?: number
+  /** 覆盖 maxOutputTokens（token；缺省 RUNTIME_DEFAULTS.maxOutputTokens = 4096）。只用于单窗 token 预检告警 */
+  maxOutputTokens?: number
 }
 
 export interface ReviewFromBmOptions extends Omit<RunReviewOptions, 'docPath'> {
@@ -458,6 +463,23 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   writeJson(p.coverageMechanical, mech.coverage)
   writeJson(p.mechanicalErrors, mech.errors)
   for (const rel of ['mechanical-findings.json', 'citation-audit.json', 'coverage-mechanical.json', 'mechanical-errors.json']) put(rel)
+
+  // ---- 书稿规模 / 单窗上下文预检（0 次调用；token 上界估算，来源见 config/tokens.ts）----
+  // 方案 §3 的预算是**字符**（单窗 19,600 字），本地 dsapi 的硬约束是 **contextWindow（token）**。
+  // 二者之间原本没有换算：30 万字书稿在 32k 上下文的小模型上会「每窗都超」而无人知道。
+  // 这里只做**披露 + 告警**（不阻断、不改预算——改预算会动 §3 的裁剪口径，须另立决策）。
+  const manuscriptChars = (bm.blocks ?? []).reduce((n, b) => n + (typeof b.text === 'string' ? b.text.length : 0), 0)
+  const manuscriptTokens = estimateTokens((bm.blocks ?? []).map((b) => (typeof b.text === 'string' ? b.text : '')).join('\n'))
+  const ctxWindow = typeof o.contextWindow === 'number' && o.contextWindow > 0 ? Math.floor(o.contextWindow) : RUNTIME_DEFAULTS.contextWindow
+  const reserveOut = typeof o.maxOutputTokens === 'number' && o.maxOutputTokens > 0 ? Math.floor(o.maxOutputTokens) : RUNTIME_DEFAULTS.maxOutputTokens
+  const windowFit = charsFitContext(WINDOW_BUDGET.total, ctxWindow, reserveOut)
+  if (!windowFit.fits) {
+    warnings.push(
+      `单窗输入预算 ${WINDOW_BUDGET.total} 字按 token 上界约 ${windowFit.needed} token，` +
+      `超出可用上下文 ${windowFit.available}（contextWindow ${ctxWindow} − 预留输出 ${reserveOut}）；` +
+      `本地模型可能每窗截断或报错——建议换更大上下文的模型，或分段送审`,
+    )
+  }
 
   // ---- 职务声明 claims（S2.5 / S3 的确定性部分） ----
   let claims: Claim[] = extractClaims(bm)
@@ -769,6 +791,19 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   rt.precision = precision
   rt.source = detectSource(o.baseUrl)
   rt.contextBudget = ctxBudget ?? defaultContextBudget()
+  // 追加可选字段（CONTRACTS 允许「只增可选」）：书稿规模与单窗 token 预检（本地估算上界，非实测）
+  rt.tokenEstimate = {
+    manuscriptChars,
+    manuscriptTokens: manuscriptTokens.tokens,
+    cjkChars: manuscriptTokens.cjk,
+    latinChars: manuscriptTokens.latin,
+    windowBudgetChars: WINDOW_BUDGET.total,
+    windowTokensUpperBound: windowFit.needed,
+    contextWindow: ctxWindow,
+    reserveOutputTokens: reserveOut,
+    windowFitsContext: windowFit.fits,
+    windowRatio: Number.isFinite(windowFit.ratio) ? Math.round(windowFit.ratio * 1000) / 1000 : null,
+  }
   if (warnings.length > 0) rt.warnings = warnings.slice()
   writeRuntime(outDir, rt)
   put('runtime.json')

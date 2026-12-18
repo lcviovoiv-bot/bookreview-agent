@@ -11,7 +11,7 @@
  */
 import type { BookBlock, ReviewComment } from '../contracts.ts'
 import type { PaneBlock, ViewerState } from './state.ts'
-import { counts, paneBlocks, visibleComments } from './state.ts'
+import { counts, paneBlocks, visibleComments, workLoc } from './state.ts'
 import { categoryLabel, editorLabel, editorOrigin, editorStateLabel, editorTriage } from '../report/labels.ts'
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
@@ -100,8 +100,9 @@ function buttonsHtml(c: ReviewComment): string {
 }
 
 function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
-  const chapter = state.bm.chapters.find(ch => ch.chapterId === c.location?.book?.chapterId)
-  const pos = `${chapter ? chapter.title : c.location?.book?.chapterId ?? '未知章'} · ${c.location?.book?.blockId ?? ''}`
+  const book = c.location?.book
+  const chapter = state.bm.chapters.find(ch => ch.chapterId === book?.chapterId)
+  const pos = `${chapter ? chapter.title : book?.chapterId ?? '未知章'} · ${book?.blockId ?? ''}`
   const issue = `${editorTriage(c.triage)} · ${editorLabel(c.severity)} · ${categoryLabel(c.category)} · ${c.summary}`
   const why = [c.bodyMarkdown ?? '', `依据：${basisText(c)}`, ...(c.evidence ?? []).map(e => `证据：${e.claim} ← ${e.support}`)].filter(Boolean).join('\n')
   const sug = c.suggestedEdit
@@ -109,7 +110,7 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
     : c.advice ? `方向：${c.advice}` : '建议：无替换文本'
   const pending = c.editorState === 'open' || c.editorState === 'stale'
   return [
-    `<div class="card" id="card-c-${esc(c.commentId)}" data-cid="c-${esc(c.commentId)}" data-chapter="${esc(c.location?.book?.chapterId ?? '')}" data-triage="${esc(c.triage)}" data-sev="${esc(c.severity)}" data-cat="${esc(c.category)}" data-ix="${index}">`,
+    `<div class="card" id="card-c-${esc(c.commentId)}" data-cid="c-${esc(c.commentId)}" data-chapter="${esc(book?.chapterId ?? '')}" data-triage="${esc(c.triage)}" data-sev="${esc(c.severity)}" data-cat="${esc(c.category)}" data-ix="${index}">`,
     `<div class="seg pos"><span class="no">${badge(index)}</span> 位置：${esc(pos)}</div>`,
     `<div class="seg issue">问题：${esc(issue)}</div>`,
     `<div class="seg why">原因与依据：${esc(why)}</div>`,
@@ -204,7 +205,7 @@ document.addEventListener('input',function(e){var t=e.target.closest?e.target.cl
   b.addEventListener('blur',function(){var o=b.dataset.orig,n=b.textContent;if(o===n)return;
     var p=0,m=Math.min(o.length,n.length);while(p<m&&o[p]===n[p])p++;var s=0;while(s<m-p&&o[o.length-1-s]===n[n.length-1-s])s++;
     var es=p,ee=o.length-s,ne=n.length-s-p;var off={};
-    DATA.comments.forEach(function(c){if(c.blockId!==b.dataset.block)return;
+    DATA.comments.forEach(function(c){if(c.blockId!==b.dataset.block)return;if(c.start===null||c.end===null)return;
       if(ee<=c.start)off[c.id]={blockId:c.blockId,charStart:c.start+(ne-(ee-es)),charEnd:c.end+(ne-(ee-es))};
       else if(es>=c.end)off[c.id]={blockId:c.blockId,charStart:c.start,charEnd:c.end};
       else{var i=n.indexOf(c.exact,Math.max(0,c.start+(ne-(ee-es))));off[c.id]=i<0?null:{blockId:c.blockId,charStart:i,charEnd:i+c.exact.length}}});
@@ -218,6 +219,7 @@ document.addEventListener('input',function(e){var t=e.target.closest?e.target.cl
 export function renderWorkspaceHtml(state: ViewerState): string {
   const c = counts(state)
   const panes = paneBlocks(state)
+  const unlocatable = panes.unlocatable
   const visible = visibleComments(state)
   const all = state.effective?.comments ?? []
   const openIds = all.filter(x => x.editorState === 'open' || x.editorState === 'stale')
@@ -229,9 +231,18 @@ export function renderWorkspaceHtml(state: ViewerState): string {
   const data = {
     lastActionId: state.actions.length ? state.actions[state.actions.length - 1]!.actionId : null,
     batchIds,
+    // 防御式取偏移（workLoc 可能返回 null：location / book / 偏移字段缺键或为 null）。
+    // 取不到就写 null，前端 JS 的重定位逻辑跳过该条目（不崩页）。
     comments: all.map(x => {
-      const w = x.location?.work ?? x.location?.book
-      return { id: x.commentId, blockId: w.blockId, start: w.charStart, end: w.charEnd, exact: x.location?.book?.quoteSelector?.exact ?? '' }
+      const w = workLoc(x)
+      const exact = x.location?.book?.quoteSelector?.exact
+      return {
+        id: x.commentId,
+        blockId: w ? w.blockId : null,
+        start: w ? w.charStart : null,
+        end: w ? w.charEnd : null,
+        exact: typeof exact === 'string' ? exact : '',
+      }
     }),
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
@@ -252,7 +263,7 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 <span class="filters">${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>
 <span class="tabs"><button data-tab="review" class="on">审校</button><button data-tab="format">格式调整</button></span>
 <button id="batch">批量修改 (${batchIds.length})</button>
-<span class="note">B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code></span>
+<span class="note">B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code>${unlocatable > 0 ? ` · <b>未定位 ${unlocatable} 条</b>（偏移不合法，右栏可见但无法标黄）` : ''}</span>
 </header>
 <main>
 <section id="left" aria-label="原稿">${left}</section>

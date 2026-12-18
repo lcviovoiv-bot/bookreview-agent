@@ -165,6 +165,14 @@ async function cmdReview(a: Args): Promise<number> {
   const o = commonOpts(a)
   const outDir = await resolveOutDir(a, docPath)
   const { runReview } = await load<typeof import('./agents/run-review.ts')>('./agents/run-review.ts')
+  // 若该 outDir 已有 doctor 探测结果（runtime.json），把 contextWindow / maxOutputTokens 传给单窗 token 预检；
+  // 没有就用默认值（RUNTIME_DEFAULTS）。只影响告警，不影响预算。
+  const { readRuntime } = await load<typeof import('./config/runtime.ts')>('./config/runtime.ts')
+  let probed: { contextWindow?: number; maxOutputTokens?: number } = {}
+  try {
+    const rt = readRuntime(outDir)
+    if (rt && rt.model === o.model) probed = { contextWindow: rt.contextWindow, maxOutputTokens: rt.maxOutputTokens }
+  } catch { /* runtime.json 损坏 / 不存在：按默认值走 */ }
   const res = await runReview({
     docPath: resolve(docPath),
     outDir,
@@ -178,6 +186,7 @@ async function cmdReview(a: Args): Promise<number> {
     packsDir: o.packsDir,
     scanOnly: bool(a.flags['scan-only']),
     bookId: o.bookId,
+    ...probed,
   })
   const { auditReview } = await load<typeof import('./report/audit.ts')>('./report/audit.ts')
   const bm = readJsonFile<import('./contracts.ts').BookMap>(join(outDir, 'bookmap.json'))
