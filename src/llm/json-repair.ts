@@ -89,8 +89,22 @@ function plausibleContent(s: string, i: number): boolean {
   if (j >= s.length) return false
   const n = s[j]!
   if (open === '{') {
-    // rev-b0-01b D-3：中文裸键（`答案：{书名: "审读", 页码: 3}`）是承诺的可修复形态
-    return n === '}' || n === '"' || n === "'" || n === '“' || n === '‘' || /[A-Za-z_$]/.test(n) || n.charCodeAt(0) > 0x2e7f
+    if (n === '}' || n === '"' || n === "'" || n === '“' || n === '‘' || /[A-Za-z_$]/.test(n)) return true
+    // rev-b0-01b R-2：CJK 裸键只认「`{` 后是 中文键 + `:` 或 `：`」形态（`{书名: "审读"}` 仍修）；
+    // 纯 `{某个说法}`（无冒号）不是对象，是散文里的花括号，不得当 JSON（旧 lambda 会 tolerantParse 成 {}）。
+    if (n.charCodeAt(0) > 0x2e7f) {
+      let k = j
+      while (k < s.length) {
+        const ch = s[k]!
+        if (ch === ':' || ch === '：') return true
+        if (ch === '}' || ch === ',' || ch === ',' || ch === '\n' || ch === '\r' || ch === '。' || ch === '，') return false
+        if (ch === ' ' || ch === '\t') { k++; continue }
+        if (wsChar(ch) || ch.charCodeAt(0) > 0x2e7f || /[A-Za-z0-9_$]/.test(ch)) { k++; continue }
+        return false
+      }
+      return false
+    }
+    return false
   }
   return n === ']' || n === '{' || n === '[' || n === '"' || n === "'" || n === '“' || n === '‘'
     || (n >= '0' && n <= '9') || n === '-' || n === '+' || n === '.' || n === 't' || n === 'f' || n === 'n'
@@ -103,8 +117,41 @@ function plausibleContent(s: string, i: number): boolean {
  *   - 严格 JSON.parse 能过的数组（`[5]`、`[true]`、`[-1.5]`、`[1,2]`、`[{"a":1}]`）→ 合法；
  *   - 严格过不了时：要求含顶层逗号（多元素，容许尾逗号/单引号待 repair），或首元素是对象 / 数组；
  *   - `[严重]`、`[1-2]`、`[1, 2, 3` 之类非 JSON 内容仍拒绝。
- * 注：`见[1]` / `文献[3]` 这类前面紧贴 CJK 正文的已在 admissibleStart 被拒，到不了这里。
+ * R-1 回归修复：`try JSON.parse → true` 短路曾把 `见 [1]。`（空白后起头）也当数组。
+ * 现在「纯标量数组」（元素全是 number/boolean/null）在非围栏原文扫描里还必须过上下文关：
+ *   - `[` 之前的非空白字符是强分隔符 `:` `：` `=` `,`（如 `结果如下：[5]`、`结果=[3]`），或
+ *   - `[` 前没有正文（串首）且 `]` 之后只剩空白 / 收尾引号（整段只有这个数组，如 `[true]`、`[-1.5]`）。
+ * 否则视为引文标注（`见 [1]。`、`[1] 第3页…`、`参见文献 [3] 与图 [2-1]。`）拒绝。
  */
+function arrayIsScalar(text: string): boolean {
+  try {
+    const v = JSON.parse(text) as unknown
+    return Array.isArray(v) && v.every(e => e === null || typeof e !== 'object')
+  } catch { return false }
+}
+
+const CLOSERS = new Set(['”', '’', '》', '」', '】', '"', "'", '`', ')', '）'])
+
+/**
+ * 纯标量数组的上下文关（R-1）：
+ *   - `[` 前（跳过空白）若是非空白正文（CJK 等，如 `见 [1]`）→ 引文标注，拒绝；
+ *   - `[` 前是强分隔符 `:` `：` `=` `,` 或没有前文（串首）→ 再看 `]` 之后：
+ *     只剩空白 / 收尾引号 / 句号 → 放行；`]` 后还有正文（`[1] 第3页…`）→ 拒绝。
+ */
+function scalarArrayContextOk(s: string, start: number, end: number): boolean {
+  // 1) 往左看（跳过空白）：有前文且不是强分隔符 → 拒绝
+  let j = start - 1
+  while (j >= 0 && wsChar(s[j]!)) j--
+  if (j >= 0) {
+    const p = s[j]!
+    if (!(p === ':' || p === '：' || p === '=' || p === ',')) return false
+  }
+  // 2) 往右看（跳过空白）：只剩空白 / 收尾引号 / 句号 → 放行；还有正文 → 拒绝
+  let k = end
+  while (k < s.length && (wsChar(s[k]!) || CLOSERS.has(s[k]!) || s[k] === '。' || s[k] === '.')) k++
+  return k >= s.length
+}
+
 function arrayLooksJson(text: string): boolean {
   const t = text.trim()
   if (t === '[]') return true
@@ -140,7 +187,10 @@ function bracketsIn(s: string, strictArrays: boolean): string[] {
       if (admissibleStart(s, i, c) && plausibleContent(s, i)) {
         const b = balancedAt(s, i)
         if (b) {
-          if (strictArrays && c === '[' && !arrayLooksJson(b.text)) { i = b.end; continue }
+          if (strictArrays && c === '[') {
+            const ok = arrayLooksJson(b.text) && (!arrayIsScalar(b.text) || scalarArrayContextOk(s, i, b.end))
+            if (!ok) { i = b.end; continue }
+          }
           out.push(b.text); i = b.end; continue
         }
         // 截断候选：只有 '[' 起头且「内容像数组」时才保留（避免把纯文本的 '[' 当截断 JSON）
@@ -317,11 +367,22 @@ function pArray(st: PState): unknown[] {
   return arr
 }
 
-function tolerantParse(src: string): unknown {
+function tolerantParse(src: string): { value: unknown; end: number } {
   const st: PState = { s: src, i: 0 }
   pSkipWs(st)
-  if (st.i >= src.length) return undefined
-  return pValue(st)
+  if (st.i >= src.length) return { value: undefined, end: st.i }
+  const value = pValue(st)
+  return { value, end: st.i }
+}
+
+/** tolerantParse 停止后，剩余文本是否只是空白 / 收尾引号 / 句号（= 整段就是这一个 JSON，不是「JSON + 散文」）。 */
+function trailingOk(rest: string): boolean {
+  const t = rest.trim()
+  if (t === '') return true
+  // 只允许收尾的引号/书名号/句号（如 `结果如下：[5]。`）
+  let k = 0
+  while (k < t.length && (CLOSERS.has(t[k]!) || t[k] === '。' || t[k] === '.' || wsChar(t[k]!))) k++
+  return k >= t.length
 }
 
 /**
@@ -339,10 +400,17 @@ export function repairJson(text: string): string | null {
   let fallback: string | null = null
   for (const c of cands) {
     if (c[0] !== '{' && c[0] !== '[') continue
-    let v: unknown
-    try { v = tolerantParse(c) } catch { continue }
+    let parsed: { value: unknown; end: number }
+    try { parsed = tolerantParse(c) } catch { continue }
+    const v = parsed.value
     if (v === null || typeof v !== 'object') continue
     const empty = Array.isArray(v) ? v.length === 0 : Object.keys(v as Record<string, unknown>).length === 0
+    const scalarArr = Array.isArray(v) && v.every(e => e === null || typeof e !== 'object')
+    // rev-b0-01b R-1：容错解析只吃掉了开头一小段（`[1] 第3页…` 的 `[1]`、`{某} 其余散文`）→ 不是「整段 JSON」，拒绝
+    // （只对「空对象 / 纯标量数组」这类最易误抽的结果设关；有内容的完整对象带后记仍照旧可修）
+    if ((empty || scalarArr) && !trailingOk(c.slice(parsed.end))) continue
+    // rev-b0-01b R-2：tolerantParse 只得到空对象、且源码里连冒号都没有 → 是散文花括号（`{某个说法}`），不是 JSON
+    if (empty && !c.includes(':') && !c.includes('：')) continue
     let s: string
     try { s = JSON.stringify(v) } catch { continue }
     try { JSON.parse(s) } catch { continue }

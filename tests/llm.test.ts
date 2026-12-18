@@ -1457,3 +1457,80 @@ test('D-3 chatJson：中文引号包裹的 JSON 直接抽取成功；单元素�
     assert.equal(client.stats.calls, 2)
   })
 })
+
+// ================================================================ rev-b0-01b 第二轮回归修复（R-1 / R-2）
+
+// ---- R-1：带空格起头的方括号引文标注不得被当 JSON 数组
+
+test('R-1 extractJson / repairJson：带空格的引文标注（见 [1]。/ 文献 [3] / [12] / [1] 第3页…）全部拒绝', () => {
+  const negatives = [
+    '这一问题见 [1]。',
+    '参见文献 [3] 与图 [2-1]。',
+    '相关论述见 [12]。',
+    '[1] 第3页：引文有误。',
+    '这一问题见[1]。',
+    '参见文献[3][4]与图[2-1]。',
+    '1. [严重] 第3页第2行有错别字。',
+    '结果如下：[严重]',
+    '[1]。第3页有误。',
+  ]
+  for (const s of negatives) {
+    assert.equal(extractJson(s), null, `extractJson 不应抽到 JSON：${s}`)
+    assert.equal(repairJson(s), null, `repairJson 不应修出 JSON：${s}`)
+  }
+  // D-3 正例必须仍过
+  assert.deepEqual(extractJson('结果如下：[5]'), [5])
+  assert.deepEqual(extractJson('结果=[3]'), [3])
+  assert.deepEqual(extractJson('[true]'), [true])
+  assert.deepEqual(extractJson('[-1.5]'), [-1.5])
+  assert.deepEqual(extractJson('[{"id":1}]'), [{ id: 1 }])
+  assert.deepEqual(extractJson('结果如下：[1, 2, 3]'), [1, 2, 3])
+  assert.deepEqual(extractJson('结果：[5]。'), [5])
+})
+
+test('R-1 chatJson：纯文本「这一问题见 [1]。」→ 不当 JSON，重跑 2 次后抛 LLM_JSON_INVALID（calls=3、reruns=2）', async () => {
+  await withStub(() => ({ json: completion('这一问题见 [1]。') }), async (stub) => {
+    const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+    await assertRejectsCode(client.chatJson(MSG), 'LLM_JSON_INVALID')
+    assert.equal(client.stats.reruns, 2)
+    assert.equal(client.stats.calls, 3)
+  })
+})
+
+test('R-1 chatJson：纯文本「参见文献 [3] 与图 [2-1]。」「相关论述见 [12]。」「[1] 第3页：引文有误。」同样拒绝', async () => {
+  for (const text of ['参见文献 [3] 与图 [2-1]。', '相关论述见 [12]。', '[1] 第3页：引文有误。']) {
+    await withStub(() => ({ json: completion(text) }), async (stub) => {
+      const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+      await assertRejectsCode(client.chatJson(MSG), 'LLM_JSON_INVALID')
+      assert.equal(client.stats.reruns, 2)
+    })
+  }
+})
+
+// ---- R-2：中文花括号散文（无冒号）不得被 tolerantParse 成 {}
+
+test('R-2 repairJson / extractJson：中文花括号散文（{某个说法} / {作者, 年份}，无冒号）不得变成 {}', () => {
+  assert.equal(repairJson('这里提到{某个说法}，不重要。'), null)
+  assert.equal(repairJson('格式为 {作者, 年份}。'), null)
+  assert.equal(repairJson('这里提到 {某个说法} 很重要。'), null)
+  assert.equal(extractJson('这里提到{某个说法}，不重要。'), null)
+  assert.equal(extractJson('格式为 {作者, 年份}。'), null)
+  // 中文裸键 + 冒号（D-3 正例）仍可修复
+  const r = repairJson('答案：{书名: "审读", 页码: 3}')
+  assert.ok(r !== null)
+  assert.deepEqual(JSON.parse(r!), { 书名: '审读', 页码: 3 })
+  // 正常空对象字面量 / JSON 仍可
+  assert.deepEqual(extractJson('{}'), {})
+  assert.deepEqual(extractJson('{"a":1}'), { a: 1 })
+})
+
+test('R-2 chatJson：中文花括号散文输出 → 不静默接受 {}，重跑 2 次后抛 LLM_JSON_INVALID', async () => {
+  for (const text of ['这里提到{某个说法}，不重要。', '格式为 {作者, 年份}。']) {
+    await withStub(() => ({ json: completion(text) }), async (stub) => {
+      const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+      await assertRejectsCode(client.chatJson(MSG), 'LLM_JSON_INVALID')
+      assert.equal(client.stats.reruns, 2)
+      assert.equal(client.stats.calls, 3)
+    })
+  }
+})
