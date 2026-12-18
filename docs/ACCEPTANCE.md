@@ -15,7 +15,7 @@ node eval/gate.ts
 | 步骤 | 结果 | 证据 |
 | --- | --- | --- |
 | typecheck | PASS | `tsc -p tsconfig.json --noEmit` 0 错 |
-| unit-tests | PASS | `tests 776 / pass 776 / fail 0 / skipped 0`（29 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
+| unit-tests | PASS | `tests 781 / pass 781 / fail 0 / skipped 0`（29 个测试文件；依赖 mock packs 的用例在临时目录自建，干净树上也全跑） |
 | ci-assert | PASS | 10 项静态断言全 ok（无截断 / 无成本上限 / format 同源 / 无外域 URL / 禁语 / 无网络库 / 规则覆盖 / 契约冻结 / replay-check 独立 / 组件层 0 硬编码色） |
 | fixtures | PASS | `fixtures/sample-book.*` + `packs/*.bpkg`（gitignored）重建一致 |
 | e2e-smoke | PASS | `doctor → review → audit-review → replay-check → export×4 → learn` 全 exit 0 |
@@ -146,3 +146,12 @@ Google 的产品文案 / UI 串 / JS 产物）。逐项决策见 `docs/DECISIONS
 | D-8 | 中 | `raw` 被空白归一化的题录：模型字段进了数据却没有确认卡 | 锚点改为「原区间归一化后等于 `raw`」或块内 `indexOf(raw)`；`old` 用块原文 |
 | D-9 | 轻 | `compareRefFields` 对非字符串 llm 值当空 | 数字按字符串比对（与 `parse-ref.ts` 的 `s()` 同口径） |
 | D-10 | 轻 | `tokens.ts` 头注释说「供 doctor 预检与报告披露」但实际未接 | 注释改为如实列出实际消费点 |
+
+**rev-dr2 复验：PASS**（10 条核心均成立）。复验另留 4 条残留，已在 `6415150` 全部修复（D-039）：
+
+| 编号 | 严重度 | 残留 | 修复 |
+| --- | --- | --- | --- |
+| R-1 | 中 | 同 outDir **不带 `--resume`** 重跑并中途失效 → 未完成统计被上次遗留的 `window-results/` 骗过（报「已评审 12/12」而本次只跑 2 窗） | 未完成窗口**只按 `windowKeysReviewed`（本次真正评审完成）**判定，删掉目录兜底。实测第二次 `reviewed=2 / unfinishedW=10` |
+| R-2 | 中 | S2 中止时 `spendReal(0)` 把 S3 的 PARSE_REF HTTP 也算进 `baseCalls`（违反「PARSE_REF 另计」） | 改用 **S2 起点快照**作基准。实测 `realHttp=5 / parseRefCalls=3 / baseCalls=2` |
+| R-3 | 轻 | 正常路径的 client 透明重试在账上不可见（注入 2 次 503 → 真实 122 / 账上 120） | `audit.json` 另记 `realHttpCalls` / `realHttpRetries`；`baseCalls` 保持 `2N+7W+12` 口径，两者并存 |
+| R-4 | 轻 | 区段全部为未覆盖块时仍写「其余为覆盖次数不足」（其余为 0） | 加「全部从未进入任何审读窗口」分支 |
