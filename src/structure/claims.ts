@@ -108,7 +108,7 @@ const TIME_CONNECTORS = [
   // 逗号后接任职动词（「张三，兼任复旦大学教授」「张三，出任复旦大学校长」）同样不能进 org
   '兼任', '出任', '担任', '受聘担任', '受聘为', '获聘为', '被聘为', '聘为', '受聘',
 ]
-const MODIFIER_CONNECTORS = ['著名', '资深', '特聘', '兼职', '全职']
+const MODIFIER_CONNECTORS = ['著名', '资深', '特聘', '兼职', '全职', '知名']
 const SINGLE_CONNECTORS = ['系', '是', '为', '原', '前', '任', '现', '该']
 /** 单字连接词与机构名首字冲突的例外（out 去掉连接词后若以这些字打头，则视为机构名，不剥离）。 */
 const SINGLE_CONNECTOR_GUARD: Record<string, string[]> = {
@@ -165,14 +165,17 @@ const SERVE_VERB_ALT = dedupeSortByLenDesc(SERVE_VERBS).map(escapeRe).join('|')
 const PRE_VERB = `(?:${HONORIFIC_ALT})?(?<pretitle>${TITLE_ALT})?(?:${ADVERB_ALT})?`
 
 /**
- * 任职动词 / 谓词串：人名用字的负向前瞻——人名末字不得与后文拼成更长的动词
- * （「张三现任…」不能被吃成 张三现 + 任；「张三担任…」不能被吃成 张三担 + 任）。
+ * 任职动词全集（ACT / SERVE 两族 + 当选/获评/获聘/被聘/受聘 等谓词）。
+ * 人名用字不设停用字黑名单（张为民 / 李在明 / 张和平 / 王任 / 王任重 这些名字不能被封杀）；
+ * 人名与动词的边界改由「命中后动词回拨」处理：person 末字 + 已匹配动词 若能拼成更长的任职动词，
+ * 则该字属于动词（张三现+任 → 张三+现任；张三担+任 → 张三+担任；欧阳明现+任 → 欧阳明+现任）。
+ * 2 字人名不回拨（李现+任 → 李现，保留「李现」这个真名）。
  */
-const VERB_GUARD_ALT = dedupeSortByLenDesc(
-  [...ACT_VERBS, ...SERVE_VERBS, '当选', '获评', '获聘', '被聘', '受聘'].map((v) => nfkc(v)),
-).map(escapeRe).join('|')
-/** 人名用字：任意汉字，但后面不能紧跟任职动词（否则该字属于动词）。 */
-const GIVEN = `(?:(?!${VERB_GUARD_ALT})[\\u4e00-\\u9fff])`
+const ALL_VERB_SET = new Set(
+  [...ACT_VERBS, ...SERVE_VERBS, '当选', '获评', '获聘', '被聘', '受聘', '受聘担任'].map((v) => nfkc(v)),
+)
+/** 人名用字：任意汉字（不用停用字黑名单，见上）。 */
+const GIVEN = '[\\u4e00-\\u9fff]'
 /** 人名：常见姓（单字姓或复姓）+ 1–2 个汉字（合计 2–3 字；复姓 3–4 字）。 */
 const NAME_SRC = `(?:${COMPOUND_SURNAMES.join('|')}|[${SURNAMES}])${GIVEN}{1,2}`
 
@@ -184,7 +187,7 @@ const ORG_SUFFIXES: string[] = [
 ]
 const ORG_SUFFIX_ALT = dedupeSortByLenDesc(ORG_SUFFIXES).map(escapeRe).join('|')
 /** 机构：2–16 个汉字 / 拉丁字母 / 间隔号 + 机构后缀（惰性匹配，靠后缀定界）。 */
-const ORG_SRC = `(?<org>[\\u4e00-\\u9fffA-Za-z·]{2,16}?(?:${ORG_SUFFIX_ALT}))`
+const ORG_SRC = `(?<org>[\\u4e00-\\u9fffA-Za-z·]{1,16}?(?:${ORG_SUFFIX_ALT}))`
 const ORG_OPT = `(?:${ORG_SRC})?`
 
 /** 作者简介插叙：≤3 个「不含逗号/句号的短语 + 逗号」（男 / 汉族 / 1960年2月生 / 博士 / 某某基金获得者 …）。 */
@@ -219,7 +222,7 @@ export const CLAIM_PATTERNS: ClaimPattern[] = [
     id: 'P1-REN',
     description: '人名 + [称谓/前置职称/副词] + 任/现任/曾任/兼任 + [机构]（可带 现任/著名/原 等连接词前缀，后处理剥离）+ 职务',
     example: '张三任复旦大学教授',
-    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?:${ACT_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gui'),
+    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?<verb>${ACT_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gui'),
   },
   {
     id: 'P2-COMMA',
@@ -234,7 +237,7 @@ export const CLAIM_PATTERNS: ClaimPattern[] = [
     id: 'P3-SERVE',
     description: '人名 + [称谓/前置职称/副词] + 担任/出任/受聘为/获聘为/被聘为/聘为 + [机构]（可带连接词前缀）+ 职务',
     example: '王五教授担任浙江大学校长',
-    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?:${SERVE_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gui'),
+    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?<verb>${SERVE_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gui'),
   },
   {
     id: 'P4-PAREN',
@@ -371,7 +374,7 @@ function stripConnectors(s: string): string {
     for (const c of MODIFIER_CONNECTORS_SORTED) {
       if (out.startsWith(c)) {
         const rest = out.slice(c.length)
-        if (rest.length >= 4 && endsWithOrgSuffix(rest)) {
+        if (rest.length >= 3 && endsWithOrgSuffix(rest)) {
           out = rest
           hit = true
           break
@@ -448,8 +451,14 @@ export function extractClaims(bm: BookMap): Claim[] {
         title = TITLE_BY_LOWER.get(title.toLowerCase()) ?? title
         const pretitle = g.pretitle !== undefined ? cleanPart(g.pretitle) : undefined
 
-        // 职务前缀回拨：把被人名误吃的职务前缀字还给 title（欧阳明副+教授 → 欧阳明+副教授）
+        // 动词回拨：person 末字 + 已匹配动词 能拼成更长的任职动词 → 末字还给动词
+        // （张三现+任 → 张三+现任；张三担+任 → 张三+担任；欧阳明现+任 → 欧阳明+现任）。2 字人名不回拨（李现+任 → 李现）。
         let person = rawPerson
+        const rawVerb = g.verb !== undefined ? cleanPart(g.verb) : ''
+        if (rawVerb && person.length >= 3 && ALL_VERB_SET.has(person.slice(-1) + rawVerb)) {
+          person = person.slice(0, -1)
+        }
+        // 职务前缀回拨：把被人名误吃的职务前缀字还给 title（欧阳明副+教授 → 欧阳明+副教授）
         if (pretitle) {
           const p0 = TITLE_BY_LOWER.get(pretitle.toLowerCase()) ?? pretitle
           person = rebalanceTitle(person, p0).person
@@ -460,9 +469,15 @@ export function extractClaims(bm: BookMap): Claim[] {
         }
         if (!isPlausiblePerson(person)) continue
 
+        // org 合法性：
+        //  - 指示代词开头（该院 / 本校 / 此校）不是机构名 → 整条命中作废（与「该院教授」不抽的历史口径一致）；
+        //  - 剥离连接词后只剩机构后缀词（研究所 / 出版社 / 大学 …）→ 不算 org，退回「纯职称」claim（position = title）；
+        //  - 其他非法（不到 2 字 / 不以机构后缀结尾）→ 同样作废 org。
         let org = g.org !== undefined ? stripConnectors(cleanPart(g.org)) : undefined
-        if (org !== undefined && (org.length < 2 || ORG_SUFFIXES.includes(org) || !ORG_SUFFIXES.some((suf) => org!.endsWith(suf)))) {
-          org = undefined
+        if (org !== undefined) {
+          if (/^[该本此]/.test(org)) continue
+          const badOrg = org.length < 2 || ORG_SUFFIXES.includes(org) || !ORG_SUFFIXES.some((suf) => org!.endsWith(suf))
+          if (badOrg) org = undefined
         }
         // 防误配：title 不可能等于机构后缀
         if (ORG_SUFFIXES.includes(title)) continue
@@ -618,20 +633,22 @@ export function findClaimsByPosition(claims: Claim[], position: string): Claim[]
  * 把 Claim[] 转成台账 claims 分册条目（stage 默认 S2），供 appendEntries(ledger, stage, ...) 直接追加。
  * 跨章比对口径：normalized = person（同名键：同一个人），value = position（取值：他声明的职务）。
  * 这样「同人同职不同措辞」不误报、「同人不同职」能报（见 ledger.crossChapterMismatches）。
- * 只有带机构（org）的声明才写 value：无机构（P5 纯职称「张三教授」）不参与跨章取值比对，
- * 否则「张三教授（P5）」与「张三，复旦大学教授（P2）」会被当成同人不同职误报。
+ * 跨章可比性：只有 P5-TITLE 来源且无机构的「纯职称称谓」（张三教授…）不写 value 并标 noCrossChapter:true，
+ * 只与同为 P5 纯职称的声明互比；其余（P1/P2/P3/P4，有无机构都算）都写 value = position 参与比对。
  */
 export function claimsToLedgerEntries(claims: Claim[], stage: 'S2' | 'S4' | 'S5' = 'S2'): LedgerEntryInput[] {
   const out: LedgerEntryInput[] = []
   for (const c of claims ?? []) {
     if (!c || !c.claimId) continue
+    // P5-TITLE 且无机构：纯职称称谓（「张三教授指出」），不参与与带机构声明的跨章比对
+    const titleOnly = !c.org && typeof c.pattern === 'string' && c.pattern.startsWith('P5')
     out.push({
       claimId: c.claimId,
       kind: 'mechanical',
       stage,
       text: c.asOfQuote,
       normalized: c.person,
-      ...(c.org ? { value: c.position } : {}),
+      ...(titleOnly ? { noCrossChapter: true as const } : { value: c.position }),
       blockId: c.blockId,
       charStart: c.charStart,
       charEnd: c.charEnd,

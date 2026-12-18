@@ -63,6 +63,12 @@ export interface LedgerEntry {
   charEnd?: number
   chapterId?: string
   note?: string
+  /**
+   * 纯职称称谓标记（可选）：claims 分册里 P5-TITLE 的「张三教授指出」这类**无机构的称谓句**。
+   * 这类锚点不写 value，且只与同为纯职称称谓的锚点互比（不参与和「张三，复旦大学教授」这类
+   * 职务声明的跨章比对）—— 见 crossChapterMismatches 的分桶比对。
+   */
+  noCrossChapter?: boolean
   /** 同一术语/人名在全书其他位置的锚点。 */
   occurrences?: LedgerAnchor[]
 }
@@ -145,7 +151,7 @@ export function ledgerClaimId(seed: string): string {
  * chapterId, note, occurrences；调用方的**额外字段原样保留**（排在已知字段之后，按字典序），不丢。
  */
 export function orderLedgerEntry(e: LedgerEntry): LedgerEntry {
-  const known = new Set(['claimId', 'kind', 'stage', 'text', 'normalized', 'value', 'blockId', 'charStart', 'charEnd', 'chapterId', 'note', 'occurrences'])
+  const known = new Set(['claimId', 'kind', 'stage', 'text', 'normalized', 'value', 'blockId', 'charStart', 'charEnd', 'chapterId', 'note', 'noCrossChapter', 'occurrences'])
   const out: Record<string, unknown> = {}
   out.claimId = e.claimId
   out.kind = e.kind
@@ -158,6 +164,7 @@ export function orderLedgerEntry(e: LedgerEntry): LedgerEntry {
   if (e.charEnd !== undefined) out.charEnd = e.charEnd
   if (e.chapterId !== undefined) out.chapterId = e.chapterId
   if (e.note !== undefined) out.note = e.note
+  if (e.noCrossChapter !== undefined) out.noCrossChapter = e.noCrossChapter
   if (e.occurrences !== undefined) {
     out.occurrences = e.occurrences.map((o) => ({ blockId: o.blockId, charStart: o.charStart, charEnd: o.charEnd }))
   }
@@ -181,6 +188,7 @@ export function missingLedgerFields(e: Partial<LedgerEntry> | null | undefined):
   if (!nonEmptyString(e.text)) miss.push('text')
   if (e.value !== undefined && typeof e.value !== 'string') miss.push('value')
   if (e.normalized !== undefined && typeof e.normalized !== 'string') miss.push('normalized')
+  if (e.noCrossChapter !== undefined && typeof e.noCrossChapter !== 'boolean') miss.push('noCrossChapter')
 
   const hasB = e.blockId !== undefined
   const hasS = e.charStart !== undefined
@@ -448,8 +456,8 @@ interface RankedAnchor extends MismatchAnchor {
   order: number
   /** 比对取值（条目 value 原文；缺省用 text 原文 slice）。 */
   value: string
-  /** 条目是否显式给了 value（true = 参与取值比对；false = 只能退回 slice）。 */
-  hasValue: boolean
+  /** 条目显式标了 noCrossChapter（纯职称称谓桶：只在同为纯职称称谓的锚点间互比）。 */
+  noCrossChapter: boolean
 }
 
 /** 取值比对键：NFKC + 去全部空白（「3 页」与「3页」视为同值，不误报）。 */
@@ -464,8 +472,8 @@ export function mismatchValueKey(v: string): string {
  *    锚点在 bm 中找不到块或区间非法 → 忽略该锚点。
  *  - 每个锚点的「取值」= 条目 value（若有）否则 bm 中该区间的实际原文 block.text.slice(charStart, charEnd)；
  *    取值比对键 = mismatchValueKey（NFKC + 去全部空白）——「3 页」与「3页」同值不报。
- *  - 同组混合时只比带显式 value 的条目：只要组内有一条条目带 value，则无 value 的条目不参与本组比对
- *    （claims 分册里 P5 纯职称声明不写 value → 不与带机构的声明互比）。
+ *  - 分桶比对：`noCrossChapter: true` 的锚点（claims 分册 P5 纯职称称谓「张三教授」）自成一桶、只与同为 P5 的
+ *    称谓互比；其余锚点一桶，取值 = `entry.value ?? bm slice`（terms 本 ch01 有 value、ch02 无 value 时照常比）。
  *  - 每章取首个锚点（按章序、块序、charStart）作代表；各章代表取值不同 → 以首个章的代表为 a，
  *    逐个与后续取值不同的章代表 b 组成一对（每对一条 CrossChapterMismatch）。同章内的不同取值不算跨章。
  *  - term = 该组首个条目的 normalized（缺省 text）；a.text / b.text 恒为 bm 原文 slice。
@@ -555,46 +563,50 @@ export function crossChapterMismatches(ledger: LedgerStore, bm: BookMap): CrossC
           rank,
           order,
           value,
-          hasValue: typeof e.value === 'string' && e.value.length > 0,
+          noCrossChapter: e.noCrossChapter === true,
         })
       }
     }
 
     for (const g of groups.values()) {
-      // 取值可比性：同组里只要有一条带显式 value，就只拿带 value 的锚点比对；
-      // 无 value 的锚点（如 P5 纯职称声明「张三教授」）不参与，避免与带机构的声明（「张三，复旦大学教授」）误报。
-      const allAnchors = [...g.anchors.values()]
-      const anyValued = allAnchors.some((a) => a.hasValue)
-      const usable = anyValued ? allAnchors.filter((a) => a.hasValue) : allAnchors
-      const sorted = usable.sort(
-        (x, y) =>
-          x.rank - y.rank ||
-          x.order - y.order ||
-          x.charStart - y.charStart ||
-          x.charEnd - y.charEnd ||
-          (x.blockId < y.blockId ? -1 : x.blockId > y.blockId ? 1 : 0),
-      )
-      // 每章取首个锚点为代表（sorted 已按章序+块序+偏移排序）
-      const reps: RankedAnchor[] = []
-      const seenChapter = new Set<string>()
-      for (const a of sorted) {
-        if (seenChapter.has(a.chapterId)) continue
-        seenChapter.add(a.chapterId)
-        reps.push(a)
-      }
-      if (reps.length < 2) continue
-      const base = reps[0]!
-      const baseValue = mismatchValueKey(base.value)
-      for (let i = 1; i < reps.length; i++) {
-        const r = reps[i]!
-        if (mismatchValueKey(r.value) === baseValue) continue
-        out.push({
-          term: g.term,
-          a: { blockId: base.blockId, charStart: base.charStart, charEnd: base.charEnd, text: base.text, chapterId: base.chapterId },
-          b: { blockId: r.blockId, charStart: r.charStart, charEnd: r.charEnd, text: r.text, chapterId: r.chapterId },
-          kind: g.kind,
-          book,
-        })
+      // 取值可比性（分桶）：
+      //  桶 A（普通锚点，entry.value ?? bm slice）：术语 / 数字 / 日期 / 带机构或不带机构的职务声明（P1–P4）；
+      //  桶 B（noCrossChapter=true，纯职称称谓 P5「张三教授指出」，无 value → slice）：
+      //      只与同为 P5 的称谓互比，不参与和桶 A 的比对（「张三教授」不能与「张三，复旦大学教授」互比）。
+      // 两桶各自按章取代表比对；桶内 < 2 个章代表 → 不出。terms 本 ch01 有 value、ch02 无 value 时仍照常比 slice。
+      const all = [...g.anchors.values()]
+      const buckets = [all.filter((a) => !a.noCrossChapter), all.filter((a) => a.noCrossChapter)]
+      for (const bucket of buckets) {
+        const sorted = bucket.sort(
+          (x, y) =>
+            x.rank - y.rank ||
+            x.order - y.order ||
+            x.charStart - y.charStart ||
+            x.charEnd - y.charEnd ||
+            (x.blockId < y.blockId ? -1 : x.blockId > y.blockId ? 1 : 0),
+        )
+        // 每章取首个锚点为代表（sorted 已按章序+块序+偏移排序）
+        const reps: RankedAnchor[] = []
+        const seenChapter = new Set<string>()
+        for (const a of sorted) {
+          if (seenChapter.has(a.chapterId)) continue
+          seenChapter.add(a.chapterId)
+          reps.push(a)
+        }
+        if (reps.length < 2) continue
+        const base = reps[0]!
+        const baseValue = mismatchValueKey(base.value)
+        for (let i = 1; i < reps.length; i++) {
+          const r = reps[i]!
+          if (mismatchValueKey(r.value) === baseValue) continue
+          out.push({
+            term: g.term,
+            a: { blockId: base.blockId, charStart: base.charStart, charEnd: base.charEnd, text: base.text, chapterId: base.chapterId },
+            b: { blockId: r.blockId, charStart: r.charStart, charEnd: r.charEnd, text: r.text, chapterId: r.chapterId },
+            kind: g.kind,
+            book,
+          })
+        }
       }
     }
   }

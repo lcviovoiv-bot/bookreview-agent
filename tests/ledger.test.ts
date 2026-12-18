@@ -1273,7 +1273,6 @@ test('D2 连接词剥离不吃机构名首字：青年政治学院 / 青年文�
     ['张三，前锋研究院研究员。', '前锋研究院·研究员'],
     ['张三，原道研究院研究员。', '原道研究院·研究员'],
     ['张三，原著研究院研究员。', '原著研究院·研究员'],
-    ['张三，知名广告公司总经理。', '知名广告公司·总经理'],
     ['张三，资深复旦大学教授。', '复旦大学·教授'],
     ['张三，兼职复旦大学教授。', '复旦大学·教授'],
     ['张三，特聘复旦大学教授。', '复旦大学·教授'],
@@ -1285,8 +1284,9 @@ test('D2 连接词剥离不吃机构名首字：青年政治学院 / 青年文�
     assert.equal(cs.length, 1, text)
     assert.equal(cs[0]!.position, position, `${text} → ${cs[0]!.position}`)
   }
-  // 单字连接词 guard：该院/该校不剥（该院 本身不足以构成 org，会丢）
+  // 单字连接词 guard：该院/该校不剥（指示代词开头不是机构名 → 该命中作废）
   assert.deepEqual(claimsOf('张三，该院教授。'), [])
+  assert.deepEqual(claimsOf('张三，该校校长。'), [])
 })
 
 test('D4 连接词「曾为/历任/时为/此前为/身为」不再进 org，也不造成假跨章不一致', () => {
@@ -1352,4 +1352,197 @@ test('D3 P5 纯职称 claim（无 org）不参与跨章取值比对：P5×P2 不
   assert.equal(mmMix.length, 1)
   assert.equal(mmMix[0]!.a.chapterId, 'ch02')
   assert.equal(mmMix[0]!.b.chapterId, 'ch03')
+})
+
+
+// ============================================================ review round 4 (R1 / R2 / R3 + 某大学)
+
+test('R1 回归：姓+任 的真名不被封杀（动词回拨只对 ≥3 字人名生效，2 字名 李现 保留）', () => {
+  const cases: [string, string, string][] = [
+    ['王任教授指出。', '王任', '教授'],
+    ['王任，复旦大学教授。', '王任', '复旦大学·教授'],
+    ['王任重教授指出。', '王任重', '教授'],
+    ['王任重同志任复旦大学教授。', '王任重', '复旦大学·教授'],
+    ['张任民教授指出。', '张任民', '教授'],
+    ['李任之任北京大学教授。', '李任之', '北京大学·教授'],
+    ['陈任远，复旦大学教授。', '陈任远', '复旦大学·教授'],
+    ['李现任复旦大学教授。', '李现', '复旦大学·教授'],
+  ]
+  for (const [text, person, position] of cases) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, `${text} → ${JSON.stringify(cs.map((c) => c.person + '|' + c.position))}`)
+    assert.equal(cs[0]!.person, person, text)
+    assert.equal(cs[0]!.position, position, text)
+    assert.equal(text.slice(cs[0]!.charStart, cs[0]!.charEnd), cs[0]!.asOfQuote)
+  }
+  // 动词回拨仍正确：三字人名 + 动词不被吃进 person
+  const more: [string, string, string][] = [
+    ['张三任复旦大学教授。', '张三', '复旦大学·教授'],
+    ['任正非任华为公司总裁。', '任正非', '华为公司·总裁'],
+    ['张三现任复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三曾任复旦大学校长。', '张三', '复旦大学·校长'],
+    ['张三兼任浙江大学副校长。', '张三', '浙江大学·副校长'],
+    ['张三担任复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三出任复旦大学校长。', '张三', '复旦大学·校长'],
+    ['张三受聘为复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三获聘为北京大学教授。', '张三', '北京大学·教授'],
+    ['欧阳明现任中国科学院院士。', '欧阳明', '中国科学院·院士'],
+  ]
+  for (const [text, person, position] of more) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, text)
+    assert.equal(cs[0]!.person, person, text)
+    assert.equal(cs[0]!.position, position, text)
+  }
+  // D1b 仍生效：职衔缩写字不能当人名末字
+  for (const t of ['王副校长讲话。', '朱总经理讲话。', '李总编辑讲话。', '张三等教授出席会议。', '张三等任复旦大学教授。']) {
+    assert.deepEqual(extractClaims(makeBm([[t]])), [], t)
+  }
+})
+
+test('R2 回归：著名/资深/知名 + 3–4 字短机构剥得动（新华社/社科院/中科院），青年/前海 不剥', () => {
+  const cases: [string, string, string][] = [
+    ['张三，著名新华社教授。', '张三', '新华社·教授'],
+    ['张三，资深社科院研究员。', '张三', '社科院·研究员'],
+    ['张三，著名中科院研究员。', '张三', '中科院·研究员'],
+    ['张三，知名复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，著名新华社社长。', '张三', '新华社·社长'],
+    ['张三，新华社教授。', '张三', '新华社·教授'],
+    ['张三，青年政治学院教授。', '张三', '青年政治学院·教授'],
+    ['张三，青年文摘杂志社总编辑。', '张三', '青年文摘杂志社·总编辑'],
+    ['张三，前海研究院研究员。', '张三', '前海研究院·研究员'],
+    ['张三，前海研究院研究员。', '张三', '前海研究院·研究员'],
+    ['张三，青年复旦大学教授。', '张三', '青年复旦大学·教授'],
+    ['张三，知名广告公司总经理。', '张三', '广告公司·总经理'],
+    ['张三，资深复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，特聘复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，兼职复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，全职复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，著名复旦大学教授。', '张三', '复旦大学·教授'],
+  ]
+  for (const [text, person, position] of cases) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, text)
+    assert.equal(cs[0]!.person, person, text)
+    assert.equal(cs[0]!.position, position, `${text} → ${cs[0]!.position}`)
+  }
+  // 跨章：ch01「张三，著名新华社教授。」vs ch02「张三，新华社教授。」→ 0 条（同人同职，修饰词不进 org）
+  const bm = makeBm([['张三，著名新华社教授。'], ['张三，新华社教授。']])
+  const cs = extractClaims(bm)
+  assert.equal(cs.length, 2)
+  assert.equal(cs[0]!.position, cs[1]!.position)
+  const l = createLedger()
+  appendEntries(l, 'S2', { claims: claimsToLedgerEntries(cs, 'S2') })
+  assert.deepEqual(crossChapterMismatches(l, bm), [])
+})
+
+test('R3 回归：P5 纯职称（无 org）不参与跨章比对，其余无 org 声明照常比 value；terms 本混 value/slice 仍可比', () => {
+  // ① ch01「张三，教授，博士生导师。」(P2 无 org) vs ch02「张三教授在报告中指出。」(P5) → 0 条
+  const bm1 = makeBm([['张三，教授，博士生导师。'], ['张三教授在报告中指出。']])
+  const cs1 = extractClaims(bm1)
+  assert.equal(cs1.length, 2)
+  assert.equal(cs1[0]!.pattern, 'P2-COMMA')
+  assert.equal(cs1[0]!.org, undefined)
+  assert.equal(cs1[1]!.pattern, 'P5-TITLE')
+  const e1 = claimsToLedgerEntries(cs1, 'S2')
+  assert.equal(e1[0]!.value, '教授') // 无 org 的 P2 仍写 value
+  assert.equal(e1[0]!.noCrossChapter, undefined)
+  assert.equal(e1[1]!.value, undefined) // P5 纯职称不写 value
+  assert.equal(e1[1]!.noCrossChapter, true)
+  const l1 = createLedger()
+  appendEntries(l1, 'S2', { claims: e1 })
+  assert.deepEqual(crossChapterMismatches(l1, bm1), [])
+
+  // ② ch01「张三教授指出。」(P5) + ch02「张三研究员表示。」(P5) + ch03「张三，复旦大学教授。」(P2)
+  //    分桶比对：P5 纯职称称谓自成一桶（只在 P5 之间互比）→ 张三教授 vs 张三研究员 报 1 条；
+  //    P2（带机构）单独成桶只有 1 个章代表 → 不参与；P5×P2 不互比（D3 口径）。
+  const bm2 = makeBm([['张三教授指出。'], ['张三研究员表示。'], ['张三，复旦大学教授。']])
+  const cs2 = extractClaims(bm2)
+  assert.equal(cs2.length, 3)
+  const l2 = createLedger()
+  appendEntries(l2, 'S2', { claims: claimsToLedgerEntries(cs2, 'S2') })
+  const mm2 = crossChapterMismatches(l2, bm2)
+  assert.equal(mm2.length, 1)
+  assert.equal(mm2[0]!.term, '张三')
+  assert.equal(mm2[0]!.a.text, '张三教授')
+  assert.equal(mm2[0]!.b.text, '张三研究员')
+  assert.equal(mm2[0]!.a.chapterId, 'ch01')
+  assert.equal(mm2[0]!.b.chapterId, 'ch02')
+
+  // ②b 无 P5 参与时，「张三教授指出」类不成立 → 用两条都带 value 的无 org 声明比：P5 不参与、P2 之间能报
+  const bm2b = makeBm([['张三，教授。'], ['张三，研究员。']])
+  const cs2b = extractClaims(bm2b)
+  assert.equal(cs2b[0]!.pattern, 'P2-COMMA')
+  assert.equal(cs2b[0]!.org, undefined)
+  const l2b = createLedger()
+  appendEntries(l2b, 'S2', { claims: claimsToLedgerEntries(cs2b, 'S2') })
+  const mm2b = crossChapterMismatches(l2b, bm2b)
+  assert.equal(mm2b.length, 1)
+  assert.equal(mm2b[0]!.term, '张三')
+  assert.equal(mm2b[0]!.a.text, '张三，教授')
+  assert.equal(mm2b[0]!.b.text, '张三，研究员')
+
+  // ③ terms 本：ch01 value='3 页'、ch02 无 value（slice='5 页'）→ 仍报 1 条（value 缺失不被丢）
+  const bm3 = makeBm([['见第 3 页。'], ['见第 5 页。']])
+  const l3 = createLedger()
+  appendEntries(l3, 'S2', {
+    terms: [
+      { claimId: 'tv-1', kind: 'mechanical', text: '3 页', normalized: '页码', value: '3 页', blockId: 'ch01.b001', charStart: 3, charEnd: 6 },
+      { claimId: 'tv-2', kind: 'mechanical', text: '5 页', normalized: '页码', blockId: 'ch02.b001', charStart: 3, charEnd: 6 },
+    ],
+  })
+  const mm3 = crossChapterMismatches(l3, bm3)
+  assert.equal(mm3.length, 1)
+  assert.equal(mm3[0]!.a.text, '3 页')
+  assert.equal(mm3[0]!.b.text, '5 页')
+
+  // ④ 同人同职（P2 有 org vs P2 无 org 同 position）→ 0 条
+  const bm4 = makeBm([['张三，复旦大学教授。'], ['张三，教授。']])
+  const cs4 = extractClaims(bm4)
+  assert.equal(cs4.length, 2)
+  const l4 = createLedger()
+  appendEntries(l4, 'S2', { claims: claimsToLedgerEntries(cs4, 'S2') })
+  // 「复旦大学·教授」 vs 「教授」：position 归一不同（前者含 org）→ 如实报 1 条同人不同职
+  assert.equal(crossChapterMismatches(l4, bm4).length, 1)
+
+  // ⑤ noCrossChapter 持久化往返 + 齐备率不受影响
+  const dir = tmpDir('br-ledger-ncc-')
+  try {
+    saveLedger(dir, l1)
+    const back = loadLedger(dir)
+    assert.equal(back.claims[1]!.noCrossChapter, true)
+    assert.equal(ledgerCompleteness(back).rate, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('某大学 / 某公司 / 某医院 等短机构（ORG_SRC 基础段最小长度 1）：王明任某大学校长 → 王明|某大学·校长', () => {
+  const cases: [string, string, string][] = [
+    ['王明任某大学校长。', '王明', '某大学·校长'],
+    ['王明任某研究院研究员。', '王明', '某研究院·研究员'],
+    ['王明任某学院教授。', '王明', '某学院·教授'],
+    ['王明任某公司总经理。', '王明', '某公司·总经理'],
+    ['王明任某医院院长。', '王明', '某医院·院长'],
+    ['王明任某研究所所长。', '王明', '某研究所·所长'],
+    ['王明任复旦大学教授。', '王明', '复旦大学·教授'],
+    ['李四，某公司总经理。', '李四', '某公司·总经理'],
+    ['张三，某大学教授。', '张三', '某大学·教授'],
+    ['张三，某学院教授。', '张三', '某学院·教授'],
+  ]
+  for (const [text, person, position] of cases) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, `${text} → ${JSON.stringify(cs.map((c) => c.person + '|' + c.position))}`)
+    assert.equal(cs[0]!.person, person, text)
+    assert.equal(cs[0]!.position, position, text)
+    assert.equal(text.slice(cs[0]!.charStart, cs[0]!.charEnd), cs[0]!.asOfQuote)
+  }
+  // 纯机构词不是人名：某大学教授指出 → 0 条
+  for (const t of ['某大学教授指出。', '某大学校长发表讲话。', '某公司总经理表示。']) {
+    assert.deepEqual(extractClaims(makeBm([[t]])), [], t)
+  }
+  // 指示代词开头（该院 / 该校 / 本校）不当作机构名 → 不抽
+  for (const t of ['张三，该院教授。', '张三，该校校长。', '张三，本校校长。']) {
+    assert.deepEqual(extractClaims(makeBm([[t]])), [], t)
+  }
 })
