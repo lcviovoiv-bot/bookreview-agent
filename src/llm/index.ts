@@ -6,7 +6,7 @@ export { LlmClient, chatOnce, pickChoice, isResponseFormatError, DEFAULT_TIMEOUT
 export type { ChatOpts, ChatJsonOpts } from './client.ts'
 export type { LlmOptions, ChatMessage, ChatResult, ChatUsage, LlmStats } from './types.ts'
 export { extractJson, repairJson, parseJsonLoose, jsonCandidates, stripFences } from './json-repair.ts'
-export { CONTINUE_MAX, CONTINUE_TAIL_CHARS, CONTINUE_MIN_OVERLAP, tailOf, overlapLength, spliceContinue, buildContinueMessages } from './continue.ts'
+export { CONTINUE_MAX, CONTINUE_TAIL_CHARS, CONTINUE_MIN_OVERLAP, CONTINUE_MEANINGFUL_MIN_LEN, tailOf, overlapLength, isMeaningfulOverlap, spliceContinue, buildContinueMessages } from './continue.ts'
 export { runDoctor, Doctor, detectSource, numberFromError } from './doctor.ts'
 export type { DoctorOpts } from './doctor.ts'
 export {

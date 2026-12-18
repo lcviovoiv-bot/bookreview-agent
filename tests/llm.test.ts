@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { LlmClient, isResponseFormatError, DEFAULT_TIMEOUT_MS } from '../src/llm/client.ts'
 import { extractJson, repairJson, parseJsonLoose, stripFences } from '../src/llm/json-repair.ts'
 import {
-  CONTINUE_MAX, CONTINUE_TAIL_CHARS, tailOf, overlapLength, spliceContinue, buildContinueMessages,
+  CONTINUE_MAX, CONTINUE_TAIL_CHARS, CONTINUE_MEANINGFUL_MIN_LEN, tailOf, overlapLength, isMeaningfulOverlap, spliceContinue, buildContinueMessages,
 } from '../src/llm/continue.ts'
 import { runDoctor, Doctor, detectSource, numberFromError } from '../src/llm/doctor.ts'
 import {
@@ -1159,5 +1159,94 @@ test('rev#1 doctor：GET /models 302 重定向不跟随（不跳到目标桩）'
     }
   } finally {
     await target.close()
+  }
+})
+
+// ================================================================ rev-b0-03 D-4 加固（第三轮新增用例）
+// spliceContinue 在「截断点尾巴 == 续写开头」时曾静默丢内容（纯重复字符数据被当「模型复述」删掉）。
+
+test('D-4 spliceContinue：截断点落在重复字符数据中间（x×80 / 很×60 / emoji×40）→ 完整拼接，不丢内容', () => {
+  const mk = (quote: string): string => JSON.stringify({ candidates: [{ quote, summary: 's' }] })
+  const shapes: Array<[string, string]> = [
+    ['x×80', 'x'.repeat(80)],
+    ['很×60', '很'.repeat(60)],
+    ['emoji×40', '😀'.repeat(40)],
+    ['ab×30', 'ab'.repeat(30)],
+    ['abc×20', 'abc'.repeat(20)],
+  ]
+  for (const [name, quote] of shapes) {
+    const full = mk(quote)
+    const cut = Math.floor(full.length / 2)
+    const prev = full.slice(0, cut)
+    const next = full.slice(cut)
+    assert.ok(overlapLength(prev, next) > 0, `${name}: 前提是截断点尾巴与续写开头有同字符重合`)
+    // 该重合是「数据重复」不是「模型复述」→ 不得当复述删掉
+    const k = overlapLength(prev, next)
+    assert.equal(isMeaningfulOverlap(prev.slice(prev.length - k)), false, `${name}: 纯重复字符重合不应算复述`)
+    const merged = spliceContinue(prev, next)
+    assert.equal(merged, full, `${name}: 拼接结果应等于完整原文`)
+    const v = JSON.parse(merged) as { candidates: { quote: string }[] }
+    assert.equal(Array.from(v.candidates[0]!.quote).length, Array.from(quote).length, `${name}: quote 码点数不得少`)
+  }
+})
+
+test('D-4 isMeaningfulOverlap：短重合须 ≥3 种字符；长重合须非单字符纯 run / 非周期重复；正常复述仍去重', () => {
+  // 反例：纯同一字符 run / 周期重复 → 不算复述（不去重）
+  assert.equal(isMeaningfulOverlap('xxxx'), false)
+  assert.equal(isMeaningfulOverlap('x'.repeat(36)), false)
+  assert.equal(isMeaningfulOverlap('很'.repeat(26)), false)
+  assert.equal(isMeaningfulOverlap('ab'.repeat(13)), false)
+  assert.equal(isMeaningfulOverlap('abc'.repeat(10)), false)
+  // 正例：正常文字复述 → 算
+  assert.equal(isMeaningfulOverlap('world'), true)
+  assert.equal(isMeaningfulOverlap('正常的文字，复述'), true)
+  assert.equal(isMeaningfulOverlap('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉'), true)
+  // 既有行为不破：suffix-prefix ≥4 字的重合仍去重
+  assert.equal(spliceContinue('hello world', 'world peace'), 'hello world peace')
+  assert.equal(spliceContinue('第一段文字，世界如此之大。', '世界如此之大。接下来是后文。'), '第一段文字，世界如此之大。接下来是后文。')
+  // 太短（<4 字）的重合本来就不去重
+  assert.equal(spliceContinue('abc', 'cde'), 'abccde')
+  assert.ok(CONTINUE_MEANINGFUL_MIN_LEN === 16)
+})
+
+test('D-4 chatJson：truncateOnce 截在 x×80 / 很×60 的 quote 中间 → 续写剩余部分后得完整 quote，calls=2、reruns=0、无静默数据丢失', async () => {
+  for (const quote of ['x'.repeat(80), '很'.repeat(60), '😀'.repeat(40)]) {
+    const full = JSON.stringify({ candidates: [{ quote, summary: 's' }] })
+    const cut = Math.floor(full.length / 2)
+    let n = 0
+    await withStub(() => {
+      n++
+      if (n === 1) return { json: completion(full.slice(0, cut), { finishReason: 'length' }) }
+      return { json: completion(full.slice(cut), { finishReason: 'stop' }) }
+    }, async (stub) => {
+      const client = new LlmClient({ baseUrl: stub.baseUrl, model: 'stub-model', retryDelayMs: 1 })
+      const { value, result } = await client.chatJson<{ candidates: { quote: string; summary: string }[] }>(MSG)
+      assert.equal(result.continued, 1)
+      assert.equal(result.content, full)
+      assert.equal(value.candidates[0]!.quote, quote)
+      assert.equal(Array.from(value.candidates[0]!.quote).length, Array.from(quote).length)
+      assert.equal(client.stats.calls, 2)
+      assert.equal(client.stats.reruns, 0)
+    })
+  }
+})
+
+test('D-4 chatJson（mock-dsapi truncateOnce）：answer 含 x×80 quote → 端到端拿到完整 80 个 x', async () => {
+  const { startMockDsapi } = await import('../tools/mock-dsapi.ts')
+  const answer = { candidates: [{ quote: 'x'.repeat(80), type: 'typo', wrong: 'x', right: 'y', reason: 'r', confidence: 0.9 }] }
+  const mock = await startMockDsapi({ quiet: true, scenario: { answers: { VERIFIER: answer } }, truncateOnce: true })
+  try {
+    const client = new LlmClient({ baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1, timeoutMs: 5000 })
+    const prompt: ChatMessage[] = [
+      { role: 'system', content: '你是审读员，只输出 JSON。' },
+      { role: 'user', content: 'TASK: VERIFIER\n请审读下方窗口。' },
+    ]
+    const { value, result } = await client.chatJson<{ candidates: { quote: string }[] }>(prompt)
+    assert.equal(value.candidates[0]!.quote, 'x'.repeat(80))
+    assert.equal(result.continued, 1)
+    assert.equal(client.stats.calls, 2)
+    assert.equal(client.stats.reruns, 0)
+  } finally {
+    await mock.close()
   }
 })
