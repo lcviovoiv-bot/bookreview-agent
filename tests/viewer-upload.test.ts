@@ -222,3 +222,46 @@ test('进度口径：expectedCheckpoints（arm B = 3N + W + 12）/ phaseOf / cou
   assert.equal(countCheckpoints('/definitely/not/here'), 0)
   assert.equal(phaseOf('/definitely/not/here'), '准备中')
 })
+
+test('D-050：/api/review 的 baseUrl 覆盖只允许回环（防 apiKey 被导向外域）', async () => {
+  // 服务端会带着环境变量里的 BOOKREVIEW_API_KEY 向 baseUrl 发 POST——若允许任意外域，
+  // 本机任何进程都能借 /api/review 把 key 导向外部主机。
+  await withServer({}, async (_srv, _dir, post) => {
+    const up = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
+    assert.equal(up.status, 200)
+    const rejected = [
+      'http://evil.example.com/v1',
+      'https://attacker.test/v1',
+      'http://192.168.1.9:8000/v1',
+      'http://10.0.0.5:8000/v1',
+      'file:///etc/passwd',
+      'not-a-url',
+    ]
+    for (const baseUrl of rejected) {
+      const r = await post('/api/review', { fileName: up.json.fileName, arm: 'A', baseUrl })
+      assert.equal(r.status, 400, `${baseUrl} 应被拒`)
+      // 非法 URL 走 LLM_BAD_BASE_URL（URL 解析失败），其余走 BASE_URL_NOT_ALLOWED（非回环）
+      const want = baseUrl === 'not-a-url' ? 'LLM_BAD_BASE_URL' : 'BASE_URL_NOT_ALLOWED'
+      assert.equal(r.json.error.code, want, `${baseUrl} → ${want}`)
+    }
+    // 回环仍可用（这里不真跑审阅，只确认不被这道闸门拦下）
+    for (const baseUrl of ['http://127.0.0.1:9/v1', 'http://localhost:9/v1', 'http://[::1]:9/v1']) {
+      const r = await post('/api/review', { fileName: up.json.fileName, arm: 'A', baseUrl })
+      assert.equal(r.status, 202, `${baseUrl} 回环应被接受（实得 ${r.status} ${r.json.error?.code ?? ''}）`)
+    }
+  })
+})
+
+test('上传响应体不含 apiKey；页面无 apiKey 输入框', async () => {
+  await withServer({ baseUrl: 'http://127.0.0.1:1/v1', model: 'm' }, async (srv, _dir, post) => {
+    const up = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
+    const body = JSON.stringify(up.json)
+    assert.equal(body.includes('apiKey'), false, '上传响应不含 apiKey')
+    assert.equal(body.includes('Authorization'), false)
+    const page = await fetch(srv.url).then((r) => r.text())
+    assert.equal(page.includes('id="up-apikey"'), false, '页面不应有 apiKey 输入框')
+    assert.equal(/type=["']password["']/.test(page), false, '页面不应有密码框')
+    // 提示里说明 key 走环境变量
+    assert.ok(page.includes('BOOKREVIEW_API_KEY'), '应说明 key 来自服务端环境变量')
+  })
+})

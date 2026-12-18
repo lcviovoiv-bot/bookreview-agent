@@ -351,8 +351,21 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     const arm = body.arm === 'A' || body.arm === 'A+' ? body.arm : 'B'
     const precision = body.precision === 'recall' ? 'recall' : 'accurate'
     const asOf = typeof body.asOf === 'string' && body.asOf.trim() ? body.asOf.trim() : new Date().toISOString().slice(0, 10)
-    // baseUrl / model 可由前端覆盖（真实 dsapi）；apiKey 只走环境变量，不接受前端传（避免经浏览器泄露）
-    const baseUrl = typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : llmBaseUrl
+    // **baseUrl / model 可由前端覆盖，但 baseUrl 只允许回环地址**（D-050）：
+    // 服务端会带着环境变量里的 `BOOKREVIEW_API_KEY` 向该 URL 发 POST——若允许任意外域，
+    // 本机任何进程（或被诱导打开的网页）都能借 `/api/review` 把 key 导向外部主机。
+    // 真实 dsapi 若在其它主机，必须在起服务时用 `--base-url` / `BOOKREVIEW_BASE_URL` 指定。
+    const wantBase = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
+    let baseUrl = llmBaseUrl
+    if (wantBase !== '') {
+      let host = ''
+      try { host = new URL(wantBase).host } catch { throw new BrError('LLM_BAD_BASE_URL', `baseUrl 不是合法 URL：${wantBase}`) }
+      const loopback = /^127\.0\.0\.1(:\d+)?$/.test(host) || /^localhost(:\d+)?$/i.test(host) || /^\[::1\](:\d+)?$/.test(host)
+      if (!loopback) {
+        throw new BrError('BASE_URL_NOT_ALLOWED', `浏览器只能覆盖回环端点（127.0.0.1 / localhost / [::1]），收到 ${host}；其它主机请在起服务时用 --base-url 指定`)
+      }
+      baseUrl = wantBase
+    }
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : llmModel
 
     const { parseDocument } = (await import('../doc/index.ts')) as unknown as {
