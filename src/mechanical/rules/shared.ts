@@ -219,6 +219,43 @@ export function paramString(params: Record<string, unknown> | undefined, key: st
   return typeof v === 'string' ? v : undefined
 }
 
+/** 升序合并重叠 span。 */
+export function mergeSpans(spans: Span[]): Span[] {
+  if (spans.length === 0) return []
+  const sorted = spans.slice().sort((a, b) => a.start - b.start || b.end - a.end)
+  const out: Span[] = [{ start: sorted[0]!.start, end: sorted[0]!.end }]
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i]!
+    const last = out[out.length - 1]!
+    if (cur.start <= last.end) last.end = Math.max(last.end, cur.end)
+    else out.push({ start: cur.start, end: cur.end })
+  }
+  return out
+}
+
+/**
+ * 通用 params.exclude：字符串数组，按字面（非正则）在 text 中查找；
+ * 与任一出现区间相交的命中一律丢弃（供 format 的 exclude[] 与审校白名单复用）。
+ */
+export function applyExcludes(text: string, hits: RuleHit[], params: Record<string, unknown> | undefined): RuleHit[] {
+  const ex = paramStringArray(params, 'exclude')
+  if (!ex || ex.length === 0) return hits
+  const spans: Span[] = []
+  for (const lit of ex) {
+    if (!lit) continue
+    let from = 0
+    for (;;) {
+      const i = text.indexOf(lit, from)
+      if (i < 0) break
+      spans.push({ start: i, end: i + lit.length })
+      from = i + 1
+    }
+  }
+  if (spans.length === 0) return hits
+  const merged = mergeSpans(spans)
+  return hits.filter((h) => !rangeTouchesSpans(merged, h.charStart, h.charEnd))
+}
+
 export function paramStringArray(params: Record<string, unknown> | undefined, key: string): string[] | undefined {
   if (!params) return undefined
   const v = params[key]

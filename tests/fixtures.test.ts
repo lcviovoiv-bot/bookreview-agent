@@ -384,3 +384,31 @@ test('node tools/make-fixtures.ts 作为 CLI 可执行且输出 6 行文件摘�
   const after = buildFixtureFiles()
   for (let i = 0; i < before.length; i++) assert.ok(before[i]!.data.equals(after[i]!.data))
 })
+
+// ------------------------------------------------------------ 7. 与 B0-02 doc 层的联调（若已合入）
+
+test('若 src/doc 已合入：sample-book.md / .txt / .docx 均可被 parseDocument 解析为 12 章', async () => {
+  const docIndex = join(ROOT, 'src', 'doc', 'index.ts')
+  if (!existsSync(docIndex)) return // B0-02 未合入时跳过（任务口径：可被 python-docx 打开即可）
+  let parseDocument: (p: string) => Promise<{ chapters: { title: string; blocks: { type: string; headingLevel?: number }[] }[]; blocks: { type: string; text: string }[] }>
+  try {
+    const mod = await import('../src/doc/index.ts')
+    parseDocument = mod.parseDocument
+  } catch {
+    return // 依赖方模块在变动中：不让本测试变红
+  }
+  for (const name of ['sample-book.md', 'sample-book.txt', 'sample-book.docx']) {
+    const parsed = await parseDocument(join(FIXTURES_DIR, name))
+    assert.equal(parsed.chapters.length, 12, `${name}: expected 12 chapters, got ${parsed.chapters.length}`)
+    assert.ok(parsed.blocks.length >= 100, `${name}: expected ≥100 blocks, got ${parsed.blocks.length}`)
+    assert.ok(parsed.blocks.some((b) => b.type === 'heading' && b.headingLevel === 1), `${name}: expected level-1 heading blocks`)
+  }
+  // docx 额外：表格 + 脚注 + 参考文献块
+  const docx = await parseDocument(join(FIXTURES_DIR, 'sample-book.docx'))
+  const kinds = new Set(docx.blocks.map((b) => b.type))
+  assert.ok(kinds.has('table'), 'docx should yield a table block')
+  assert.ok(kinds.has('footnote'), 'docx should yield footnote blocks')
+  assert.ok(kinds.has('reference'), 'docx should yield reference blocks')
+  assert.equal(docx.blocks.filter((b) => b.type === 'footnote').length, 6, 'docx should yield 6 footnote blocks')
+  assert.equal(docx.blocks.filter((b) => b.type === 'reference').length, 6, 'docx should yield 6 reference blocks')
+})

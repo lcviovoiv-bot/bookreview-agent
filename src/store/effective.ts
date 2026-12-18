@@ -378,12 +378,9 @@ function doAdopt(ctx: FoldContext, st: CommentState): void {
 }
 
 function doDismiss(st: CommentState): void {
+  // dismiss 只改状态，不碰 triage / severity（「triage / severity 保持」；hint 行因此保持 hint / MINOR）
   st.editorState = 'dismissed'
   const isConfirmEntry = st.base.actionPolicy === 'confirm' || st.initial.confirmState !== undefined
-  st.triage = st.initial.triage
-  st.baseSeverity = st.initial.severity
-  st.override = st.initial.override
-  st.overrideReason = st.initial.overrideReason
   if (isConfirmEntry) st.confirmState = 'rejected'
 }
 
@@ -482,6 +479,13 @@ function fold(snapshot: ReviewDocument, actions: readonly ActionRecordWithBatch[
           : a.commentId ? [a.commentId] : []
         if (ids.length === 0) throw new BrError('ACTION_INVALID', `batch_adopt seq=${a.seq} 缺 commentId / commentIds`)
         if (!a.batchId) throw new BrError('ACTION_INVALID', `batch_adopt seq=${a.seq} 必带 batchId`)
+        // 红线：批量清单只允许 A 类（`actionPolicy: 'auto'`）——B / C / rule_k / 长尾候选 / risk 永不可批量通过
+        for (const id of ids) {
+          const st = needState(ctx, id, a)
+          if (st.base.actionPolicy !== 'auto') {
+            throw new BrError('BATCH_FORBIDDEN', `batch_adopt seq=${a.seq} 只允许 A 类条目（commentId=${id} 的 actionPolicy=${st.base.actionPolicy}，须逐条确认）`)
+          }
+        }
         for (const id of ids) doAdopt(ctx, needState(ctx, id, a))
         applyOffsets(ctx, a.offsetsAfter)
         break
@@ -542,9 +546,12 @@ const HISTORY = new WeakMap<EffectiveDocument, History>()
  *  - `effectiveOf` = 快照的 canonical sha256；`appliedActions` = 实际折叠的动作条数（不含 undo 本身与被撤销的动作）。
  */
 export function replay(snapshot: ReviewDocument, actions: readonly ActionRecord[], opts: ReplayOptions = {}): EffectiveDocument {
-  const folded = fold(snapshot, actions as readonly ActionRecordWithBatch[], opts)
+  // 深拷贝快照：重放期间只读快照原件，且历史记录不随调用方后续改动而漂移
+  const snap = structuredClone(snapshot)
+  const acts = structuredClone(actions.slice()) as ActionRecord[]
+  const folded = fold(snap, acts as readonly ActionRecordWithBatch[], opts)
   const stats = computeStats(folded.comments)
-  const effectiveOf = sha256(canonical(snapshot))
+  const effectiveOf = sha256(canonical(snap))
 
   const doc = structuredClone(snapshot) as unknown as EffectiveDocument
   doc.comments = folded.comments
@@ -558,7 +565,7 @@ export function replay(snapshot: ReviewDocument, actions: readonly ActionRecord[
   doc.verdict = verdictFn(doc)
   // 注：派生的 `seen` / `unconfirmedLongtail` / `appliedActions` 在重算 verdict 前已就位（注入实现可按需读取）
 
-  HISTORY.set(doc, { snapshot, actions: actions.slice(), opts })
+  HISTORY.set(doc, { snapshot: snap, actions: acts, opts })
   return doc
 }
 

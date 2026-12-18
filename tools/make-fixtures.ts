@@ -349,7 +349,7 @@ const CHAPTERS: ChapterSpec[] = [
       {
         before: 4,
         blocks: [
-          { kind: 'h2', text: '二、参考文献' },
+          { kind: 'h2', text: '参考文献' },
           { kind: 'ref', index: 1, text: '陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.' },
           { kind: 'ref', index: 2, text: '林若谷. 地方文献的类型体系与史料价值[J]. 图书情报工作, 2022, 66(3): 45-53.' },
           { kind: 'ref', index: 3, text: '周明德, 何晓岚. 地方文献数字化著录规范初探[J]. 图书馆杂志, 2023, 42(2): 18-25.' },
