@@ -395,13 +395,16 @@ function doDismiss(st: CommentState): void {
 }
 
 function doEdit(ctx: FoldContext, a: ActionRecordWithBatch): void {
-  const hasOffsets = !!a.offsetsAfter && !!a.commentId && Object.prototype.hasOwnProperty.call(a.offsetsAfter, a.commentId)
+  const own = a.commentId && a.offsetsAfter ? a.offsetsAfter[a.commentId] : undefined
+  const ownKey = !!a.commentId && !!a.offsetsAfter && Object.prototype.hasOwnProperty.call(a.offsetsAfter, a.commentId)
+  const ownInvalidated = ownKey && own === null
   applyOffsets(ctx, a.offsetsAfter)
   if (a.commentId) {
     const st = ctx.states.get(a.commentId)
     if (!st) throw new BrError('COMMENT_NOT_FOUND', `edit seq=${a.seq} 引用不存在的 commentId=${a.commentId}`)
-    st.editorState = 'edited'
-    if (!hasOffsets && a.after) {
+    // offsetsAfter[commentId] === null → 该条锚点失效（§8A.2：置灰标「锚点失效」并留档 editorState=stale），stale 优先
+    if (!ownInvalidated) st.editorState = 'edited'
+    if (!ownKey && a.after) {
       st.work = { blockId: a.after.blockId, charStart: a.after.charStart, charEnd: a.after.charEnd }
     }
   } else if (!a.anchor) {
@@ -653,4 +656,4 @@ export function applyOne(effective: EffectiveDocument, action: ActionRecord, opt
 }
 
 // 契约（docs/CONTRACTS.md §8）把 readActionsLenient 记在 effective.ts 名下；实现住在 actions.ts，这里转出，两边都可导入。
-export { readActionsLenient, readActions, appendAction, nextSeq, validateAction } from './actions.ts'
+export { readActionsLenient, readActions, appendAction, nextSeq, validateAction, applyAction } from './actions.ts'

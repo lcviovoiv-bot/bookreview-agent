@@ -20,12 +20,13 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
-import type { ActionRecord, Severity } from '../contracts.ts'
+import type { ActionRecord, EffectiveDocument, Severity } from '../contracts.ts'
 import { SEVERITIES } from '../contracts.ts'
 import { nowIso, stamp } from '../util/date.ts'
 import { BrError } from '../util/errors.ts'
 import { shortHash } from '../util/hash.ts'
 import { canonical } from '../util/json.ts'
+import { applyOne } from './effective.ts'
 
 export const ACTION_KINDS: readonly string[] = ['adopt', 'dismiss', 'edit', 'batch_adopt', 'undo', 'override_severity', 'seen', 'mark_needs_fix']
 export const ACTION_SOURCES: readonly string[] = ['ui', 'cli']
@@ -241,4 +242,12 @@ export function readActionsLenient(file: string): LenientResult {
   const droppedLines = lines.slice(badLine).filter(l => l.trim().length > 0).length
   const warning = `${basename(file)}: dropped ${droppedLines} line(s) from line ${badLine + 1} (${badReason}); backup → ${basename(backup)}`
   return { actions: kept, warning, droppedLines, backupFile: backup }
+}
+
+/**
+ * 增量入口（docs/CONTRACTS.md §8 把 `applyAction` 记在 actions.ts 名下）：
+ * 等价于 `effective.applyOne(effective, action)` —— 与全量 `replay(snapshot, [...actions, action])` 逐字段一致。
+ */
+export function applyAction(effective: EffectiveDocument, action: ActionRecord): EffectiveDocument {
+  return applyOne(effective, action)
 }

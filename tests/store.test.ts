@@ -586,7 +586,7 @@ test('replay adopt: 不适用的条目为 no-op（hint 禁用词行 / C 类 advi
   const r = eff.comments[2]!
   assert.equal(r.editorState, 'open')
   assert.equal(r.triage, 'risk')
-  assert.equal(eff.seen['c-r'], undefined)
+  assert.equal(eff.seen?.['c-r'], undefined)
 
   expectBrError(() => replay(snap, one({ action: 'adopt', commentId: 'c-missing' })), 'COMMENT_NOT_FOUND')
 })
@@ -888,10 +888,16 @@ test('replay override_severity: ±1 级允许；越两级拒；hint 行拒；长
 
 test('canOverrideSeverity: 规则直测（±1 / 两级 / hint 行 / 长尾 / 未确认 / A 类）', () => {
   const confirmedMk1 = { ...bMk1('c'), editorState: 'adopted' as const, confirmState: 'confirmed' as const, triage: 'error' as const }
-  assert.equal(canOverrideSeverity(confirmedMk1, 'BLOCKER').ok, true) // MAJOR→BLOCKER 1 级
+  // M-K1 确认后定级表值 = MAJOR：相邻一级 = CRITICAL（升）/ MINOR（降）；BLOCKER 跨两级 → 拒
+  assert.equal(canOverrideSeverity(confirmedMk1, 'CRITICAL').ok, true)
   assert.equal(canOverrideSeverity(confirmedMk1, 'MINOR').ok, true)
-  assert.equal(canOverrideSeverity(confirmedMk1, 'CRITICAL').ok, false)
+  assert.equal(canOverrideSeverity(confirmedMk1, 'BLOCKER').ok, false)
   assert.equal(canOverrideSeverity(confirmedMk1, 'SUGGESTION').ok, false)
+  // M-K2 确认后 BLOCKER：相邻一级 = CRITICAL
+  const confirmedMk2 = { ...bMk2('c'), editorState: 'adopted' as const, confirmState: 'confirmed' as const, triage: 'error' as const }
+  assert.equal(canOverrideSeverity(confirmedMk2, 'CRITICAL').ok, true)
+  assert.equal(canOverrideSeverity(confirmedMk2, 'MAJOR').ok, false)
+  assert.equal(canOverrideSeverity(confirmedMk2, 'CRITICAL').ok, true)
 
   const confirmedHint = { ...bHint('c'), editorState: 'dismissed' as const, confirmState: 'rejected' as const }
   assert.equal(canOverrideSeverity(confirmedHint, 'MINOR').ok, false)
@@ -946,7 +952,7 @@ test('replay mark_needs_fix: 仅初始 hint 的 rule_k 禁用词合理引用行 
   assert.equal(h.suggestedEdit, null)
   assert.equal(h.severityOverride, undefined)
   // 不再计入 unconfirmedLongtail / 未确认
-  assert.equal(eff.unconfirmedLongtail, 0)
+  assert.equal(eff.unconfirmedLongtail, 1, '只剩 c-lt 未确认长尾；c-h 不再计入')
 
   // 之后编辑手改 → edited，confirmState 仍 confirmed
   const eff2 = replay(snap, seqActions([
@@ -1078,7 +1084,7 @@ test('replay: stats 按有效视图重算（byTriage / bySeverity 含 override /
   assert.deepEqual(after.stats.byTriage, { error: 3, suspected: 0, hint: 1, risk: 1 })
   assert.equal(after.stats.bySeverity.CRITICAL, 1, 'override 后的最终级别进 bySeverity')
   assert.equal(after.stats.bySeverity.BLOCKER, 0)
-  assert.equal(after.stats.bySeverity.MINOR, 2) // a + lt
+  assert.equal(after.stats.bySeverity.MINOR, 3) // a + lt + h
   assert.equal(after.stats.byPolicy.auto, 1)
   assert.equal(after.stats.byPolicy.confirm, 3)
   assert.equal(after.stats.byPolicy.risk, 1)
@@ -1178,7 +1184,7 @@ test('computeVerdict: 已处理（adopted / dismissed / edited）不计；open /
 
 test('replay verdict: override 后重算（BLOCKER 降 CRITICAL 让 4 条 BLOCKER → 0 BLOCKER 1 CRITICAL）；置信三档', () => {
   const snap = snapshot(Array.from({ length: 4 }, (_, i) => comment({
-    commentId: `c-bl${i}`, severity: 'BLOCKER', confidence: i < 3 ? 'multi_pass' : 'single_pass',
+    commentId: `c-bl${i}`, severity: 'BLOCKER', confidence: i === 1 ? 'single_pass' : 'multi_pass',
   })))
   // 未操作：4 BLOCKER → 需重构；basis = 前 3 条（commentId 升序），含 single_pass → 中
   const e0 = replay(snap, [])
@@ -1197,30 +1203,123 @@ test('replay verdict: override 后重算（BLOCKER 降 CRITICAL 让 4 条 BLOCKE
   assert.equal(eLow.verdict.basis.length, 1)
   assert.equal(eLow.verdict.level, '大修')
 
-  // 把 1 条 BLOCKER 的 A 类 auto 条目 override 不了；用 rule_k confirm（确认后 BLOCKER）→ override 到 CRITICAL
+  // 用 rule_k confirm（确认后 BLOCKER）→ 确认后 override 到 CRITICAL；再经一次「锚点失效」编辑置 stale（未修）
+  // → 该条 severity=CRITICAL 且 triage=error 且 editorState=stale → 计入 verdict ⇒ 小修
   const snapK = snapshot(Array.from({ length: 4 }, (_, i) => bMk2(`c-mk${i}`)))
+  const invalidate = { blockId: 'ch01.b001', charStart: 10, charEnd: 14, text: '旧' }
   const acts = seqActions([
-    { action: 'adopt', commentId: 'c-mk0' },
+    { action: 'adopt', commentId: 'c-mk0' }, // → BLOCKER / confirmed / adopted（已处理，不计 verdict）
+    { action: 'edit', commentId: 'c-mk0', before: invalidate, after: invalidate, offsetsAfter: { 'c-mk0': null as unknown as { blockId: string; charStart: number; charEnd: number } } }, // → stale（未修）
     { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
   ])
   const e = replay(snapK, acts)
   const c0 = e.comments.find(c => c.commentId === 'c-mk0')!
+  assert.equal(c0.editorState, 'stale')
   assert.equal(c0.severity, 'CRITICAL')
   assert.equal(c0.severityOverride, 'CRITICAL')
-  // 只有 c-mk0 已确认（adopted → error）；其余 3 条 pending → suspected，不进 verdict 计数
   assert.equal(e.stats.byTriage.error, 1)
   assert.equal(e.stats.byTriage.suspected, 3)
-  assert.equal(e.verdict.level, '小修', '已确认 1 条 CRITICAL（未修）→ 小修；未确认 3 条不进计数')
+  assert.equal(e.verdict.level, '小修', '1 条未修 CRITICAL → 小修；未确认 3 条 suspected 不进计数')
   assert.deepEqual(e.verdict.basis.map(b => b.commentId), ['c-mk0'])
 
-  // 把 4 条都 adopt 且其中 1 条降级：3 BLOCKER + 1 CRITICAL → 大修
+  // 4 条全部确认并置 stale：3 BLOCKER + 1 CRITICAL → 大修（未修 BLOCKER 1–3）
   const acts2 = seqActions([
     { action: 'adopt', commentId: 'c-mk0' },
     { action: 'override_severity', commentId: 'c-mk0', severityOverride: 'CRITICAL', reason: '降一级' },
     { action: 'adopt', commentId: 'c-mk1' },
     { action: 'adopt', commentId: 'c-mk2' },
     { action: 'adopt', commentId: 'c-mk3' },
+    { action: 'edit', commentIds: undefined as never, commentId: 'c-mk0', before: invalidate, after: invalidate, offsetsAfter: { 'c-mk0': null as never, 'c-mk1': null as never, 'c-mk2': null as never, 'c-mk3': null as never } },
   ])
   const e2 = replay(snapK, acts2)
+  assert.deepEqual(e2.comments.map(c => c.editorState), ['stale', 'stale', 'stale', 'stale'])
   assert.equal(e2.verdict.level, '大修', '3 条未修 BLOCKER → 大修（1–3）')
+})
+
+// ============================================================ 6. checkpoint.ts
+
+test('checkpoint: save / load 往返，原子写（无残留 tmp），key sanitize、sha256 防手改', () => {
+  const root = mkTmp()
+  try {
+    const dir = join(root, 'checkpoint')
+    const cp = new CheckpointStore(dir, { resume: false, now: () => '2026-12-18T00:00:00.000Z' })
+    assert.equal(cp.load('S4/window/ch01-w01').hit, false)
+    cp.save('S4/window/ch01-w01', { candidates: [{ q: 'x', n: 1 }] })
+    const r = cp.load('S4/window/ch01-w01')
+    assert.equal(r.hit, true)
+    assert.deepEqual((r as { hit: true; value: unknown }).value, { candidates: [{ q: 'x', n: 1 }] })
+    assert.deepEqual(cp.get('S4/window/ch01-w01'), { candidates: [{ q: 'x', n: 1 }] })
+    assert.equal(cp.get('nope'), undefined)
+    // 文件里带 sha256，且无 tmp 残留
+    const f = cp.fileFor('S4/window/ch01-w01')
+    assert.equal(f, join(dir, 'S4_window_ch01-w01.json'))
+    const rec = JSON.parse(readFileSync(f, 'utf8'))
+    assert.equal(rec.key, 'S4/window/ch01-w01')
+    assert.equal(rec.sha256, sha256(canonical(rec.value)))
+    assert.equal(rec.at, '2026-12-18T00:00:00.000Z')
+    assert.deepEqual(readdirSync(dir).filter(x => x.includes('.tmp')), [])
+
+    // 手改检查点内容 → sha256 不符 → 视为未命中
+    rec.value.candidates = []
+    writeFileSync(f, JSON.stringify(rec))
+    assert.equal(cp.load('S4/window/ch01-w01').hit, false)
+
+    // 坏 JSON / 空 key
+    writeFileSync(f, '{not json')
+    assert.equal(cp.load('S4/window/ch01-w01').hit, false)
+    assert.throws(() => cp.fileFor('   '), (e: unknown) => e instanceof BrError && (e as BrError).code === 'CHECKPOINT_INVALID')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('checkpoint: --resume 语义 —— 已完成 stage 复用（skipped N / ran M），全量与续跑结果一致', async () => {
+  const root = mkTmp()
+  try {
+    const dir = join(root, 'cp')
+    // 全量跑（resume=false）：3 个 stage 全部执行
+    const fresh = new CheckpointStore(dir, { resume: false })
+    let computed = 0
+    const fn = (label: string) => async () => { computed += 1; return { label, n: computed } }
+    const r1 = await fresh.run('S2/cards/ch01', fn('ch01'))
+    const r2 = await fresh.run('S2/cards/ch02', fn('ch02'))
+    const r3 = await fresh.run('S4/ch01-w01', fn('w01'))
+    assert.deepEqual(fresh.stats, { skipped: 0, ran: 3 })
+    assert.equal(fresh.summary(), 'skipped 0 / ran 3')
+    assert.equal(computed, 3)
+
+    // 续跑（resume=true）：全部命中 → 0 次执行、结果逐字段一致
+    const resumed = new CheckpointStore(dir, { resume: true })
+    let calls = 0
+    const replayFn = async (label: string) => { calls += 1; return { label, n: -1 } }
+    const s1 = await resumed.run('S2/cards/ch01', () => replayFn('ch01'))
+    const s2 = await resumed.runSync('S2/cards/ch02', () => ({ label: 'x', n: -1 }))
+    const s3 = await resumed.run('S4/ch01-w01', () => replayFn('w01'))
+    assert.equal(calls, 0, '续跑时已完成 stage 的 fn 不得被调用')
+    assert.deepEqual(s1, r1)
+    assert.deepEqual(s2, r2)
+    assert.deepEqual(s3, r3)
+    assert.deepEqual(resumed.stats, { skipped: 3, ran: 0 })
+    assert.equal(resumed.summary(), 'skipped 3 / ran 0')
+
+    // 再续跑：新增 1 个 stage → skipped 3 / ran 1
+    const s4 = await resumed.run('S6/c1', fn('c1'))
+    assert.equal(s4.label, 'c1')
+    assert.deepEqual(resumed.stats, { skipped: 3, ran: 1 })
+    assert.equal(resumed.summary(), 'skipped 3 / ran 1')
+
+    // 续跑与全量产物（批注集合）一致 100%：按 key 集合比较
+    const full = new CheckpointStore(join(root, 'cp-full'), { resume: false })
+    for (const [k, v] of [['S2/cards/ch01', r1], ['S2/cards/ch02', r2], ['S4/ch01-w01', r3], ['S6/c1', s4]] as const) full.save(k, v)
+    for (const k of ['S2/cards/ch01', 'S2/cards/ch02', 'S4/ch01-w01', 'S6/c1']) {
+      assert.deepEqual(resumed.get(k), full.get(k), `续跑结果与全量不一致：${k}`)
+    }
+
+    // clear
+    assert.equal(resumed.clear(), 4)
+    assert.equal(resumed.load('S2/cards/ch01').hit, false)
+    assert.equal(resumed.clear(), 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

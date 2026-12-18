@@ -1,0 +1,25 @@
+# 规范词.tsv —— 禁用 / 慎用词表（word<TAB>kind: banned|caution<TAB>reason）。
+# 命中只作 hint（triage: hint），是否属「合理引用」由裁决层按语境定（ruleTag: banned_word_legit_quote）。
+# 收词原则：只收编辑体例上明确要改的泛用词 / 空话词 / 不规范简称，不收涉政 / 法规类词（那归 K 包）。
+# word	kind	reason
+进行	caution	空动词，能省则省（「进行讨论」→「讨论」）
+搞	caution	口语化，学术专著体例慎用
+弄	caution	口语化，学术专著体例慎用
+非常	caution	程度副词，学术文体慎用
+特别	caution	程度副词，学术文体慎用
+等等	caution	列举未尽宜用「等」，不用「等等」
+笔者	caution	学术专著宜用「本文 / 本书」
+众所周之	banned	错别字，应为「众所周知」
+毋庸置疑	caution	陈词滥调，慎用
+不言而喻	caution	陈词滥调，慎用
+众所周知	caution	陈词滥调，慎用
+总而言之	caution	陈词滥调，慎用
+综上所述	caution	陈词滥调，慎用
+显而易见	caution	陈词滥调，慎用
+众所周知地	banned	搭配不当
+极大地	caution	程度副词堆砌，慎用
+极大程度	caution	表达冗余，慎用
+某种程度上	caution	程度含糊，慎用
+在一定程度上	caution	程度含糊，慎用
+有效地	caution	空泛修饰，慎用
+进一步地	caution	空泛修饰，慎用
