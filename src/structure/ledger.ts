@@ -51,8 +51,13 @@ export interface LedgerEntry {
   stage: LedgerStage
   /** 条目原文（术语本身 / 论断引文 / 交叉引用原句）。 */
   text: string
-  /** 归一形式（跨章比对的分组键；缺省用 text）。 */
+  /** 归一形式（跨章比对的分组键：同名键=术语/人名；缺省用 text）。 */
   normalized?: string
+  /**
+   * 跨章比对的「取值」（可选；缺省用 bm 中该区间的原文 slice）。
+   * 例：claims 分册 normalized=person（同名键），value=position（取值：声明的职务）。
+   */
+  value?: string
   blockId?: string
   charStart?: number
   charEnd?: number
@@ -134,10 +139,20 @@ export function ledgerClaimId(seed: string): string {
   return `led-${shortHash(seed, 8)}`
 }
 
-/** 固定键序的条目拷贝（写盘 / 比较用，保证 JSON 逐字节确定）。 */
+/**
+ * 固定键序的条目拷贝（写盘 / 比较用，保证 JSON 逐字节确定）。
+ * 已知字段按固定顺序排：claimId, kind, stage, text, normalized, value, blockId, charStart, charEnd,
+ * chapterId, note, occurrences；调用方的**额外字段原样保留**（排在已知字段之后，按字典序），不丢。
+ */
 export function orderLedgerEntry(e: LedgerEntry): LedgerEntry {
-  const out: LedgerEntry = { claimId: e.claimId, kind: e.kind, stage: e.stage, text: e.text }
+  const known = new Set(['claimId', 'kind', 'stage', 'text', 'normalized', 'value', 'blockId', 'charStart', 'charEnd', 'chapterId', 'note', 'occurrences'])
+  const out: Record<string, unknown> = {}
+  out.claimId = e.claimId
+  out.kind = e.kind
+  out.stage = e.stage
+  out.text = e.text
   if (e.normalized !== undefined) out.normalized = e.normalized
+  if (e.value !== undefined) out.value = e.value
   if (e.blockId !== undefined) out.blockId = e.blockId
   if (e.charStart !== undefined) out.charStart = e.charStart
   if (e.charEnd !== undefined) out.charEnd = e.charEnd
@@ -146,7 +161,11 @@ export function orderLedgerEntry(e: LedgerEntry): LedgerEntry {
   if (e.occurrences !== undefined) {
     out.occurrences = e.occurrences.map((o) => ({ blockId: o.blockId, charStart: o.charStart, charEnd: o.charEnd }))
   }
-  return out
+  const extras = Object.keys(e as unknown as Record<string, unknown>)
+    .filter((k) => !known.has(k) && (e as unknown as Record<string, unknown>)[k] !== undefined)
+    .sort()
+  for (const k of extras) out[k] = (e as unknown as Record<string, unknown>)[k]
+  return out as unknown as LedgerEntry
 }
 
 /**
@@ -160,6 +179,8 @@ export function missingLedgerFields(e: Partial<LedgerEntry> | null | undefined):
   if (!isKind(e.kind)) miss.push('kind')
   if (!isStage(e.stage)) miss.push('stage')
   if (!nonEmptyString(e.text)) miss.push('text')
+  if (e.value !== undefined && typeof e.value !== 'string') miss.push('value')
+  if (e.normalized !== undefined && typeof e.normalized !== 'string') miss.push('normalized')
 
   const hasB = e.blockId !== undefined
   const hasS = e.charStart !== undefined
@@ -226,29 +247,28 @@ export function cloneLedger(ledger: LedgerStore): LedgerStore {
   return out
 }
 
+/** 追加输入校验阶段收集的条目（含 chapterId 补齐后）。 */
+interface PreparedEntry { book: LedgerBook; cand: LedgerEntry }
+
 /**
  * 增量追加（原地修改 ledger）：把 incoming 的三本条目依 stage 追加进台账。
  *  - 每条目的 stage 统一盖为参数 stage（S2 / S4 / S5）——同一条目首次进入时是哪个阶段，就以哪个阶段为准。
  *  - 按 claimId 去重（每本内）：同 claimId 只保留首次；已存在则跳过（不改写原条目）。
- *  - 必填字段缺失 / 锚点区间非法 → 整批拒绝，抛 BrError('LEDGER_ENTRY_INVALID')（不把半残条目写进台账）。
+ *  - **三本一起先校验、后写入**：任何一本任一条目缺字段 / 锚点区间非法 → 整批拒绝，
+ *    抛 BrError('LEDGER_ENTRY_INVALID')，三本长度都不变（不脏写）。未知字段原样保留。
  *  - blockId 形如 `ch01.b001` 且未给 chapterId 时自动补 chapterId。
  * 返回 { added, skipped, byBook }；只要新增数的调用方用 appendEntries()。
  */
 export function appendEntriesDetailed(ledger: LedgerStore, stage: LedgerStage, incoming: LedgerInput | null | undefined): AppendResult {
   if (!isStage(stage)) throw new BrError('LEDGER_STAGE_INVALID', `unknown ledger stage: ${String(stage)}`)
-  const byBook: Record<LedgerBook, number> = { terms: 0, claims: 0, crossRefs: 0 }
-  let skipped = 0
   if (!ledger || typeof ledger !== 'object') throw new BrError('LEDGER_INVALID', 'ledger must be a LedgerStore')
+
+  // 阶段 1：校验（三本全部通过才进入写入阶段）
+  const prepared: PreparedEntry[] = []
   for (const book of LEDGER_BOOKS) {
-    if (!Array.isArray(ledger[book])) ledger[book] = []
     const list = incoming?.[book]
     if (list === undefined || list === null) continue
     if (!Array.isArray(list)) throw new BrError('LEDGER_INPUT_INVALID', `ledger input.${book} must be an array`)
-    const target = ledger[book]
-    const seen = new Set<string>()
-    for (const e of target) if (typeof e?.claimId === 'string') seen.add(e.claimId)
-    // 先整批校验（全过才写，坏条目整批拒绝，不脏写）
-    const accepted: LedgerEntry[] = []
     for (let i = 0; i < list.length; i++) {
       const raw = list[i] as LedgerEntryInput | undefined
       if (!raw || typeof raw !== 'object') {
@@ -266,18 +286,31 @@ export function appendEntriesDetailed(ledger: LedgerStore, stage: LedgerStage, i
           `ledger ${book}[${i}] missing/invalid fields: ${missing.join(', ')} (claimId=${String(raw.claimId ?? '')})`,
         )
       }
-      accepted.push(cand)
+      prepared.push({ book, cand })
     }
-    for (const cand of accepted) {
-      if (seen.has(cand.claimId)) {
-        skipped++
-        continue
-      }
-      const entry = orderLedgerEntry(cand)
-      target.push(entry)
-      seen.add(entry.claimId)
-      byBook[book]++
+  }
+
+  // 阶段 2：统一写入（先按每本现有 claimId 建 seen 集，再逐条去重 push）
+  const byBook: Record<LedgerBook, number> = { terms: 0, claims: 0, crossRefs: 0 }
+  let skipped = 0
+  const seenByBook: Record<LedgerBook, Set<string>> = {
+    terms: new Set<string>(),
+    claims: new Set<string>(),
+    crossRefs: new Set<string>(),
+  }
+  for (const book of LEDGER_BOOKS) {
+    if (!Array.isArray(ledger[book])) ledger[book] = []
+    for (const e of ledger[book]) if (typeof e?.claimId === 'string') seenByBook[book].add(e.claimId)
+  }
+  for (const { book, cand } of prepared) {
+    const seen = seenByBook[book]
+    if (seen.has(cand.claimId)) {
+      skipped++
+      continue
     }
+    ledger[book].push(orderLedgerEntry(cand))
+    seen.add(cand.claimId)
+    byBook[book]++
   }
   const added = byBook.terms + byBook.claims + byBook.crossRefs
   return { added, skipped, byBook }
@@ -331,17 +364,22 @@ export function ledgerFilePaths(dir: string): Record<LedgerBook, string> {
  */
 export function saveLedger(dir: string, ledger: LedgerStore): Record<LedgerBook, string> {
   const paths = ledgerFilePaths(dir)
-  // 三本先全部校验，再落盘（坏条目不会造成"写了一半"的磁盘状态）
+  // 三本先全部校验，再落盘（坏条目不会造成"写了一半"的磁盘状态）；落盘前按 claimId 去重（保留首次），
+  // 与 loadLedger 的去重口径一致 → save → load 往返等价。
   const ordered: Record<LedgerBook, LedgerEntry[]> = { terms: [], claims: [], crossRefs: [] }
   for (const book of LEDGER_BOOKS) {
     const list = ledger?.[book] ?? []
+    const seen = new Set<string>()
     for (let i = 0; i < list.length; i++) {
-      const missing = missingLedgerFields(list[i])
+      const e = list[i] as LedgerEntry
+      const missing = missingLedgerFields(e)
       if (missing.length > 0) {
         throw new BrError('LEDGER_ENTRY_INVALID', `ledger ${book}[${i}] missing/invalid fields: ${missing.join(', ')}`)
       }
+      if (seen.has(e.claimId)) continue
+      seen.add(e.claimId)
+      ordered[book].push(orderLedgerEntry(e))
     }
-    ordered[book] = list.map(orderLedgerEntry)
   }
   for (const book of LEDGER_BOOKS) writeJson(paths[book], ordered[book])
   return paths
@@ -408,6 +446,13 @@ export function findTerm(ledger: LedgerStore, text: string, book?: LedgerBook): 
 interface RankedAnchor extends MismatchAnchor {
   rank: number
   order: number
+  /** 比对取值（条目 value 原文；缺省用 text 原文 slice）。 */
+  value: string
+}
+
+/** 取值比对键：NFKC + 去全部空白（「3 页」与「3页」视为同值，不误报）。 */
+export function mismatchValueKey(v: string): string {
+  return cmpKey(String(v ?? '')).replace(/\s+/g, '')
 }
 
 /**
@@ -415,10 +460,11 @@ interface RankedAnchor extends MismatchAnchor {
  *  - 分组键 = 台账本 × 条目 kind × cmpKey(条目 normalized ?? text)（同名键：术语 / 数字 / 日期 / 人名）。
  *  - 每条条目取其锚点（blockId+charStart+charEnd；只给 blockId 则视作整块）及 occurrences[] 的全部锚点；
  *    锚点在 bm 中找不到块或区间非法 → 忽略该锚点。
- *  - 每个锚点的"取值" = bm 中该区间的实际原文 block.text.slice(charStart, charEnd)。
- *  - 每章取首个锚点（按章序、块序、charStart）作代表；各章代表取值（cmpKey 归一）不同 → 以首个章的代表为 a，
+ *  - 每个锚点的「取值」= 条目 value（若有）否则 bm 中该区间的实际原文 block.text.slice(charStart, charEnd)；
+ *    取值比对键 = mismatchValueKey（NFKC + 去全部空白）——「3 页」与「3页」同值不报。
+ *  - 每章取首个锚点（按章序、块序、charStart）作代表；各章代表取值不同 → 以首个章的代表为 a，
  *    逐个与后续取值不同的章代表 b 组成一对（每对一条 CrossChapterMismatch）。同章内的不同取值不算跨章。
- *  - term = 该组首个条目的 normalized（缺省 text）。
+ *  - term = 该组首个条目的 normalized（缺省 text）；a.text / b.text 恒为 bm 原文 slice。
  * 供 mechanical/checkers/crosschapter.ts 直接消费。
  */
 export function crossChapterMismatches(ledger: LedgerStore, bm: BookMap): CrossChapterMismatch[] {
@@ -487,19 +533,24 @@ export function crossChapterMismatches(ledger: LedgerStore, bm: BookMap): CrossC
         ) {
           continue
         }
-        const aid = `${c.blockId}:${start}:${end}`
+        const slice0 = b.text.slice(start, end)
+        const value0 = typeof e.value === 'string' && e.value.length > 0 ? e.value : slice0
+        const aid = `${c.blockId}:${start}:${end}\u0000${value0}`
         if (g.anchors.has(aid)) continue
         const chapterId = b.chapterId
         const rank = chapterRank.has(chapterId) ? chapterRank.get(chapterId)! : fallbackRank
         const order = (blockOrder.get(c.blockId) ?? Number.MAX_SAFE_INTEGER) * 1e6 + start
+        const slice = b.text.slice(start, end)
+        const value = typeof e.value === 'string' && e.value.length > 0 ? e.value : slice
         g.anchors.set(aid, {
           blockId: c.blockId,
           charStart: start,
           charEnd: end,
-          text: b.text.slice(start, end),
+          text: slice,
           chapterId,
           rank,
           order,
+          value,
         })
       }
     }
@@ -523,10 +574,10 @@ export function crossChapterMismatches(ledger: LedgerStore, bm: BookMap): CrossC
       }
       if (reps.length < 2) continue
       const base = reps[0]!
-      const baseValue = cmpKey(base.text)
+      const baseValue = mismatchValueKey(base.value)
       for (let i = 1; i < reps.length; i++) {
         const r = reps[i]!
-        if (cmpKey(r.text) === baseValue) continue
+        if (mismatchValueKey(r.value) === baseValue) continue
         out.push({
           term: g.term,
           a: { blockId: base.blockId, charStart: base.charStart, charEnd: base.charEnd, text: base.text, chapterId: base.chapterId },

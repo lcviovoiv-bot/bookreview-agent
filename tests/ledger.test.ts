@@ -269,9 +269,10 @@ test('ledger: mergeLedger 纯函数合并（不改入参），claimId 保留首�
   appendEntries(a, 'S2', { terms: [entry('t-1', 'A 的术语', { blockId: 'ch01.b001', charStart: 0, charEnd: 2 })], claims: [entry('c-1', 'A 的论断')] })
   appendEntries(b, 'S4', { terms: [entry('t-1', 'B 的术语（被丢）'), entry('t-2', 'B 的术语 2', { blockId: 'ch02.b001', charStart: 0, charEnd: 2 })], crossRefs: [entry('x-1', 'B 的引用')] })
   const aBefore = JSON.stringify(a)
+  const bBefore = JSON.stringify(b)
   const merged = mergeLedger(a, b)
   assert.equal(JSON.stringify(a), aBefore) // 不改 a
-  assert.equal(JSON.stringify(b), JSON.stringify({ terms: b.terms, claims: b.claims, crossRefs: b.crossRefs }))
+  assert.equal(JSON.stringify(b), bBefore) // 不改 b
   assert.deepEqual(merged.terms.map((e) => e.text), ['A 的术语', 'B 的术语 2'])
   assert.deepEqual(merged.claims.map((e) => e.claimId), ['c-1'])
   assert.deepEqual(merged.crossRefs.map((e) => e.claimId), ['x-1'])
@@ -524,8 +525,9 @@ test('crossChapterMismatches: occurrences 参与比对；同章不同值不算�
       { claimId: 't-2', kind: 'mechanical', text: '3 页', normalized: '页码', blockId: 'ch02.b001', charStart: 6, charEnd: 9 },
     ],
   })
-  assert.deepEqual(crossChapterMismatches(l2, bm).map((m) => [m.a.text, m.b.text]), [['3 页', '3 页']].slice(0, 0))
-  // 上面两条取值相同（'3 页' vs '3 页'）→ 不出；把 ch02 改成不同取值再比
+  // 上面两条取值相同（'3 页' vs '3 页'）→ 不出
+  assert.deepEqual(crossChapterMismatches(l2, bm), [])
+  // 把 ch02 改成不同取值再比
   const l2b = createLedger()
   appendEntries(l2b, 'S2', {
     terms: [
@@ -795,7 +797,7 @@ test('claims: addClaimsFromLlm 合并 claim_suspect —— source:llm，按 bloc
   assert.equal(addClaimsFromLlm(c2, [{ person: '周九', position: '教授', blockId: 'ch01.b002', charStart: 0, charEnd: 9999 }]).length, 0)
 })
 
-test('claims: claimsToLedgerEntries → 可被 appendEntries 追加进 claims 分册（带 claimId/kind/stage/锚点）', () => {
+test('claims: claimsToLedgerEntries → 可被 appendEntries 追加进 claims 分册（normalized=person 同名键，value=position 取值）', () => {
   const bm = makeBm([['张三任复旦大学教授。', '李四，北京大学校长。']])
   const claims = extractClaims(bm)
   const entries = claimsToLedgerEntries(claims, 'S2')
@@ -806,14 +808,390 @@ test('claims: claimsToLedgerEntries → 可被 appendEntries 追加进 claims �
     assert.match(e.claimId, /^clm-[0-9a-f]{8}$/)
     assert.ok(e.blockId && typeof e.charStart === 'number' && typeof e.charEnd === 'number')
   }
+  // 跨章比对口径：normalized = person（同名键），value = position（取值）
+  assert.equal(entries[0]!.normalized, '张三')
+  assert.equal(entries[0]!.value, '复旦大学·教授')
+  assert.equal(entries[1]!.normalized, '李四')
+  assert.equal(entries[1]!.value, '北京大学·校长')
   const l = createLedger()
   assert.equal(appendEntries(l, 'S2', { claims: entries }), 2)
   assert.equal(l.claims.length, 2)
   assert.equal(l.claims[0]!.claimId, claims[0]!.claimId)
   assert.equal(l.claims[0]!.chapterId, 'ch01')
+  assert.equal(l.claims[0]!.value, '复旦大学·教授')
   assert.equal(ledgerCompleteness(l).rate, 1)
   // 同 claimId 再追加 → 去重
   assert.equal(appendEntries(l, 'S4', { claims: entries }), 0)
-  // 台账里能按归一键（person|position）找到
-  assert.equal(findTerm(l, `${claims[0]!.person}|${claims[0]!.position}`, 'claims')?.claimId, claims[0]!.claimId)
+  // 台账里能按同名键（person）找到
+  assert.equal(findTerm(l, '张三', 'claims')?.claimId, claims[0]!.claimId)
+})
+
+// ------------------------------------------------------------ D2: 跨章比对取 value（claims 分册方向）
+
+test('D2 crossChapterMismatches: claims 分册按 normalized=person / value=position 比对 —— 同人同职不同措辞 0 条，同人不同职 1 条', () => {
+  // 同人同职不同措辞 → 0 条（旧实现会把 slice 原文当取值 → 误报）
+  const bmSame = makeBm([['张三任复旦大学教授。'], ['张三，复旦大学教授。']])
+  const cSame = extractClaims(bmSame)
+  assert.equal(cSame.length, 2)
+  const lSame = createLedger()
+  appendEntries(lSame, 'S2', { claims: claimsToLedgerEntries(cSame, 'S2') })
+  assert.deepEqual(crossChapterMismatches(lSame, bmSame), [])
+
+  // 同人不同职 → 1 条；a/b.text 仍是 bm 原文 slice
+  const bmDiff = makeBm([['张三任复旦大学教授。'], ['张三任北京大学教授。']])
+  const cDiff = extractClaims(bmDiff)
+  assert.equal(cDiff.length, 2)
+  const lDiff = createLedger()
+  appendEntries(lDiff, 'S2', { claims: claimsToLedgerEntries(cDiff, 'S2') })
+  const mm = crossChapterMismatches(lDiff, bmDiff)
+  assert.equal(mm.length, 1)
+  assert.equal(mm[0]!.term, '张三')
+  assert.equal(mm[0]!.kind, 'mechanical')
+  assert.equal(mm[0]!.book, 'claims')
+  assert.equal(mm[0]!.a.chapterId, 'ch01')
+  assert.equal(mm[0]!.b.chapterId, 'ch02')
+  // a/b.text 是 bm 块原文 slice（不是 value）
+  assert.equal(bmDiff.blocks[0]!.text.slice(mm[0]!.a.charStart, mm[0]!.a.charEnd), mm[0]!.a.text)
+  assert.equal(bmDiff.blocks[1]!.text.slice(mm[0]!.b.charStart, mm[0]!.b.charEnd), mm[0]!.b.text)
+  assert.equal(mm[0]!.a.text, '张三任复旦大学教授')
+  assert.equal(mm[0]!.b.text, '张三任北京大学教授')
+
+  // 同一人同章出现两次、措辞不同但职务相同 → 0 条（取值相同）
+  const bmSameCh = makeBm([['张三任复旦大学教授。', '张三，复旦大学教授。'], ['张三（复旦大学教授）指出。']])
+  const cSameCh = extractClaims(bmSameCh)
+  const lSameCh = createLedger()
+  appendEntries(lSameCh, 'S2', { claims: claimsToLedgerEntries(cSameCh, 'S2') })
+  assert.deepEqual(crossChapterMismatches(lSameCh, bmSameCh), [])
+})
+
+test('D2 crossChapterMismatches: 取值比对忽略空白 —— 「3 页」vs「3页」不误报；「3 页」vs「5 页」仍报', () => {
+  // value 缺省（退回 slice）：ch01 slice='3 页'、ch02 slice='3页' → 去空白后同值 → 0 条
+  const bm = makeBm([['见第 3 页。'], ['见第3页。']])
+  const l = createLedger()
+  appendEntries(l, 'S2', {
+    terms: [
+      { claimId: 'q-1', kind: 'mechanical', text: 'x', normalized: '页码', blockId: 'ch01.b001', charStart: 3, charEnd: 6 },
+      { claimId: 'q-2', kind: 'mechanical', text: 'y', normalized: '页码', blockId: 'ch02.b001', charStart: 2, charEnd: 4 },
+    ],
+  })
+  assert.deepEqual(crossChapterMismatches(l, bm), [])
+
+  // 同样两条（ch02 的文本换成「见第 5 页。」），value 显式不同 → 1 条
+  const bm5 = makeBm([['见第 3 页。'], ['见第 5 页。']])
+  const lv = createLedger()
+  appendEntries(lv, 'S2', {
+    terms: [
+      { claimId: 'v-1', kind: 'mechanical', text: 'x', normalized: '页码', value: '3 页', blockId: 'ch01.b001', charStart: 3, charEnd: 6 },
+      { claimId: 'v-2', kind: 'mechanical', text: 'y', normalized: '页码', value: '5 页', blockId: 'ch02.b001', charStart: 3, charEnd: 6 },
+    ],
+  })
+  const mm = crossChapterMismatches(lv, bm5)
+  assert.equal(mm.length, 1)
+  // a/b.text 仍是 bm 原文 slice（不是 value）
+  assert.equal(mm[0]!.a.text, '3 页')
+  assert.equal(mm[0]!.b.text, '5 页')
+
+  // value 仅空格差（「3 页」vs「3页」）→ 0 条
+  const lv2 = createLedger()
+  appendEntries(lv2, 'S2', {
+    terms: [
+      { claimId: 'v-1', kind: 'mechanical', text: 'x', normalized: '页码', value: '3 页', blockId: 'ch01.b001', charStart: 3, charEnd: 6 },
+      { claimId: 'v-2', kind: 'mechanical', text: 'y', normalized: '页码', value: '3页', blockId: 'ch02.b001', charStart: 2, charEnd: 4 },
+    ],
+  })
+  assert.deepEqual(crossChapterMismatches(lv2, bm), [])
+})
+
+
+// ============================================================ review round 2 (D1–D11) regression tests
+
+test('D1 position 不被连接/修饰词污染：现任/现为/曾任/系/著名 等前缀被消费（6 句全断言 position===复旦大学·教授）', () => {
+  const sentences = [
+    '张三，现任复旦大学教授。',
+    '张三，现为复旦大学教授。',
+    '张三，曾任复旦大学教授。',
+    '张三，系复旦大学教授。',
+    '张三（现任复旦大学教授）指出。',
+    '张三，著名复旦大学教授。',
+  ]
+  for (const text of sentences) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, `应命中 1 条：${text} → ${JSON.stringify(cs.map((c) => c.position))}`)
+    assert.equal(cs[0]!.person, '张三', text)
+    assert.equal(cs[0]!.position, '复旦大学·教授', text)
+    assert.equal(cs[0]!.org, '复旦大学', text)
+    assert.equal(cs[0]!.title, '教授', text)
+    // asOfQuote 仍是块原文 slice
+    assert.equal(text.slice(cs[0]!.charStart, cs[0]!.charEnd), cs[0]!.asOfQuote)
+  }
+  // 更多修饰词：资深 / 原 / 前 / 时任 / 兼职 / 特聘
+  for (const text of [
+    '张三，资深复旦大学教授。',
+    '张三，原复旦大学教授。',
+    '张三，前复旦大学教授。',
+    '张三，时任复旦大学教授。',
+    '张三，兼职复旦大学教授。',
+    '张三，特聘复旦大学教授。',
+  ]) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, text)
+    assert.equal(cs[0]!.position, '复旦大学·教授', text)
+  }
+  // 连接词不会把「现任」带进 org（直接检查 org 字段）
+  for (const text of ['张三，现任复旦大学教授。', '张三，著名复旦大学教授。', '张三，曾任复旦大学教授。']) {
+    const c = claimsOf(text)[0]!
+    assert.equal(c.position.includes('现任'), false)
+    assert.equal(c.position.includes('著名'), false)
+  }
+  // 连接词剥离不能吃掉机构名首字（前沿 / 现代 / 系统 / 原子…）
+  for (const [text, org] of [
+    ['张三，前沿交叉研究院教授。', '前沿交叉研究院'],
+    ['张三，现代文学研究所研究员。', '现代文学研究所'],
+    ['张三，系统工程研究所所长。', '系统工程研究所'],
+    ['张三，原子能科学研究院研究员。', '原子能科学研究院'],
+  ] as const) {
+    const c = claimsOf(text)[0]!
+    assert.equal(c.org, org, text)
+    assert.equal(c.position, `${org}·${c.title}`, text)
+  }
+})
+
+test('D3 P5-TITLE 不把机构词/普通词当人名：高校/高教社/高级/各高校 … 全部不抽', () => {
+  const bad = [
+    '高校校长出席会议。',
+    '各高校校长出席会议。',
+    '高教社社长李明发表讲话。',
+    '公司聘任高级顾问三名。',
+    '他担任高级顾问。',
+    '该院院长出席会议。',
+    '本校校长主持会议。',
+    '全国高校书记参加会议。',
+    '各位教授参加会议。',
+    '大学教授们发表了意见。',
+    '大学校长发表讲话。',
+    '学院院长致辞。',
+    '公司总经理发言。',
+    '协会理事长致辞。',
+  ]
+  for (const text of bad) {
+    assert.deepEqual(extractClaims(makeBm([[text]])), [], `不应抽取：${text}`)
+  }
+  // 这些句子里的职务词本身就是普通名词，不该被当成人名
+  assert.deepEqual(claimsOf('高校校长出席会议。').map((c) => c.person), [])
+})
+
+test('D5 常用名字用字不再被整批封杀：张为民 / 李在明 / 张和平 / 陈日新 / 王和平 等都能抽', () => {
+  const cases: [string, string, string][] = [
+    ['张为民任复旦大学教授。', '张为民', '复旦大学·教授'],
+    ['李在明任北京大学校长。', '李在明', '北京大学·校长'],
+    ['张和平，复旦大学教授。', '张和平', '复旦大学·教授'],
+    ['陈日新任浙江大学校长。', '陈日新', '浙江大学·校长'],
+    ['王和平教授担任复旦大学校长。', '王和平', '复旦大学·校长'],
+    ['张为民，复旦大学教授。', '张为民', '复旦大学·教授'],
+    ['李在华教授指出问题。', '李在华', '教授'],
+    ['王建民任中国科学院研究员。', '王建民', '中国科学院·研究员'],
+    ['赵明为任复旦大学教授。', '赵明为', '复旦大学·教授'],
+    ['陈日，复旦大学教授。', '陈日', '复旦大学·教授'],
+  ]
+  for (const [text, person, position] of cases) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, `${text} → ${JSON.stringify(cs.map((c) => c.person + '|' + c.position))}`)
+    assert.equal(cs[0]!.person, person, text)
+    assert.equal(cs[0]!.position, position, text)
+  }
+  // 回拨仍有效：欧阳明副教授现任… → 欧阳明 + 中国科学院·院士（不能吃成 欧阳明副）
+  const cs = claimsOf('欧阳明副教授现任中国科学院院士。')
+  assert.equal(cs[0]!.person, '欧阳明')
+  assert.equal(cs[0]!.position, '中国科学院·院士')
+  // 王五教授担任浙江大学校长 → 不能吃成 王五教 + 授…
+  const cs2 = claimsOf('王五教授担任浙江大学校长。')
+  assert.equal(cs2[0]!.person, '王五')
+  assert.equal(cs2[0]!.position, '浙江大学·校长')
+})
+
+test('D6 作者简介变体：性别/民族/生日/学位/头衔插叙（≤3 逗号短语）+ 博导 + 括号内并列', () => {
+  const cases: [string, string, string][] = [
+    ['张三，男，1960年2月生，复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，男，汉族，1960年生，复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，博士，复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三，国家杰出青年基金获得者，复旦大学教授。', '张三', '复旦大学·教授'],
+    ['张三（复旦大学教授，博导）指出。', '张三', '复旦大学·教授'],
+    ['张三，男，1960年生，复旦大学教授，博士生导师。', '张三', '复旦大学·教授'],
+    ['张三（复旦大学教授、博士生导师）指出。', '张三', '复旦大学·教授'],
+    ['张三，男，1960年生，复旦大学教授、博士生导师。', '张三', '复旦大学·教授'],
+  ]
+  for (const [text, person, position] of cases) {
+    const cs = claimsOf(text)
+    assert.equal(cs.length, 1, `${text} → ${JSON.stringify(cs.map((c) => c.person + '|' + c.position))}`)
+    assert.equal(cs[0]!.person, person, text)
+    assert.equal(cs[0]!.position, position, text)
+    // asOfQuote 与原文字节一一对应
+    assert.equal(text.slice(cs[0]!.charStart, cs[0]!.charEnd), cs[0]!.asOfQuote)
+  }
+  // 博导 / 博士生导师 进入 TITLE 词表（无机构 → position=title）
+  const bt = claimsOf('李四，博导。')
+  // 「李四，博导」：博导作为 title 命中 → position='博导'
+  assert.equal(bt.length, 1)
+  assert.equal(bt[0]!.position, '博导')
+  const bds = claimsOf('王五教授是博士生导师。')
+  assert.equal(bds[0]!.person, '王五')
+  // 「、博士生导师」并列时 asOfQuote 覆盖整个并列（不截断）
+  const cs = claimsOf('张三（复旦大学教授、博士生导师）指出。')
+  assert.equal(cs[0]!.asOfQuote, '张三（复旦大学教授、博士生导师）')
+  // 简介插叙不超过 3 个短语：4 个逗号短语不抽（避免无限回溯）
+  assert.deepEqual(claimsOf('张三，男，汉族，1960年生，博士，复旦大学教授。'), [])
+})
+
+test('D7 addClaimsFromLlm：无 bm 且无 quote → 丢弃（不产出空 asOfQuote）；偏移只给一半 → 显式拒绝', () => {
+  // 无 bm、无 quote → 丢弃（旧实现会产出 asOfQuote='' 的 Claim）
+  const c0: Claim[] = []
+  addClaimsFromLlm(c0, [{ person: '张三', position: '复旦大学·教授', blockId: 'ch01.b001', charStart: 0, charEnd: 9 }])
+  assert.equal(c0.length, 0)
+  // 无 bm 但给了非空 asOfQuote + 完整偏移 → 接受，asOfQuote 非空
+  const c1: Claim[] = []
+  addClaimsFromLlm(c1, [{ person: '张三', position: '复旦大学·教授', blockId: 'ch01.b001', charStart: 0, charEnd: 9, asOfQuote: '张三任复旦大学教授' }])
+  assert.equal(c1.length, 1)
+  assert.equal(c1[0]!.asOfQuote, '张三任复旦大学教授')
+  // 只给一半偏移（有 charStart 无 charEnd）→ 显式拒绝（即便有 quote 也不走回定位）
+  const bm = makeBm([['张三任复旦大学教授。']])
+  const c2: Claim[] = []
+  addClaimsFromLlm(c2, [
+    { person: '张三', position: '复旦大学·教授', blockId: 'ch01.b001', charStart: 0, quote: '张三任复旦大学教授' },
+    { person: '李四', position: '北京大学·校长', blockId: 'ch01.b001', charEnd: 9, quote: '张三任复旦大学教授' },
+  ], bm)
+  assert.equal(c2.length, 0)
+  // 无 bm + 只给 quote（无偏移）→ 无处回定位 → 丢弃
+  const c3: Claim[] = []
+  addClaimsFromLlm(c3, [{ person: '张三', position: '复旦大学·教授', blockId: 'ch01.b001', quote: '张三任复旦大学教授' }])
+  assert.equal(c3.length, 0)
+  // 链接检查：addClaimsFromLlm → claimsToLedgerEntries → appendEntries 不炸（旧实现会 LEDGER_ENTRY_INVALID）
+  const c4: Claim[] = []
+  addClaimsFromLlm(c4, [{ person: '张三', position: '复旦大学·教授', blockId: 'ch01.b001', charStart: 0, charEnd: 9, asOfQuote: '张三任复旦大学教授' }])
+  const l = createLedger()
+  assert.equal(appendEntries(l, 'S2', { claims: claimsToLedgerEntries(c4, 'S2') }), 1)
+  assert.equal(ledgerCompleteness(l).rate, 1)
+  // 有 bm、无偏移、有 quote → 回定位成功
+  const c5: Claim[] = []
+  addClaimsFromLlm(c5, [{ person: '张三', position: '复旦大学·教授', blockId: 'ch01.b001', quote: '张三任复旦大学教授' }], bm)
+  assert.equal(c5.length, 1)
+  assert.equal(c5[0]!.charStart, 0)
+  assert.equal(c5[0]!.charEnd, 9)
+  assert.equal(c5[0]!.asOfQuote, '张三任复旦大学教授')
+})
+
+test('D8 全角职务词 / 全角姓名：先 NFKC 再匹配，offset 映射回原文（asOfQuote 仍是原文 slice）', () => {
+  const cs = claimsOf('张三任ＣＥＯ。')
+  assert.equal(cs.length, 1)
+  assert.equal(cs[0]!.person, '张三')
+  assert.equal(cs[0]!.position, 'CEO') // 规范化大小写
+  assert.equal(cs[0]!.asOfQuote, '张三任ＣＥＯ') // 原文 slice（不是 NFKC 文本）
+  assert.equal('张三任ＣＥＯ。'.slice(cs[0]!.charStart, cs[0]!.charEnd), '张三任ＣＥＯ')
+  // 全角机构 + 全角职务
+  const cs2 = claimsOf('张三任复旦大学ＣＥＯ。')
+  assert.equal(cs2[0]!.position, '复旦大学·CEO')
+  assert.equal(cs2[0]!.asOfQuote, '张三任复旦大学ＣＥＯ')
+  // 小写 ｃｅｏ 也归一成 CEO（i 旗 + 规范大小写）
+  const cs3 = claimsOf('张三任ｃｅｏ。')
+  assert.equal(cs3[0]!.position, 'CEO')
+  // 全角姓名：ＮＦＫＣ → 张三
+  const cs4 = claimsOf('张三任复旦大学教授。')
+  assert.equal(cs4[0]!.person, '张三')
+})
+
+test('D4 appendEntriesDetailed 三本一起先校验后写入：terms 合法 + claims 非法 → 抛错且三本长度都不变', () => {
+  const l = createLedger()
+  appendEntries(l, 'S2', {
+    terms: [entry('t-1', '已有术语', { blockId: 'ch01.b001', charStart: 0, charEnd: 4 })],
+    claims: [entry('c-1', '已有论断', { blockId: 'ch01.b001', charStart: 0, charEnd: 4 })],
+  })
+  const before = JSON.stringify(l)
+  assert.throws(
+    () => appendEntriesDetailed(l, 'S4', {
+      terms: [entry('t-2', '合法新术语', { blockId: 'ch02.b001', charStart: 0, charEnd: 4 })],
+      claims: [entry('c-2', '缺区块锚点', { charStart: 0, charEnd: 4 })], // 缺 blockId → 非法
+      crossRefs: [entry('x-1', '合法新引用', { blockId: 'ch02.b002', charStart: 0, charEnd: 4 })],
+    }),
+    (e: unknown) => e instanceof BrError && e.code === 'LEDGER_ENTRY_INVALID',
+  )
+  assert.equal(l.terms.length, 1, 'terms 不得被脏写')
+  assert.equal(l.claims.length, 1, 'claims 不得被脏写')
+  assert.equal(l.crossRefs.length, 0, 'crossRefs 不得被脏写')
+  assert.equal(JSON.stringify(l), before, '整个 ledger 不得被脏写')
+  // 跨册：crossRefs 非法也要拒绝 terms / claims 的合法条目
+  assert.throws(
+    () => appendEntriesDetailed(l, 'S4', {
+      terms: [entry('t-3', '合法', { blockId: 'ch02.b001', charStart: 0, charEnd: 4 })],
+      crossRefs: [entry('x-bad', '非法区间', { blockId: 'ch02.b002', charStart: 5, charEnd: 2 })],
+    }),
+    (e: unknown) => e instanceof BrError && e.code === 'LEDGER_ENTRY_INVALID',
+  )
+  assert.equal(JSON.stringify(l), before)
+  // 都合法时才能整批写入
+  const r = appendEntriesDetailed(l, 'S4', {
+    terms: [entry('t-4', '合法', { blockId: 'ch02.b001', charStart: 0, charEnd: 4 })],
+    claims: [entry('c-4', '合法', { blockId: 'ch02.b001', charStart: 0, charEnd: 4 })],
+    crossRefs: [entry('x-4', '合法', { blockId: 'ch02.b002', charStart: 0, charEnd: 4 })],
+  })
+  assert.equal(r.added, 3)
+  assert.deepEqual(r.byBook, { terms: 1, claims: 1, crossRefs: 1 })
+})
+
+test('D9 saveLedger 按 claimId 去重（保留首次）：手工重复 ledger 落盘 1 条，save→load 往返等价', () => {
+  const dir = tmpDir('br-ledger-dedupe-')
+  try {
+    const l = createLedger()
+    l.terms.push(
+      { claimId: 't-1', kind: 'mechanical', stage: 'S2', text: '首次' },
+      { claimId: 't-1', kind: 'mechanical', stage: 'S4', text: '第二次' },
+      { claimId: 't-2', kind: 'mechanical', stage: 'S2', text: '另一条' },
+    )
+    const paths = saveLedger(dir, l)
+    const onDisk = JSON.parse(readFileSync(paths.terms, 'utf8')) as LedgerEntry[]
+    assert.equal(onDisk.length, 2)
+    assert.equal(onDisk[0]!.text, '首次')
+    assert.equal(onDisk[0]!.stage, 'S2')
+    assert.equal(onDisk[1]!.claimId, 't-2')
+    // 往返等价：load 回来的就是落盘的
+    const back = loadLedger(dir)
+    assert.equal(back.terms.length, 2)
+    assert.deepEqual(back, { terms: onDisk, claims: [], crossRefs: [] })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('D11 orderLedgerEntry / appendEntries 保留未知字段（不静默丢弃）', () => {
+  const extra = { confidence: 0.9, source: 'llm', nested: { a: 1, b: [1, 2] } }
+  const ordered = orderLedgerEntry({ claimId: 'a', kind: 'mechanical', stage: 'S2', text: 't', ...extra } as unknown as LedgerEntry)
+  assert.equal((ordered as unknown as Record<string, unknown>).confidence, 0.9)
+  assert.equal((ordered as unknown as Record<string, unknown>).source, 'llm')
+  assert.deepEqual((ordered as unknown as Record<string, unknown>).nested, { a: 1, b: [1, 2] })
+  // 键序：已知字段在前，额外字段在后（字典序）
+  const keys = Object.keys(ordered)
+  assert.deepEqual(keys.slice(0, 4), ['claimId', 'kind', 'stage', 'text'])
+  const extraKeys = keys.filter((k) => !['claimId', 'kind', 'stage', 'text', 'normalized', 'value', 'blockId', 'charStart', 'charEnd', 'chapterId', 'note', 'occurrences'].includes(k))
+  assert.deepEqual(extraKeys, [...extraKeys].sort())
+
+  // appendEntries 保留未知字段
+  const l = createLedger()
+  appendEntries(l, 'S2', { terms: [{ claimId: 't-1', kind: 'mechanical', text: 't', ...extra } as unknown as LedgerEntryInput] })
+  const got = l.terms[0] as unknown as Record<string, unknown>
+  assert.equal(got.confidence, 0.9)
+  assert.equal(got.source, 'llm')
+  assert.deepEqual(got.nested, { a: 1, b: [1, 2] })
+  assert.equal(got.stage, 'S2')
+
+  // save → load 仍然保留未知字段
+  const dir = tmpDir('br-ledger-extra-')
+  try {
+    saveLedger(dir, l)
+    const back = loadLedger(dir)
+    const b = back.terms[0] as unknown as Record<string, unknown>
+    assert.equal(b.confidence, 0.9)
+    assert.deepEqual(b.nested, { a: 1, b: [1, 2] })
+    // 未知字段也保留在 ledgerCompleteness 检查中不报错
+    assert.equal(ledgerCompleteness(back).rate, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

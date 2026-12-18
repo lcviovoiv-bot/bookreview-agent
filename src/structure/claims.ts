@@ -3,12 +3,13 @@
  *
  * 依据：docs/plan/...v1.7 §4 P3「职务声明抽取（v1.5）」/ §6 S2.5 / §7「P1 谓词 manuscriptClaim」。
  *  - extractClaims(bm)：纯规则（0 次 LLM）在 BookMap 上抽「人名 + 职务」模式 → Claim[]（source: 'rule'）。
- *  - addClaimsFromLlm(claims, suspects)：把 PROOF_BOOK 输出的 claim_suspect 补进来（source: 'llm'）。
+ *  - addClaimsFromLlm(claims, suspects, bm?)：把 PROOF_BOOK 输出的 claim_suspect 补进来（source: 'llm'）。
  *    去重键 = blockId + person + position（与规则抽出的重复则丢弃，规则优先）。
  *  - position 归一口径：有 org → `${org}·${title}`；无 org → `${title}`。两侧均 NFKC（全半角统一）+ 去空白。
  *  - Claim.claimId = `clm-${hash8}`（内容哈希，确定性；同输入两次运行 id 相同）。
  *  - 偏移口径同 docs/CONTRACTS.md §0：UTF-16 code unit、半开区间 [charStart, charEnd)、相对块原文 block.text；
  *    asOfQuote === block.text.slice(charStart, charEnd)。
+ *  - 匹配在 NFKC 规范化文本上进行（全角 ＣＥＯ 也能命中），偏移经字符映射回原 block.text。
  *  - 受保护 / 默认排除块（block.excluded：quote / classic / code / textbox / field / revision）不抽：
  *    引文与代码里的「人名 + 职务」不是书稿作者的职务声明。
  *  - 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 内置模块。
@@ -58,6 +59,7 @@ export interface ClaimPattern {
   description: string
   /** 示例句。 */
   example: string
+  /** 在 NFKC 规范化文本上运行的全局正则（命名组 person / org / title / pretitle）。 */
   re: RegExp
 }
 
@@ -71,21 +73,61 @@ const SURNAMES =
 const COMPOUND_SURNAMES = ['欧阳', '司马', '上官', '诸葛', '慕容', '东方', '皇甫', '尉迟', '长孙', '宇文', '司徒', '司空']
 
 /**
- * 名用字排除集：这些字出现在名字之后是动词 / 助词 / 标点语境（如「张三任…」「李四，」「王五指出」），
- * 不能被人名通配吃掉。全角逗号等标点在 [\u4e00-\u9fff] 之外，天然不会命中。
+ * 职务词表（长的排前面，避免「副校长」被「校长」截断）。
+ * 说明：名字用字不再用「停用字黑名单」排除（那会把 张为民 / 李在明 / 张和平 这类名字整批封杀）；
+ * 改为人名整串匹配后再做「职务前缀回拨」（rebalanceTitle，如 欧阳明副+教授 → 欧阳明+副教授）。
  */
-const NAME_STOP = '任现曾出受被担于是为的在和与及等所年日至起兼获评当选就已将拟说指认表写称'
-
-/** 职务词表（长的排前面，避免「副校长」被「校长」截断）。 */
 const TITLES: string[] = [
-  '副教授', '副研究员', '助理教授', '高级工程师', '首席科学家', '首席经济学家', '首席执行官', '首席运营官',
-  '总编辑', '副总编辑', '副主编', '副校长', '副院长', '副所长', '副主任', '副书记', '副主席', '副理事长',
-  '副秘书长', '副总经理', '副总裁', '副部长', '副局长', '副厅长', '副处长', '副总会计师', '总工程师',
-  '董事长', '总经理', '理事长', '秘书长', '总经理助理', '校长助理', '系主任', '教研部主任',
-  '教授', '研究员', '院士', '校长', '院长', '所长', '主任', '主编', '社长', '书记', '部长', '局长',
-  '厅长', '主席', '经理', '总裁', '总监', '处长', '科长', '讲师', '编辑', '委员', '常委', '理事', '监事',
-  '顾问', '馆长助理', '副馆长', '馆长', 'CEO', 'CFO', 'CTO', 'COO',
+  '博士生导师', '硕士生导师', '副研究员', '助理教授', '高级工程师', '首席科学家', '首席经济学家',
+  '首席执行官', '首席运营官', '副总编辑', '副主编', '副校长', '副院长', '副所长', '副主任', '副书记',
+  '副主席', '副理事长', '副秘书长', '副总经理', '副总裁', '副部长', '副局长', '副厅长', '副处长',
+  '副总会计师', '总工程师', '总编辑', '理事长', '秘书长', '总经理助理', '校长助理', '教研部主任',
+  '馆长助理', '副馆长', '董事长', '总经理', '理事长', '系主任', '副教授', '研究员', '院士', '校长',
+  '院长', '所长', '主任', '主编', '社长', '书记', '部长', '局长', '厅长', '主席', '经理', '总裁',
+  '总监', '处长', '科长', '讲师', '编辑', '委员', '常委', '理事', '监事', '顾问', '馆长', '教授',
+  '博导', 'CEO', 'CFO', 'CTO', 'COO',
 ]
+
+/** 人名前可选的称谓 / 头衔（「张三同志任…」「王芳博士现任…」）。 */
+const HONORIFICS = ['同志', '先生', '女士', '博士']
+/** 人名与任职动词之间可选的时间副词（「李明先后任…」「目前任…」）。 */
+const ADVERBS = ['先后', '此前', '目前', '后来']
+/**
+ * 机构名前的连接 / 修饰词（「张三，现任复旦大学教授」「张三，著名复旦大学教授」）。
+ * 在 org 捕获之后做剥离（不进正则），避免把「前沿交叉研究院」「现代文学研究所」这类机构名吃掉首字。
+ *  - MULTI_CONNECTORS：多字连接词，见即剥离（不可能是一个机构名的合法开头）。
+ *  - SINGLE_CONNECTORS：单字连接词，只在剥离后仍是合法机构名、且不与机构名首字冲突（系统 / 现代 / 前沿 / 原子）时剥离。
+ */
+const MULTI_CONNECTORS = [
+  '现任', '现为', '曾任', '原任', '时任', '新任', '新聘', '前任', '著名', '知名', '青年', '资深',
+  '特聘', '兼职', '全职',
+]
+const SINGLE_CONNECTORS = ['系', '是', '为', '原', '前', '任', '现', '该']
+/** 单字连接词与机构名首字冲突的例外（后接该字时视为机构名，不剥离）。 */
+const SINGLE_CONNECTOR_GUARD: Record<string, string> = { '系': '统', '现': '代', '前': '沿', '原': '子', '任': '何' }
+/** 任职动词（「任」类，P1）。 */
+const ACT_VERBS = ['现任', '曾任', '兼任', '任']
+/** 任职动词（「担任」类，P3；必须带明确动词）。 */
+const SERVE_VERBS = ['受聘担任', '受聘为', '获聘为', '被聘为', '聘为', '担任', '出任']
+
+/**
+ * 人名停用词 / 非人名词：这些词由「姓字 + 名用字」误拼而来（高校 / 高教社 / 高级 / 任高级 …）。
+ * 命中（相等或包含）即判定不是人名，丢弃该命中。
+ */
+const NON_PERSON_WORDS: string[] = [
+  '高校', '高教', '高教社', '大学', '学校', '学院', '公司', '集团', '医院', '委员', '理事', '顾问',
+  '高级', '资深', '各级', '全国', '各地', '该校', '本校', '我国', '他们', '我们', '大家', '政府',
+  '协会', '学会', '中心', '单位', '部门', '机构', '人员', '学生', '教师', '校长', '院长', '教授',
+  '主任', '主编', '社长', '书记', '部长', '局长', '厅长', '主席', '经理', '总裁', '总监', '处长',
+  '科长', '讲师', '编辑', '常委', '监事', '馆长', '博导', '院士', '研究员', '工程师', '董事长',
+  '理事长', '秘书长', '专家', '学者', '教授们', '人员', '代表', '委员们',
+]
+/** 人名末字不可能是这些（机构/职务类词尾）。 */
+const NON_PERSON_END = '校社团院馆局部厅署委长师者们级'
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
 
 function dedupeSortByLenDesc(list: string[]): string[] {
   const seen = new Set<string>()
@@ -94,14 +136,24 @@ function dedupeSortByLenDesc(list: string[]): string[] {
   return out.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0))
 }
 
-const TITLE_ALT = dedupeSortByLenDesc(TITLES).map(escapeRe).join('|')
+const TITLE_LIST = dedupeSortByLenDesc(TITLES.map((t) => nfkc(t)))
+const TITLE_SET = new Set(TITLE_LIST)
+/** 职务词规范大小写映射（ｃｅｏ / ceo → CEO）。 */
+const TITLE_BY_LOWER = new Map(TITLE_LIST.map((t) => [t.toLowerCase(), t]))
+const TITLE_ALT = TITLE_LIST.map(escapeRe).join('|')
 const TITLE_SRC = `(?<title>${TITLE_ALT})`
+const TITLE_NG = `(?:${TITLE_ALT})`
 
-/**
- * 名用字：一个汉字，但不得是姓名停用字，也不得是某个职务词的开头（防「欧阳明副教授」被吃成 欧阳明副 + 教授）。
- */
-const GIVEN = `(?:(?![${NAME_STOP}]|${TITLE_ALT})[\\u4e00-\\u9fff])`
-/** 人名：常见姓（单字姓或复姓）+ 1–2 字名（合计 2–3 字）。 */
+const HONORIFIC_ALT = dedupeSortByLenDesc(HONORIFICS).map(escapeRe).join('|')
+const ADVERB_ALT = dedupeSortByLenDesc(ADVERBS).map(escapeRe).join('|')
+const ACT_VERB_ALT = dedupeSortByLenDesc(ACT_VERBS).map(escapeRe).join('|')
+const SERVE_VERB_ALT = dedupeSortByLenDesc(SERVE_VERBS).map(escapeRe).join('|')
+
+/** 人名与任职动词之间：可选称谓 + 可选前置职称（捕获为 pretitle）+ 可选时间副词。 */
+const PRE_VERB = `(?:${HONORIFIC_ALT})?(?<pretitle>${TITLE_ALT})?(?:${ADVERB_ALT})?`
+
+/** 人名：常见姓（单字姓或复姓）+ 1–2 个汉字（合计 2–3 字；复姓 3–4 字）。 */
+const GIVEN = '[\\u4e00-\\u9fff]'
 const NAME_SRC = `(?:${COMPOUND_SURNAMES.join('|')}|[${SURNAMES}])${GIVEN}{1,2}`
 
 /** 机构后缀（长的排前面）。 */
@@ -111,76 +163,73 @@ const ORG_SUFFIXES: string[] = [
   '部', '局', '厅', '委', '署', '办', '社', '馆', '系', '所', '院', '台', '站',
 ]
 const ORG_SUFFIX_ALT = dedupeSortByLenDesc(ORG_SUFFIXES).map(escapeRe).join('|')
-/** 机构：2–16 个汉字 / 拉丁字母 / 间隔号 + 机构后缀（惰性匹配，靠后缀定界，允许回溯到更长的机构名）。 */
+/** 机构：2–16 个汉字 / 拉丁字母 / 间隔号 + 机构后缀（惰性匹配，靠后缀定界）。 */
 const ORG_SRC = `(?<org>[\\u4e00-\\u9fffA-Za-z·]{2,16}?(?:${ORG_SUFFIX_ALT}))`
 const ORG_OPT = `(?:${ORG_SRC})?`
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/** 任职动词（「任」类，P1）。 */
-const ACT_VERBS = ['现任', '曾任', '兼任', '任']
-/** 任职动词（「担任」类，P3，必须带明确动词，可带前置职称）。 */
-const SERVE_VERBS = ['受聘担任', '受聘为', '获聘为', '被聘为', '聘为', '担任', '出任']
-const ACT_VERB_ALT = dedupeSortByLenDesc(ACT_VERBS).map(escapeRe).join('|')
-const SERVE_VERB_ALT = dedupeSortByLenDesc(SERVE_VERBS).map(escapeRe).join('|')
-
-/** 人名与任职动词之间可选的称谓 / 头衔（「张三同志任…」「王芳博士现任…」）。 */
-const HONORIFIC_OPT = '(?:同志|先生|女士|博士)?'
-/** 人名与任职动词之间可选的时间副词（「李明先后任…」「目前任…」）。 */
-const ADVERB_OPT = '(?:先后|此前|目前|后来)?'
-/** 人名之后、任职动词之前的可选修饰串：称谓 + 前置职称 + 副词。 */
-const PRE_VERB = `${HONORIFIC_OPT}(?:${TITLE_ALT})?${ADVERB_OPT}`
+/** 作者简介插叙：≤3 个「不含逗号/句号的短语 + 逗号」（男 / 汉族 / 1960年2月生 / 博士 / 某某基金获得者 …）。 */
+const BIO_PHRASE = `[^，,。；;（）()]{1,24}[，,]\\s*`
+const BIO_OPT = `(?:${BIO_PHRASE}){0,3}?`
+/**
+ * 并列职务尾——不进入 position，但保留在命中区间内。
+ *  - TITLE_TAIL_COMMA（P2 行内）：允许「、博士生导师」或「，博士生导师」；
+ *    但逗号后可并列的职务词排除同时可作动词的 主编 / 编辑 / 顾问（「中华书局总编辑，主编了多部丛书」不能被吞）。
+ *  - TITLE_TAIL_PAREN（P4 括号内）：「（复旦大学教授，博导）」「（复旦大学教授、博士生导师）」。
+ */
+const TITLE_COMMA_TAIL_ALT = dedupeSortByLenDesc(
+  TITLE_LIST.filter((t) => !['主编', '编辑', '顾问'].includes(t)),
+).map(escapeRe).join('|')
+const TITLE_TAIL_COMMA = `(?:、\\s*${TITLE_NG}|[，,]\\s*(?:${TITLE_COMMA_TAIL_ALT}))*`
+const TITLE_TAIL_PAREN = `(?:[、,，]\\s*${TITLE_NG})*`
 
 // ------------------------------------------------------------------ patterns (5 条中文模式)
 
 /**
  * 5 条中文「人名 + 职务」模式：
- *  P1-REN    人名 + [前置职称] + 任/现任/出任… + [机构] + 职务   例：张三任复旦大学教授 / 欧阳明副教授现任中国科学院院士
- *  P2-COMMA  人名 + ， + [机构] + 职务                        例：李四，复旦大学校长
- *  P3-SERVE  人名 + [前置职称] + 担任/出任… + [机构] + 职务     例：王五教授担任浙江大学校长
- *  P4-PAREN  人名 + （ + [机构] + 职务 + ）                   例：张三（复旦大学教授）
- *  P5-TITLE  人名 + 职称（无机构 → position = title）           例：王五教授指出……
- * 命中后统一做「包含抑制」：被更长的命中区间严格包住的短命中丢弃（如 P5「江大学校长」被 P3 整句包住）。
+ *  P1-REN    人名 + [称谓/前置职称/副词] + 任/现任/曾任/兼任 + [连接词] + [机构] + 职务
+ *  P2-COMMA  人名 + ， +（≤3 个简介短语 + 逗号）+ [连接词] + [机构] + 职务 + [并列职务尾]
+ *  P3-SERVE  人名 + [称谓/前置职称/副词] + 担任/出任/受聘为/获聘为/被聘为/聘为 + [连接词] + [机构] + 职务
+ *  P4-PAREN  人名 + （ +（≤3 个简介短语 + 逗号）+ [连接词] + [机构] + 职务 + [并列职务尾] + ）
+ *  P5-TITLE  人名 + 职称（无机构 → position = title）
+ * 统一后处理：职务前缀回拨（欧阳明副+教授 → 欧阳明+副教授）、人名合理性过滤（高校/高级/任高级 等丢弃）、
+ * 包含抑制（被更长命中严格包住的短命中丢弃）。
  */
 export const CLAIM_PATTERNS: ClaimPattern[] = [
   {
     id: 'P1-REN',
-    description: '人名 + [前置职称] + 任/现任/曾任/兼任 + [机构] + 职务',
+    description: '人名 + [称谓/前置职称/副词] + 任/现任/曾任/兼任 + [机构]（可带 现任/著名/原 等连接词前缀，后处理剥离）+ 职务',
     example: '张三任复旦大学教授',
-    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?:${ACT_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gu'),
+    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?:${ACT_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gui'),
   },
   {
     id: 'P2-COMMA',
-    description: '人名 + ， +（可插叙 性别/出生年）+ [机构] + 职务',
+    description: '人名 + ， +（≤3 个简介短语）+ [机构]（可带连接词前缀）+ 职务 + [并列职务尾]',
     example: '李四，复旦大学校长',
-    // 可选插叙：性别 / 出生年（「陈刚，男，1960年生，复旦大学教授」这类作者简介句式）
     re: new RegExp(
-      `(?<person>${NAME_SRC})[，,]\\s*(?:[男女][，,]\\s*)?(?:\\d{4}\\s*年(?:生|出生)[，,]\\s*)?${ORG_OPT}${TITLE_SRC}`,
-      'gu',
+      `(?<person>${NAME_SRC})[，,]\\s*${BIO_OPT}${ORG_OPT}${TITLE_SRC}${TITLE_TAIL_COMMA}`,
+      'gui',
     ),
   },
   {
     id: 'P3-SERVE',
-    description: '人名 + [职称] + 担任/出任/受聘为/获聘为/聘为 + [机构] + 职务',
+    description: '人名 + [称谓/前置职称/副词] + 担任/出任/受聘为/获聘为/被聘为/聘为 + [机构]（可带连接词前缀）+ 职务',
     example: '王五教授担任浙江大学校长',
-    re: new RegExp(
-      `(?<person>${NAME_SRC})${PRE_VERB}(?:${SERVE_VERB_ALT})${ORG_OPT}${TITLE_SRC}`,
-      'gu',
-    ),
+    re: new RegExp(`(?<person>${NAME_SRC})${PRE_VERB}(?:${SERVE_VERB_ALT})${ORG_OPT}${TITLE_SRC}`, 'gui'),
   },
   {
     id: 'P4-PAREN',
-    description: '人名 + （ + [机构] + 职务 + ）',
+    description: '人名 + （ +（≤3 个简介短语）+ [机构]（可带连接词前缀）+ 职务 + [并列职务尾] + ）',
     example: '张三（复旦大学教授）',
-    re: new RegExp(`(?<person>${NAME_SRC})[（(]\\s*${ORG_OPT}${TITLE_SRC}\\s*[）)]`, 'gu'),
+    re: new RegExp(
+      `(?<person>${NAME_SRC})[（(]\\s*${BIO_OPT}${ORG_OPT}${TITLE_SRC}${TITLE_TAIL_PAREN}\\s*[）)]`,
+      'gui',
+    ),
   },
   {
     id: 'P5-TITLE',
     description: '人名 + 职称（无机构，position = title）',
     example: '王五教授指出……',
-    re: new RegExp(`(?<person>${NAME_SRC})${TITLE_SRC}`, 'gu'),
+    re: new RegExp(`(?<person>${NAME_SRC})${TITLE_SRC}`, 'gui'),
   },
 ]
 
@@ -235,7 +284,82 @@ export function claimDedupeKey(c: Pick<Claim, 'blockId' | 'person' | 'position'>
   return `${c.blockId}|${normalizePerson(c.person)}|${normalizePositionText(c.position)}`
 }
 
-// ------------------------------------------------------------------ extraction
+// ------------------------------------------------------------------ extraction helpers
+
+/** NFKC 规范化 + 每个规范化字符到原文的 UTF-16 区间映射（用于把匹配偏移映射回 block.text）。 */
+function nfkcWithMap(s: string): { norm: string; starts: number[]; ends: number[] } {
+  let norm = ''
+  const starts: number[] = []
+  const ends: number[] = []
+  let i = 0
+  for (const ch of s) {
+    const n = nfkc(ch)
+    for (let k = 0; k < n.length; k++) {
+      starts.push(i)
+      ends.push(i + ch.length)
+    }
+    norm += n
+    i += ch.length
+  }
+  return { norm, starts, ends }
+}
+
+/** 职务前缀回拨：person 末字 + title 构得成更长的职务词时，把末字还给 title（欧阳明副+教授 → 欧阳明+副教授）。 */
+function rebalanceTitle(person: string, title: string): { person: string; title: string } {
+  let p = person
+  let t = title
+  while (p.length > 2 && t.length > 0 && TITLE_SET.has(p.slice(-1) + t)) {
+    t = p.slice(-1) + t
+    p = p.slice(0, -1)
+  }
+  return { person: p, title: t }
+}
+
+/** 人名合理性：长度 2–4、不含机构/职务类停用词、末字不是机构/职务词尾。 */
+function isPlausiblePerson(p: string): boolean {
+  if (p.length < 2 || p.length > 4) return false
+  for (const w of NON_PERSON_WORDS) if (p.includes(w)) return false
+  if (NON_PERSON_END.includes(p[p.length - 1]!)) return false
+  return true
+}
+
+const MULTI_CONNECTORS_SORTED = dedupeSortByLenDesc(MULTI_CONNECTORS.map((c) => nfkc(c)))
+
+/**
+ * 剥离 org 前面的连接 / 修饰词（现任 / 著名 / 原 / 系 …）。
+ * 规则：
+ *  1. 多字连接词（现任 / 著名 / 资深 …）直接剥；
+ *  2. 单字连接词（系 / 是 / 为 / 原 / 前 / 任 / 现 / 该）只在剥完仍是合法机构时剥，
+ *     且不能破坏机构名首字（现代 / 前沿 / 原子 / 系统…）。
+ */
+function stripConnectors(s: string): string {
+  let out = s
+  for (;;) {
+    let hit = false
+    for (const c of MULTI_CONNECTORS_SORTED) {
+      if (out.startsWith(c) && out.length > c.length + 1) {
+        out = out.slice(c.length)
+        hit = true
+        break
+      }
+    }
+    if (hit) continue
+    // 单字连接词
+    const first = out.slice(0, 1)
+    if (SINGLE_CONNECTORS.includes(first) && out.length >= 3) {
+      const rest = out.slice(1)
+      const guard = SINGLE_CONNECTOR_GUARD[first]
+      const restLooksOrg = rest.length >= 2 && ORG_SUFFIXES.some((suf) => rest.endsWith(suf))
+      // 组合连接词（现任→现+任）：out 以 现任… 开头时整词剥（上面 MULTI 已处理），其余单字按 guard 判
+      if (restLooksOrg && !(guard !== undefined && rest.startsWith(guard))) {
+        out = rest
+        continue
+      }
+    }
+    break
+  }
+  return out
+}
 
 interface RawHit {
   patternId: string
@@ -263,10 +387,9 @@ function matchOf(re: RegExp, text: string): RegExpExecArray[] {
 
 /**
  * 规则抽取「人名 + 职务」→ Claim[]（source: 'rule'）。
- *  - 遍历 bm.blocks（跳过 block.excluded 的受保护块），按 CLAIM_PATTERNS 顺序逐块匹配，再按 (charStart, 模式序) 排序。
+ *  - 遍历 bm.blocks（跳过 block.excluded 的受保护块）；在 NFKC 文本上按 CLAIM_PATTERNS 逐块匹配，偏移映射回原 block.text。
+ *  - 后处理：职务前缀回拨 → 人名合理性过滤 → 只保留有 title 的命中 → 按 (charStart, 模式序) 排序 → 包含抑制。
  *  - 同一 block 内 (person, position) 相同只保留首次（位次靠前者）。
- *  - P5-TITLE（无机构）若与同块同人的「带机构」声明区间重叠（被包含），丢弃 P5 的冗余命中：
- *    例如「王五教授担任浙江大学校长」只产出 王五 / 浙江大学·校长 一条。
  *  - 纯函数、确定性：同 bm 两次调用结果逐字段相同（无随机 id、无时间）。
  */
 export function extractClaims(bm: BookMap): Claim[] {
@@ -278,21 +401,48 @@ export function extractClaims(bm: BookMap): Claim[] {
     if (!block || typeof block.text !== 'string' || block.text.length === 0) continue
     if (block.excluded !== undefined) continue
     const text = block.text
+    const { norm, starts, ends } = nfkcWithMap(text)
     const hits: RawHit[] = []
 
     for (let pi = 0; pi < CLAIM_PATTERNS.length; pi++) {
       const pat = CLAIM_PATTERNS[pi]!
-      for (const m of matchOf(pat.re, text)) {
+      for (const m of matchOf(pat.re, norm)) {
         const g = m.groups ?? {}
-        const person = normalizePerson(g.person)
-        const title = cleanPart(g.title)
-        const org = g.org !== undefined ? cleanPart(g.org) : undefined
-        if (!person || !title) continue
-        if (ORG_SUFFIXES.includes(title)) continue // 防误配：title 不可能等于机构后缀
+        const rawPerson = normalizePerson(g.person)
+        if (!rawPerson) continue
+        let title = cleanPart(g.title)
+        if (!title) continue
+        title = TITLE_BY_LOWER.get(title.toLowerCase()) ?? title
+        const pretitle = g.pretitle !== undefined ? cleanPart(g.pretitle) : undefined
+
+        // 职务前缀回拨：把被人名误吃的职务前缀字还给 title（欧阳明副+教授 → 欧阳明+副教授）
+        let person = rawPerson
+        if (pretitle) {
+          const p0 = TITLE_BY_LOWER.get(pretitle.toLowerCase()) ?? pretitle
+          person = rebalanceTitle(person, p0).person
+        } else {
+          const rb = rebalanceTitle(person, title)
+          person = rb.person
+          title = rb.title
+        }
+        if (!isPlausiblePerson(person)) continue
+
+        let org = g.org !== undefined ? stripConnectors(cleanPart(g.org)) : undefined
+        if (org !== undefined && (org.length < 2 || ORG_SUFFIXES.includes(org) || !ORG_SUFFIXES.some((suf) => org!.endsWith(suf)))) {
+          org = undefined
+        }
+        // 防误配：title 不可能等于机构后缀
+        if (ORG_SUFFIXES.includes(title)) continue
+
+        const ns = m.index
+        const ne = m.index + m[0].length
+        const charStart = starts[ns]!
+        const charEnd = ends[ne - 1]!
+
         hits.push({
           patternId: pat.id,
-          start: m.index,
-          end: m.index + m[0].length,
+          start: charStart,
+          end: charEnd,
           person,
           ...(org ? { org } : {}),
           title,
@@ -341,7 +491,9 @@ export function extractClaims(bm: BookMap): Claim[] {
  *  - 原地追加到 claims 并返回同一个数组引用。
  *  - 去重键 = blockId + person + position（归一后）；已存在（含规则抽出的）则丢弃，规则优先。
  *  - 缺 person / position / blockId 或区间非法的 suspect 直接丢弃（LLM 输出防御，不抛错）。
- *  - 若 suspect 未给 charStart/charEnd，则退回在 bm 块文本里回定位 asOfQuote/quote（给了 bm 才做）；找不到即丢。
+ *  - 偏移只给一半（有 charStart 无 charEnd 或反之）→ 显式拒绝，不静默走回定位。
+ *  - 无偏移 → 只有在给了 bm 且能在块文本里回定位 asOfQuote/quote 时才接受。
+ *  - 无 bm（拿不到块原文）且给不出非空 asOfQuote/quote → 丢弃（绝不产出 asOfQuote 为空的 Claim）。
  *  - claimId 仍由内容哈希生成：`clm-${hash8}`（blockId|person|position）。
  */
 export function addClaimsFromLlm(claims: Claim[], suspects: ClaimSuspect[] | null | undefined, bm?: BookMap): Claim[] {
@@ -367,24 +519,38 @@ export function addClaimsFromLlm(claims: Claim[], suspects: ClaimSuspect[] | nul
     const blockId = typeof s.blockId === 'string' ? s.blockId.trim() : ''
     if (!blockId) continue
 
+    const quoteIn = typeof s.asOfQuote === 'string' && s.asOfQuote.length > 0 ? s.asOfQuote : typeof s.quote === 'string' ? s.quote : ''
+    const text = blockById.get(blockId)
+    const hasS = s.charStart !== undefined && s.charStart !== null
+    const hasE = s.charEnd !== undefined && s.charEnd !== null
+    if (hasS !== hasE) continue // 只给一半偏移 → 显式拒绝
+
     let charStart: number
     let charEnd: number
-    if (Number.isInteger(s.charStart) && Number.isInteger(s.charEnd)) {
+    let asOfQuote: string
+    if (hasS && hasE) {
+      if (!Number.isInteger(s.charStart) || !Number.isInteger(s.charEnd)) continue
       charStart = s.charStart as number
       charEnd = s.charEnd as number
+      if (charStart < 0 || charEnd <= charStart || charEnd - charStart > MAX_CLAIM_QUOTE) continue
+      if (text !== undefined) {
+        if (charEnd > text.length) continue
+        asOfQuote = text.slice(charStart, charEnd)
+      } else {
+        asOfQuote = quoteIn
+      }
     } else {
-      const quote = typeof s.asOfQuote === 'string' && s.asOfQuote.length > 0 ? s.asOfQuote : typeof s.quote === 'string' ? s.quote : ''
-      const text = blockById.get(blockId)
-      if (!quote || text === undefined) continue
-      const at = text.indexOf(quote)
+      // 无偏移：必须给 bm + quote，在块文本里回定位
+      if (text === undefined) continue
+      if (!quoteIn) continue
+      if (quoteIn.length > MAX_CLAIM_QUOTE) continue
+      const at = text.indexOf(quoteIn)
       if (at < 0) continue
       charStart = at
-      charEnd = at + quote.length
+      charEnd = at + quoteIn.length
+      asOfQuote = quoteIn
     }
-    const text = blockById.get(blockId)
-    if (text !== undefined && (charStart < 0 || charEnd > text.length || charEnd <= charStart)) continue
-    if (charStart < 0 || charEnd <= charStart) continue
-    if (charEnd - charStart > MAX_CLAIM_QUOTE) continue // 职务声明引文不会超过 200 字（无 bm 时的防御性上限）
+    if (!asOfQuote) continue // 绝不产出空 asOfQuote
 
     const key = `${blockId}|${person}|${position}`
     if (seen.has(key)) continue
@@ -397,7 +563,7 @@ export function addClaimsFromLlm(claims: Claim[], suspects: ClaimSuspect[] | nul
       position,
       ...(split.org ? { org: split.org } : {}),
       title: split.title,
-      asOfQuote: text !== undefined ? text.slice(charStart, charEnd) : typeof s.asOfQuote === 'string' ? s.asOfQuote : typeof s.quote === 'string' ? s.quote : '',
+      asOfQuote,
       blockId,
       charStart,
       charEnd,
@@ -415,7 +581,11 @@ export function findClaimsByPosition(claims: Claim[], position: string): Claim[]
   return (claims ?? []).filter((c) => normalizePositionText(c.position) === want)
 }
 
-/** 把 Claim[] 转成台账 claims 分册条目（stage 默认 S2），供 appendEntries(ledger, stage, ...) 直接追加。 */
+/**
+ * 把 Claim[] 转成台账 claims 分册条目（stage 默认 S2），供 appendEntries(ledger, stage, ...) 直接追加。
+ * 跨章比对口径：normalized = person（同名键：同一个人），value = position（取值：他声明的职务）。
+ * 这样「同人同职不同措辞」不误报、「同人不同职」能报（见 ledger.crossChapterMismatches）。
+ */
 export function claimsToLedgerEntries(claims: Claim[], stage: 'S2' | 'S4' | 'S5' = 'S2'): LedgerEntryInput[] {
   const out: LedgerEntryInput[] = []
   for (const c of claims ?? []) {
@@ -425,7 +595,8 @@ export function claimsToLedgerEntries(claims: Claim[], stage: 'S2' | 'S4' | 'S5'
       kind: 'mechanical',
       stage,
       text: c.asOfQuote,
-      normalized: `${c.person}|${c.position}`,
+      normalized: c.person,
+      value: c.position,
       blockId: c.blockId,
       charStart: c.charStart,
       charEnd: c.charEnd,
