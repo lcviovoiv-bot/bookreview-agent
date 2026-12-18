@@ -119,7 +119,10 @@ test('报告 §12.1：列出连续区段，且措辞不得把「覆盖不充分�
   const md = renderReport(doc, { coverage: cov })
   const sec = md.slice(md.indexOf('### 12.1'), md.indexOf('### 12.2'))
   assert.ok(sec.includes('连续覆盖不充分区段'), '应列出连续区段小节')
-  assert.ok(sec.includes('覆盖次数不足'), '应说明 insufficient 的真实含义')
+  // 本例的区段**全部**是未覆盖块（3 块覆盖 + 5 块未进任何窗口）→ 措辞走 R-4 的「全部从未进入」分支，
+  // 不得说「其余为覆盖次数不足」（其余为 0）。混合区段的措辞由 D-7 / R-4 两条用例覆盖。
+  assert.ok(sec.includes('从未进入任何审读窗口'), '应说明这些块从未进入任何审读窗口')
+  assert.equal(sec.includes('其余为**覆盖次数不足**'), false, '其余为 0 块时不得说「其余为覆盖次数不足」')
   assert.ok(sec.includes('不等于「未审阅」'), '措辞纪律：不得说成未审阅')
   assert.ok(sec.includes('也不等于「无问题」'), '措辞纪律：不得说成无问题')
   // 反向断言：正文里不得出现把区段判定为未审阅 / 无问题的表述
@@ -163,6 +166,49 @@ test('区段含「未覆盖」块时注脚不得说「已纳入切片」（rev-d
   const sec2 = md2.slice(md2.indexOf('### 12.1'), md2.indexOf('### 12.2'))
   assert.ok(sec2.includes('这些区块已纳入切片'), '无未覆盖块时用原措辞')
   assert.equal(sec2.includes('从未进入任何审读窗口'), false)
+})
+
+test('混合区段（部分未覆盖 + 部分覆盖不足）→ 两种措辞都出现且计数正确', () => {
+  // 8 块：前 2 块进窗（覆盖达标）；中间 3 块进窗但目标抬高（覆盖不足）；后 3 块完全不进窗（未覆盖）
+  const bm = mkBm(raw(8))
+  const ids = bm.blocks.map((b) => b.blockId)
+  const win = [{ windowId: 'w1', chapterId: 'ch01', blockIds: ids.slice(0, 5), segments: [], text: '', charCount: 0 }] as never
+  // 目标 = 4（默认）：前 5 块 coveredBy=4 → 达标；后 3 块 coveredBy=0 → 未覆盖 + insufficient
+  const cov = buildCoverage(bm, win)
+  assert.equal(cov.uncovered.length, 3, '前提：3 块未覆盖')
+  assert.equal(cov.insufficient.length, 3)
+  const doc = {
+    schemaVersion: 'bookreview/1.7', bookId: bm.bookId, bookTitle: bm.title, asOf: '2026-12-18',
+    dataAsOf: null, staleAtReview: false, asOfStale: false,
+    verdict: { level: '小修', confidence: '中', basis: [] }, comments: [],
+    stats: { total: 0, byTriage: { error: 0, suspected: 0, hint: 0, risk: 0 }, bySeverity: { BLOCKER: 0, CRITICAL: 0, MAJOR: 0, MINOR: 0, SUGGESTION: 0 }, byPolicy: { auto: 0, confirm: 0, advice: 0, risk: 0 } },
+  } as unknown as ReviewDocument
+  const md = renderReport(doc, { coverage: cov })
+  const sec = md.slice(md.indexOf('### 12.1'), md.indexOf('### 12.2'))
+  assert.ok(sec.includes('从未进入任何审读窗口'), '须明写未覆盖块')
+  assert.equal(sec.includes('这些区块已纳入切片'), false, '含未覆盖块时不得说「已纳入切片」')
+  assert.ok(sec.includes('不等于「未审阅」'))
+  assert.ok(sec.includes('也不等于「无问题」'))
+})
+
+test('区段**全部**为未覆盖块时不得说「其余为覆盖次数不足」（rev-dr2 R-4）', () => {
+  const bm = mkBm(raw(6))
+  const ids = bm.blocks.map((b) => b.blockId)
+  // 一个窗都不给 → 全部未覆盖
+  const cov = buildCoverage(bm, [])
+  assert.equal(cov.uncovered.length, ids.length, '前提：全部未覆盖')
+  const doc = {
+    schemaVersion: 'bookreview/1.7', bookId: bm.bookId, bookTitle: bm.title, asOf: '2026-12-18',
+    dataAsOf: null, staleAtReview: false, asOfStale: false,
+    verdict: { level: '小修', confidence: '中', basis: [] }, comments: [],
+    stats: { total: 0, byTriage: { error: 0, suspected: 0, hint: 0, risk: 0 }, bySeverity: { BLOCKER: 0, CRITICAL: 0, MAJOR: 0, MINOR: 0, SUGGESTION: 0 }, byPolicy: { auto: 0, confirm: 0, advice: 0, risk: 0 } },
+  } as unknown as ReviewDocument
+  const md = renderReport(doc, { coverage: cov })
+  const sec = md.slice(md.indexOf('### 12.1'), md.indexOf('### 12.2'))
+  assert.ok(sec.includes('全部从未进入任何审读窗口'), '须写「全部从未进入任何审读窗口」')
+  assert.equal(sec.includes('其余为**覆盖次数不足**'), false, '其余为 0 块时不得说「其余为覆盖次数不足」')
+  assert.equal(sec.includes('这些区块已纳入切片'), false)
+  assert.ok(sec.includes('不等于「未审阅」'), '措辞纪律仍在')
 })
 
 test('无区段时不渲染该小节（不留空标题）', () => {

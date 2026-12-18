@@ -597,13 +597,15 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   let ledger: LedgerStore = createLedger()
   if (arm === 'B' && !authFailedNow()) {
     let cr: CardsResult
+    // S2 起点快照：中止时按它算真实 HTTP 增量，**不含** S3 PARSE_REF 的调用（那些另计，见 rev-dr2 R-2）
+    const callsBeforeS2 = llm.stats.calls
     try {
       cr = await runCards(llm, bm, { resume: cp })
     } catch (e) {
       // 凭证失效：中止整轮（cards 保持 null → S4/S6 的上下文降级为空），不抛
       if (!isAuthError(e)) throw e
       authAbort('S2')
-      spendReal(0)
+      spendReal(callsBeforeS2)
       cr = { bookCard: { title: bm.title }, chapterCards: {}, ledger: createLedger(), calls: 0, skipped: 0, ran: 0, warnings: [] }
     }
     cards = cr
@@ -746,18 +748,12 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   const unfinishedWindows: string[] = []
   // S4：因触顶未评审的窗口（s4Stopped）与 S6：因触顶未跑的通道，一并披露（§12.3）
   if (s4Stopped || authAborted || (arm === 'B' && used() >= hardCap)) {
-    // 未完成 = 「没有可用结果」的窗口：本次既没跑完、也没有命中检查点。
-    // 不能只看 window-results/ 目录里有没有文件——那可能是**上一次运行**（凭证失效前）留下的，
-    // 会把「本次中途失效的窗口」误判成已完成（rev-dr D-1）。
-    const done = new Set<string>()
-    try {
-      for (const f of readdirSync(p.windowResultsDir)) if (f.endsWith('.json')) done.add(f.slice(0, -5))
-    } catch { /* 目录不存在：全部未跑 */ }
+    // 未完成 = **本次运行**没有评审的窗口：既没跑完、也没有命中检查点（`windowKeysReviewed`）。
+    // 刻意**不**用 `window-results/` 目录兜底——那里可能是**上一次运行**（凭证失效前）留下的，
+    // 会把「本次中途失效的窗口」误判成已完成（rev-dr D-1 / rev-dr2 R-1）。
     for (const win of windows) {
       const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
-      // 命中检查点（本次 skipped）或本次真正跑完（有结果文件）→ 已评审
-      const reviewedNow = windowKeysReviewed.has(key)
-      if (!reviewedNow && !done.has(win.windowId)) unfinishedWindows.push(win.windowId)
+      if (!windowKeysReviewed.has(key)) unfinishedWindows.push(win.windowId)
     }
   }
   if (arm === 'B') {
@@ -985,6 +981,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     fuse: fuseStatus,
     authAborted,
     parseRefCalls,
+    // 真实发出的 HTTP 请求数（`llm.stats.calls`）。各 agent 层上报的 `calls` 是「计划 attempt 数」，
+    // client 内部的透明重试（503 / 429 / 超时）不在其中——两者都记，便于核对（rev-dr2 R-3）。
+    realHttpCalls: llm.stats.calls,
+    realHttpRetries: llm.stats.retries,
     refLlmComparisons,
     unfinishedChannels,
     unfinishedWindows,

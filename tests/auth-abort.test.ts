@@ -15,7 +15,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -180,6 +180,111 @@ test('run-review：S4 窗口**中途**凭证失效 → 不落检查点、该窗�
       const w = JSON.parse(readFileSync(join(out, 'window-results', f), 'utf8')) as { partial?: boolean; candidates?: unknown[] }
       assert.notEqual(w.partial, true, `${f} 续跑后不应仍是 partial`)
     }
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('run-review：同 outDir 不带 --resume 重跑并中途失效 → 未完成统计按**本次**（rev-dr2 R-1）', async () => {
+  const mock = await startMockDsapi({ port: 0, quiet: true } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-auth-rerun-'))
+  const out = join(dir, 'out')
+  try {
+    let n = 0
+    let failAt = Number.MAX_SAFE_INTEGER
+    const mk = (): LlmClient => new LlmClient({
+      baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1,
+      fetchImpl: (async (u: string, init: unknown) => {
+        n += 1
+        if (n > failAt) return reply(401, '{"error":{"message":"unauthorized"}}')
+        return (globalThis.fetch as unknown as (a: string, b: unknown) => Promise<Response>)(u, init)
+      }) as never,
+    })
+    // 第一次：完整跑完（12 窗都有 window-results/*.json）
+    const full = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: out, baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm: mk(),
+    })
+    assert.equal(full.reviewedWindows, full.windows, '第一次应全部评审')
+    assert.equal(readdirSync(join(out, 'window-results')).filter((f) => f.endsWith('.json')).length, full.windows)
+
+    // 第二次：不带 --resume，同 outDir 重跑，第 40 次起 401
+    n = 0
+    failAt = 40
+    const r = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: out, baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm: mk(),
+    })
+    assert.equal(r.authAborted, true)
+    // 关键：未完成统计必须按**本次**（只跑了 2 窗），不得被上次遗留的结果文件骗过
+    assert.equal(r.reviewedWindows, 2, `本次只评审了 2 窗（实际 ${r.reviewedWindows}）`)
+    assert.equal(r.unfinishedWindows?.length, r.windows! - 2, '其余窗口全部记未完成')
+    const md = readFileSync(join(out, 'report.md'), 'utf8')
+    assert.ok(md.includes('凭证失效中止'))
+    assert.ok(!/未完成窗口 \| 无/.test(md), '报告不得说「未完成窗口 无」')
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('run-review：S2 中止时 PARSE_REF 的 HTTP 不进 baseCalls（rev-dr2 R-2）', async () => {
+  const mock = await startMockDsapi({ port: 0, quiet: true } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-auth-r2-'))
+  try {
+    const refs = [1, 2, 3].map((i) => `[${i}] 脏题录${i}[M]. 北京: 出版社, 2021.`).join('\n')
+    const doc = join(dir, 'b.md')
+    writeFileSync(doc, `# 第一章\n\n正文${[1, 2, 3].map((i) => `[${i}]`).join('')}。\n\n## 参考文献\n\n${refs}\n`)
+    let n = 0
+    // S3 PARSE_REF 用掉前 3 次；第 4 次（章卡）起 401 → S2 中止
+    const llm = new LlmClient({
+      baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1,
+      fetchImpl: (async (u: string, init: unknown) => {
+        n += 1
+        if (n > 4) return reply(401, '{"error":{"message":"unauthorized"}}')
+        return (globalThis.fetch as unknown as (a: string, b: unknown) => Promise<Response>)(u, init)
+      }) as never,
+    })
+    const r = await runReview({
+      docPath: doc, outDir: join(dir, 'out'), baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm,
+    })
+    assert.equal(r.authAborted, true)
+    const parseRef = r.parseRefCalls ?? 0
+    assert.ok(parseRef > 0, '前提：跑过 PARSE_REF')
+    assert.equal(r.calls.baseCalls + r.calls.retryCalls, n - parseRef,
+      `baseCalls 不得含 PARSE_REF（真实 HTTP ${n} − parseRefCalls ${parseRef}）`)
+  } finally {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('run-review：audit.json 记真实 HTTP 数（含 client 透明重试；rev-dr2 R-3）', async () => {
+  const mock = await startMockDsapi({ port: 0, quiet: true } as never)
+  const dir = mkdtempSync(join(tmpdir(), 'br-auth-r3-'))
+  try {
+    let n = 0
+    let injected = 0
+    const llm = new LlmClient({
+      baseUrl: mock.baseUrl, model: 'mock', retryDelayMs: 1,
+      fetchImpl: (async (u: string, init: unknown) => {
+        n += 1
+        if (injected < 2 && n % 30 === 0) { injected += 1; return reply(503, '{"error":"x"}') }
+        return (globalThis.fetch as unknown as (a: string, b: unknown) => Promise<Response>)(u, init)
+      }) as never,
+    })
+    const r = await runReview({
+      docPath: 'fixtures/sample-book.md', outDir: join(dir, 'out'), baseUrl: mock.baseUrl, model: 'mock',
+      asOf: '2026-12-18', arm: 'B', llm,
+    })
+    assert.equal(injected, 2, '前提：注入了 2 次 503（client 内部重试成功）')
+    const audit = JSON.parse(readFileSync(join(dir, 'out', 'audit.json'), 'utf8')) as { realHttpCalls?: number; realHttpRetries?: number }
+    assert.equal(audit.realHttpCalls, n, 'audit.json 记真实 HTTP 数（含透明重试）')
+    assert.equal(audit.realHttpRetries, 2, '记真实重试数')
+    // agent 层上报的 calls 仍是「计划 attempt 数」（120），两者都记便于核对
+    assert.equal(r.calls.baseCalls, 120, 'baseCalls 仍是 2N+7W+12 口径')
   } finally {
     await mock.close()
     rmSync(dir, { recursive: true, force: true })

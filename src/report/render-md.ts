@@ -731,8 +731,13 @@ function section12(c: Ctx): string {
         for (let i = a; i <= z; i++) if (uncov.has(ids[i]!)) k += 1
         return n + k
       }, 0)
-      if (segUncovered > 0) {
-        out.push(`> 措辞说明：上表区段共 ${segs.reduce((n, g) => n + g.blockCount, 0)} 块，其中 **${segUncovered} 块从未进入任何审读窗口**（未覆盖），` +
+      const segTotal = segs.reduce((n, g) => n + g.blockCount, 0)
+      if (segUncovered > 0 && segUncovered >= segTotal) {
+        // 区段**全部**是未覆盖块：不能说「其余为覆盖次数不足」（其余为 0）（rev-dr2 R-4）
+        out.push(`> 措辞说明：上表区段共 ${segTotal} 块，**全部从未进入任何审读窗口**（未覆盖）。` +
+          '这**不等于「未审阅」，也不等于「无问题」**——是本次没有切片覆盖到这些区块。若该区段对您重要，建议单独送审。')
+      } else if (segUncovered > 0) {
+        out.push(`> 措辞说明：上表区段共 ${segTotal} 块，其中 **${segUncovered} 块从未进入任何审读窗口**（未覆盖），` +
           '其余为**覆盖次数不足**（每块被覆盖次数低于目标）。两者**都不等于「未审阅」，也不等于「无问题」**——' +
           '前者是本次没有切片覆盖，后者是独立审读路数不够。若该区段对您重要，建议单独送审。')
       } else {
