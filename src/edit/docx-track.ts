@@ -19,6 +19,18 @@
  *  - **未处理区**（方案 §8）：落在已有修订区（w:ins / w:del / w:moveFrom / w:moveTo）、域代码（w:fldSimple /
  *    w:instrText / w:fldChar）的改动**默认跳过**，记 problem 并进 `unprocessed` 清单（不写、不记账）。
  *  - 返回 `appliedIndexes`（实际写入的 changes 下标）：调用方**必须按它逐条记账**，保证账本与成稿一致。
+ *
+ * v2.0 §3.4（炸弹7 完整版）扩展 —— 多部件 DocxLocator + 原生批注写回：
+ *  - `TrackedChange.locator = { partUri, paraIndexInPart, cellRef?, noteId? }`（src/edit/docx-locator.ts）
+ *    优先于 docxParagraph：可定位 word/document.xml 正文 + w:tc 表格单元格 + footnotes / endnotes /
+ *    header* / footer* / comments 诸部件；不传 locator 的老调用方行为与 v1.7 完全一致（只改 document.xml）。
+ *  - 每个部件独立跑同一套多趟切分引擎（runPartPasses）：OMML 整段跳过 / w:fldChar 嵌套栈 / 已有修订区 /
+ *    代理对 / 同段同 run 重试等 Phase 0 保护逐字保留；w:ins / w:del 的 w:id 跨部件统一递增、不撞号。
+ *  - 自检改为**跨部件**：对所有含 w:p 的部件比较 w:p 数与 w:ins/w:del 增量总和。
+ *  - `comments: ReviewCommentInput[]` → 写 word/comments.xml（w:comment，按 author 分初审/复审/终审多 w:author），
+ *    在锚点段插入 w:commentRangeStart / w:commentRangeEnd / w:commentReference，并补 [Content_Types] Override
+ *    与 word/_rels/document.xml.rels 关系；与修订痕迹同存一份 .docx（单文件合成导出）。
+ *  - `reviewCommentsToDocxComments(review, …)` 把 review.json 批注映射为 ReviewCommentInput（三审作者默认映射）。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -26,6 +38,26 @@ import { BrError } from '../util/errors.ts'
 import { zipRead, zipWrite } from '../util/zip.ts'
 import { decodeXmlEntities } from '../doc/xml.ts'
 import type { BookMap } from '../contracts.ts'
+import type { ReviewDocument } from '../contracts.ts'
+import { buildDocxIndex, locatorKey, type DocxLocatorRef, type LocatedParagraph } from './docx-locator.ts'
+
+/** v2.0 §3.4：多部件定位（正文 / 表格单元格 / 脚注尾注 / 页眉页脚 / 批注）。 */
+export interface DocxChangeLocator extends DocxLocatorRef {}
+
+export interface ReviewCommentInput {
+  /** 稳定批注 id（ review.json 的 commentId），用于 w:id 与锚点配对 */
+  id: string
+  /** w:author（初审 / 复审 / 终审 / bookreview 等） */
+  author: string
+  /** 批注正文（写到 word/comments.xml 的 w:t） */
+  text: string
+  /** 可选：批注日期（ISO），缺省用导出时刻 */
+  date?: string
+  /** 批注锚点（段落定位 + 块内字符区间）；没有锚点则只写 comments 部件不插引用 */
+  anchor?: DocxLocatorRef & { charStart: number; charEnd: number }
+  /** 批注首字母缩写（w:initials），缺省取 author 首字符 */
+  initials?: string
+}
 
 export interface TrackedChange {
   commentId?: string
@@ -35,6 +67,12 @@ export interface TrackedChange {
   old: string
   new: string
   docxParagraph?: number
+  /**
+   * v2.0 §3.4 多部件定位坐标（优先于 docxParagraph）：
+   * `{ partUri, paraIndexInPart, cellRef?, noteId? }`。
+   * partUri ∈ word/document.xml | word/footnotes.xml | word/endnotes.xml | word/header*.xml | word/footer*.xml | word/comments.xml。
+   */
+  locator?: DocxLocatorRef
 }
 
 export interface TrackedExportResult {
@@ -51,6 +89,10 @@ export interface TrackedExportResult {
    * 成稿里不存在的改动（rev-b5fc D1）。缺省（老调用方未读）时退化为 `applied` 计数。
    */
   appliedIndexes?: number[]
+  /** v2.0 §3.4：各部件实际被改动的段落定位（审计：多部件覆盖证据） */
+  touchedParts?: { partUri: string; count: number }[]
+  /** v2.0 §3.4：原生 word/comments.xml 写入结果 */
+  comments?: { written: number; byAuthor: Record<string, number>; anchored: number }
 }
 
 const AUTHOR = 'bookreview'
@@ -361,69 +403,78 @@ function maxRevisionId(xml: string): number {
   return max
 }
 
-export function exportTrackedDocx(input: {
-  sourcePath: string
-  outPath: string
-  changes: TrackedChange[]
-  bm?: BookMap
-}): TrackedExportResult {
-  const src = resolve(input.sourcePath)
-  const out = resolve(input.outPath)
-  if (src === out) throw new BrError('EDIT_OVERWRITE', `拒绝覆盖原稿：${input.sourcePath}`)
-  const problems: string[] = []
-  let buf: Buffer
-  try { buf = readFileSync(src) } catch (e) {
-    throw new BrError('EDIT_SOURCE_MISSING', `读不到原稿：${input.sourcePath}`, e)
-  }
-  const entries = zipRead(buf)
-  const docEntry = entries.find(e => e.name === DOC_PART)
-  if (!docEntry) throw new BrError('EDIT_INVALID_DOCX', `包内缺少 ${DOC_PART}：${input.sourcePath}`)
-  const xml0 = docEntry.data.toString('utf8')
-  const paras0 = collectParagraphs(xml0, scanElements(xml0))
-
-  const blockPara = new Map<string, number>()
-  for (const b of input.bm?.blocks ?? []) if (typeof b.docxParagraph === 'number') blockPara.set(b.blockId, b.docxParagraph)
-
-  // 段落索引只解析一次（w:p 的数量与顺序在各趟之间不变）
-  interface Work { c: TrackedChange; i: number; pi: number; delta: number }
-  let pending: Work[] = []
-  const unprocessed: { index: number; blockId: string; reason: string }[] = []
-  input.changes.forEach((c, i) => {
-    const pi = c.docxParagraph ?? blockPara.get(c.blockId)
-    if (pi === undefined || !Number.isInteger(pi) || pi < 0 || pi >= paras0.length) {
-      problems.push(`${label(c, i)}：无法定位段落（docxParagraph 缺失或越界）`)
-      return
+/**
+ * 把 review.json 的批注（C 类 authorNote / risk 待核项）转换为原生 OOXML 批注输入。
+ *
+ * - `authorOf` 决定 w:author：可映射三审角色（初审 / 复审 / 终审）；缺省 `lane==='review'` → '复审'，
+ *   `triage==='risk'` → '终审'，其余 → '初审'（与 compliance 模块的 review_1/2/3 标签语义一致）。
+ * - `locators` 是与 `review.comments` 对应 BookMap 块顺序的定位数组（由 parseDocxLocators 生成）。
+ *   也可用 `blockLocator` 回调按 blockId 直接取（推荐：避免数组对位误差）。
+ * - 无定位的批注仍写入 comments.xml（不带锚点），不会丢条目。
+ */
+export function reviewCommentsToDocxComments(
+  review: ReviewDocument,
+  opts: {
+    locators?: (DocxLocatorRef | undefined)[]
+    blockLocator?: (blockId: string) => DocxLocatorRef | undefined
+    authorOf?: (c: ReviewDocument['comments'][number]) => string
+    date?: string
+  } = {},
+): ReviewCommentInput[] {
+  return review.comments.map((c, i) => {
+    const work = c.location.work ?? c.location.book
+    const author = opts.authorOf?.(c) ?? (c.triage === 'risk' ? '终审' : c.lane === 'review' ? '复审' : '初审')
+    const loc = opts.blockLocator?.(work.blockId) ?? opts.locators?.[i]
+    const anchor: ReviewCommentInput['anchor'] = loc ? {
+      partUri: loc.partUri,
+      paraIndexInPart: loc.paraIndexInPart,
+      ...(loc.cellRef ? { cellRef: loc.cellRef } : {}),
+      ...(loc.noteId !== undefined ? { noteId: loc.noteId } : {}),
+      charStart: work.charStart,
+      charEnd: Math.max(work.charEnd, work.charStart + 1),
+    } : undefined
+    const textParts = [c.summary, c.advice ?? (c.suggestedEdit?.note ?? ''), c.bodyMarkdown]
+      .map(x => (x ?? '').trim()).filter(Boolean)
+    return {
+      id: c.commentId,
+      author,
+      text: textParts.join('：').slice(0, 400),
+      ...(opts.date ? { date: opts.date } : {}),
+      ...(anchor ? { anchor } : {}),
     }
-    // 段落文本为空：该 w:p 是**文本框宿主段**（w:txbxContent 的内容另成块，宿主段自身无 w:t）
-    // 或空段。方案 §8「写回约束」要求文本框**默认跳过并列入「未处理区」清单**——
-    // 此前只记 problems、没进 unprocessed，调用方无法把它与「真正的失败」区分开。
-    if (paras0[pi]!.text.length === 0) {
-      unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框宿主段 / 空段（无可写文本）' })
-      return
-    }
-    // 文本框**内层段落**（w:txbxContent 里的 w:p）：方案 §8 要求跳过并列入未处理区
-    if (paras0[pi]!.inTextbox) {
-      unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框（w:txbxContent 内层段落）' })
-      return
-    }
-    pending.push({ c, i, pi, delta: 0 })
   })
+}
 
-  let curXml = xml0
-  let nextId = maxRevisionId(xml0) + 1
-  const date = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+// ------------------------------------------------------------------ 主入口（v2.0 §3.4 多部件）
+
+// ------------------------------------------------------------------ 多部件写回引擎（v2.0 §3.4）
+
+/** 一个部件的一趟计划结果。 */
+interface Work { c: TrackedChange; i: number; pi: number; delta: number }
+
+interface PartRunOpts {
+  partUri: string
+  xml: string
+  paras: Para[]
+  pending: Work[]
+  nextId: number
+  date: string
+  problems: string[]
+  unprocessed: { index: number; blockId: string; reason: string }[]
+  appliedIdx: number[]
+  appliedEditsFor: (pi: number) => { pi: number; cs: number; ce: number; delta: number }[]
+  recordEdit: (e: { pi: number; cs: number; ce: number; delta: number; partUri: string }) => void
+  onApplied: (w: Work) => void
+}
+
+/** 在单个部件 XML 上执行「同一段同 run 多改动」多趟切分（Phase 0 保护逻辑原样保留）。 */
+function runPartPasses(o: PartRunOpts): { xml: string; applied: number; ins: number; del: number } {
+  let curXml = o.xml
+  let pending = o.pending
   let applied = 0
   let expIns = 0
   let expDel = 0
-  const appliedIdx: number[] = []
-
-  /** 已应用编辑（原始偏移 + 长度差），用于给被推迟的改动重算偏移 */
-  const appliedEdits: { pi: number; cs: number; ce: number; delta: number }[] = []
-
-  // 同段同 run 的多条改动不能在同一趟里切分（span 会重叠）：先应用不冲突的，其余在**更新后的 XML** 上重试。
-  // 每趟至少应用 1 条；没有任何进展就停（剩余记 problem）。趟数上限 = 条目数 + 2（每趟至少消化 1 条），
-  // 不用固定常量——否则同一段同一 run 内超过该常量的命中会被静默截断（rev-b5fd 缺陷 2）。
-  const MAX_PASSES = input.changes.length + 2
+  const MAX_PASSES = pending.length + 2
   for (let pass = 0; pass < MAX_PASSES && pending.length > 0; pass++) {
     const els = scanElements(curXml)
     const paras = collectParagraphs(curXml, els)
@@ -443,7 +494,7 @@ export function exportTrackedDocx(input: {
       const list = byPara.get(pi)!
       if (!para) {
         for (const w of list) {
-          if (lastPass) problems.push(`${label(w.c, w.i)}：无法定位段落（docxParagraph 缺失或越界）`)
+          if (lastPass) o.problems.push(`${label(w.c, w.i)}：无法定位段落（docxParagraph 缺失或越界）`)
           else next.push(w)
         }
         continue
@@ -454,9 +505,12 @@ export function exportTrackedDocx(input: {
       let prevEnd = -1
       for (const w of list) {
         const c = w.c
-        const cs = c.charStart + w.delta
-        const ce = c.charEnd + w.delta
-        const bad = (why: string): void => { problems.push(`${label(c, w.i)} 段${pi}：${why}`) }
+        // 段内偏移：locator 若显式给了 charStart/charEnd（表格块 → 单元格段内偏移），以它为准
+        const baseS = typeof c.locator?.charStart === 'number' ? c.locator.charStart : c.charStart
+        const baseE = typeof c.locator?.charEnd === 'number' ? c.locator.charEnd : c.charEnd
+        const cs = baseS + w.delta
+        const ce = baseE + w.delta
+        const bad = (why: string): void => { o.problems.push(`${label(c, w.i)} 段${pi}：${why}`) }
         const defer = (): void => { next.push(w) }
         if (!Number.isInteger(cs) || !Number.isInteger(ce) || cs < 0 || ce < cs) { bad('偏移非法'); continue }
         let a = cs
@@ -466,15 +520,12 @@ export function exportTrackedDocx(input: {
           if (lead > 0 && para.text.slice(a + lead, b + lead) === c.old) { a += lead; b += lead }
           else if (para.hasDeletion) {
             // 该段含他人已删除的修订（w:del 内的 w:delText 不进段落文本）：old 永远匹配不上。
-            // 归「未处理区」而非 problems（方案 §8；rev-b4-recheck3 缺陷 3）——
-            // 否则一份含他人删除修订的原稿会让整批导出 ok:false，而它其实是可预期的跳过。
-            unprocessed.push({ index: w.i, blockId: c.blockId, reason: '已有删除修订区（w:del 内的 w:delText 不进段落文本）' })
+            // 归「未处理区」而非 problems（方案 §8；rev-b4-recheck3 缺陷 3）。
+            o.unprocessed.push({ index: w.i, blockId: c.blockId, reason: '已有删除修订区（w:del 内的 w:delText 不进段落文本）' })
             continue
           } else { bad(`old 与段落文本不匹配（期望 "${c.old}"，实际 "${para.text.slice(a, b)}"）`); continue }
         }
         // 可恢复冲突（同段重叠 / 同一 run）：本趟让给已规划的改动，下一趟在切分后的 XML 上重试。
-        // 纯插入（a === b）按「点」判触碰：落在某 run 的边界上也算触碰该 run —— 否则两条改动会各自
-        // 产出覆盖同一个 run 的 span，拼接时抛 EDIT_INTERNAL（整批导出失败；rev-b5fd 缺陷 3）。
         if (a < prevEnd) { if (lastPass) bad('与同段前一条改动重叠'); else defer(); continue }
         const touches = (s: Seg): boolean => (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a)
         if (para.segs.some(s => claimed.has(s.rIdx) && touches(s))) {
@@ -483,25 +534,20 @@ export function exportTrackedDocx(input: {
           continue
         }
         // 未处理区（方案 §8）：已有修订区 / 域代码 / 公式 / 文本框里的文本不得再写。
-        // 含 OMML 公式的整段一律跳过（即使改动落在普通 w:t 上），杜绝公式内部交叉嵌套；
-        // 复杂域按 w:fldChar 嵌套栈逐段判定，begin 前 / end 后的普通文字仍可正常改。
-        // 跳过并列入 unprocessed，账本不记。
+        // 含 OMML 公式的整段一律跳过（即使改动落在普通 w:t 上）；复杂域按 w:fldChar 嵌套栈逐段判定。
         const protHit = para.segs.find((s) => s.protected && (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a))
         const fieldTouched = para.segs.some((s) => s.why.includes('fldChar') && (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a))
         const fieldAll = fieldCoversParagraph(para)
         if (para.hasFormula || fieldAll || fieldTouched || protHit !== undefined) {
-          // **默认跳过不算失败**：只进 unprocessed 清单（调用方按未处理区披露、计入 skipped），不进 problems，
-          // 否则一份含他人修订或域代码的原稿会让整批导出 ok:false。
           const reason = para.hasFormula ? 'OMML 公式（m:oMath / m:oMathPara）'
             : fieldAll ? '域代码（w:instrText / w:fldChar）'
               : protHit!.why.includes('fldSimple') ? '域代码（w:fldSimple）'
                 : protHit!.why.includes('fldChar') ? '复杂域（w:fldChar begin…end）'
                   : protHit ? `已有修订区 / 域代码容器（${protHit.why}）` : '域代码（w:instrText / w:fldChar）'
-          unprocessed.push({ index: w.i, blockId: c.blockId, reason })
+          o.unprocessed.push({ index: w.i, blockId: c.blockId, reason })
           continue
         }
-        // 代理对保护（rev-b5fd 缺陷 4）：区间边界落在高低代理之间 → 切出的 XML 会含孤立代理（写盘变 U+FFFD）。
-        // 宁可不改：记 problem 并跳过（账本不记，成稿保持原样）。
+        // 代理对保护（rev-b5fd 缺陷 4）
         const splitsPair = (pos: number): boolean => {
           if (pos <= 0 || pos >= para.text.length) return false
           const prev = para.text.charCodeAt(pos - 1)
@@ -509,16 +555,17 @@ export function exportTrackedDocx(input: {
           return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
         }
         if (splitsPair(a) || splitsPair(b)) { bad('改动区间劈开代理对（会造成乱码），跳过'); continue }
-        const plan = planChange(curXml, els, para, a, b, c.new, nextId, date)
+        const plan = planChange(curXml, els, para, a, b, c.new, o.nextId, o.date)
         if (plan.error) { if (lastPass) bad(plan.error); else defer(); continue }
         for (const r of plan.runs) claimed.add(r)
         spans.push(...plan.spans)
-        nextId += 2
+        o.nextId += 2
         applied++
         expIns += plan.ins
         expDel += plan.del
-        appliedIdx.push(w.i)
-        appliedEdits.push({ pi, cs: c.charStart, ce: c.charEnd, delta: c.new.length - c.old.length })
+        o.appliedIdx.push(w.i)
+        o.onApplied(w)
+        o.recordEdit({ pi, cs: c.charStart, ce: c.charEnd, delta: c.new.length - c.old.length, partUri: o.partUri })
         prevEnd = b
         progressed = true
       }
@@ -536,46 +583,365 @@ export function exportTrackedDocx(input: {
     curXml = outXml
 
     if (!progressed) {
-      for (const w of next) problems.push(`${label(w.c, w.i)} 段${w.pi}：与同段前一条改动冲突（无法安全切分）`)
+      for (const w of next) o.problems.push(`${label(w.c, w.i)} 段${w.pi}：与同段前一条改动冲突（无法安全切分）`)
       pending = []
       break
     }
     // 被推迟的改动：按「同段中原始 ce ≤ 本条 cs 的已应用编辑」累计长度差
     for (const w of next) {
       let d = 0
-      for (const e of appliedEdits) if (e.pi === w.pi && e.ce <= w.c.charStart) d += e.delta
+      for (const e of o.appliedEditsFor(w.pi)) if (e.ce <= w.c.charStart) d += e.delta
       w.delta = d
     }
     pending = next
   }
   if (pending.length > 0) {
-    for (const w of pending) problems.push(`${label(w.c, w.i)} 段${w.pi}：与同段前一条改动冲突（超过 ${MAX_PASSES} 趟仍无法安全切分）`)
+    for (const w of pending) o.problems.push(`${label(w.c, w.i)} 段${w.pi}：与同段前一条改动冲突（超过 ${MAX_PASSES} 趟仍无法安全切分）`)
+  }
+  return { xml: curXml, applied, ins: expIns, del: expDel }
+}
+
+/** 可写的全部部件名（含是否存在）。 */
+function partNames(entries: { name: string }[]): string[] {
+  return entries
+    .map(e => e.name)
+    .filter(n => /^word\/(document|footnotes|endnotes|comments|header\d*|footer\d*)\.xml$/i.test(n))
+}
+
+export function exportTrackedDocx(input: {
+  sourcePath: string
+  outPath: string
+  changes: TrackedChange[]
+  bm?: BookMap
+  /** v2.0 §3.4：原生 word/comments.xml 批注（多 w:author） */
+  comments?: ReviewCommentInput[]
+}): TrackedExportResult {
+  const src = resolve(input.sourcePath)
+  const out = resolve(input.outPath)
+  if (src === out) throw new BrError('EDIT_OVERWRITE', `拒绝覆盖原稿：${input.sourcePath}`)
+  const problems: string[] = []
+  let buf: Buffer
+  try { buf = readFileSync(src) } catch (e) {
+    throw new BrError('EDIT_SOURCE_MISSING', `读不到原稿：${input.sourcePath}`, e)
+  }
+  const entries = zipRead(buf)
+  const docEntry = entries.find(e => e.name === DOC_PART)
+  if (!docEntry) throw new BrError('EDIT_INVALID_DOCX', `包内缺少 ${DOC_PART}：${input.sourcePath}`)
+  const xmlByName = new Map<string, string>()
+  for (const e of entries) xmlByName.set(e.name, e.data.toString('utf8'))
+  const xml0 = docEntry.data.toString('utf8')
+
+  // 多部件段落索引（v2.0 §3.4）：partUri → 文档序 w:p 列表
+  const idx = buildDocxIndex(src)
+  const parasByPart = new Map<string, Para[]>()
+  for (const name of partNames(entries)) {
+    const x = xmlByName.get(name)
+    if (x !== undefined) parasByPart.set(name, collectParagraphs(x, scanElements(x)))
+  }
+  const paras0 = parasByPart.get(DOC_PART) ?? collectParagraphs(xml0, scanElements(xml0))
+
+  // 定位：优先 change.locator（多部件），否则 change.docxParagraph（document.xml），否则 BookMap 块 docxParagraph
+  const blockPara = new Map<string, number>()
+  for (const b of input.bm?.blocks ?? []) if (typeof b.docxParagraph === 'number') blockPara.set(b.blockId, b.docxParagraph)
+
+  interface Resolved { partUri: string; pi: number; para: Para }
+  const resolved = new Map<number, Resolved>()
+  const pendingByPart = new Map<string, Work[]>()
+  const unprocessed: { index: number; blockId: string; reason: string }[] = []
+  input.changes.forEach((c, i) => {
+    let partUri = DOC_PART
+    let pi: number | undefined
+    if (c.locator && typeof c.locator.partUri === 'string') {
+      partUri = c.locator.partUri
+      pi = c.locator.paraIndexInPart
+    } else {
+      pi = c.docxParagraph ?? blockPara.get(c.blockId)
+    }
+    const paras = parasByPart.get(partUri)
+    if (paras === undefined) {
+      problems.push(`${label(c, i)}：无法定位段落（部件不存在：${partUri}）`)
+      return
+    }
+    if (pi === undefined || !Number.isInteger(pi) || pi < 0 || pi >= paras.length) {
+      problems.push(`${label(c, i)}：无法定位段落（docxParagraph 缺失或越界）`)
+      return
+    }
+    const para = paras[pi]!
+    // 空段 / 文本框宿主段
+    if (para.text.length === 0) {
+      unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框宿主段 / 空段（无可写文本）' })
+      return
+    }
+    if (para.inTextbox) {
+      unprocessed.push({ index: i, blockId: c.blockId, reason: '文本框（w:txbxContent 内层段落）' })
+      return
+    }
+    // 脚注引用标记 <w:footnoteRef/> / <w:endnoteRef/> 所在 run 不参与文本偏移（不产生 w:t），无需额外处理
+    resolved.set(i, { partUri, pi, para })
+    const list = pendingByPart.get(partUri)
+    const w: Work = { c, i, pi, delta: 0 }
+    if (list) list.push(w)
+    else pendingByPart.set(partUri, [w])
+  })
+
+  const date = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  let applied = 0
+  let expIns = 0
+  let expDel = 0
+  const appliedIdx: number[] = []
+  const touchedPartsCount = new Map<string, number>()
+
+  // 全局统一递增 w:id：跨部件不重复（document → footnotes → endnotes → header* → footer* → comments）
+  let nextId = 0
+  for (const name of partNames(entries)) {
+    const x = xmlByName.get(name)
+    if (x !== undefined) nextId = Math.max(nextId, maxRevisionId(x))
+  }
+  nextId += 1
+
+  const outXmlByName = new Map<string, string>(xmlByName)
+  const appliedEditsByPart = new Map<string, { pi: number; cs: number; ce: number; delta: number }[]>()
+
+  for (const partUri of partNames(entries)) {
+    const list = pendingByPart.get(partUri)
+    const xmlStart = outXmlByName.get(partUri)
+    if (!list || list.length === 0 || xmlStart === undefined) continue
+    const editsForPart = appliedEditsByPart.get(partUri) ?? []
+    appliedEditsByPart.set(partUri, editsForPart)
+    const r = runPartPasses({
+      partUri,
+      xml: xmlStart,
+      paras: parasByPart.get(partUri) ?? [],
+      pending: list,
+      nextId,
+      date,
+      problems,
+      unprocessed,
+      appliedIdx,
+      appliedEditsFor: (pi: number) => editsForPart.filter(e => e.pi === pi),
+      recordEdit: (e) => { editsForPart.push(e) },
+      onApplied: () => {
+        applied++
+        touchedPartsCount.set(partUri, (touchedPartsCount.get(partUri) ?? 0) + 1)
+      },
+    })
+    nextId += r.applied * 2
+    expIns += r.ins
+    expDel += r.del
+    if (r.xml !== xmlStart) outXmlByName.set(partUri, r.xml)
+  }
+  // 把 nextId 推进到各部件实际用过的最大 id，防止后续 comments 撞号
+  for (const x of outXmlByName.values()) nextId = Math.max(nextId, maxRevisionId(x) + 1)
+
+  // ---- 原生 word/comments.xml 批注写回（v2.0 §3.4）
+  let commentsResult: TrackedExportResult['comments']
+  if (input.comments && input.comments.length > 0) {
+    const cr = writeNativeComments({
+      entries,
+      outXmlByName,
+      comments: input.comments,
+      date,
+      nextId,
+      problems,
+    })
+    commentsResult = cr
   }
 
   mkdirSync(dirname(out), { recursive: true })
-  writeFileSync(out, zipWrite(entries.map(e => ({
+  // 写出：原有成员按 outXmlByName 覆盖；新增成员（word/comments.xml）追加在末尾，保持原条目顺序
+  const originalNames = new Set(entries.map(e => e.name))
+  const zipEntries: { name: string; data: Buffer; method: 'deflate' }[] = entries.map(e => ({
     name: e.name,
-    data: e.name === DOC_PART ? Buffer.from(curXml, 'utf8') : e.data,
+    data: outXmlByName.has(e.name) ? Buffer.from(outXmlByName.get(e.name)!, 'utf8') : e.data,
     method: 'deflate' as const,
-  }))))
+  }))
+  for (const [name, xml] of outXmlByName) {
+    if (!originalNames.has(name)) zipEntries.push({ name, data: Buffer.from(xml, 'utf8'), method: 'deflate' })
+  }
+  writeFileSync(out, zipWrite(zipEntries))
 
-  // ---- 自检：重读产物
+  // ---- 自检：重读产物（跨部件统计 ins/del 增量 + 每部件 w:p 数不变）
   try {
-    const part = zipRead(readFileSync(out)).find(e => e.name === DOC_PART)
-    if (!part) throw new Error(`${DOC_PART} 缺失`)
-    const doc = part.data.toString('utf8')
-    const insDelta = countOf(doc, '<w:ins ') - countOf(xml0, '<w:ins ')
-    const delDelta = countOf(doc, '<w:del ') - countOf(xml0, '<w:del ')
+    const after = zipRead(readFileSync(out))
+    let insDelta = 0
+    let delDelta = 0
+    for (const e of entries) {
+      const x0 = xmlByName.get(e.name)
+      if (x0 === undefined) continue
+      const x1 = after.find(a => a.name === e.name)?.data.toString('utf8')
+      if (x1 === undefined) throw new Error(`${e.name} 缺失`)
+      insDelta += countOf(x1, '<w:ins ') - countOf(x0, '<w:ins ')
+      delDelta += countOf(x1, '<w:del ') - countOf(x0, '<w:del ')
+      if (countParagraphTags(x0) !== countParagraphTags(x1)) {
+        problems.push(`自检失败：${e.name} w:p 数 ${countParagraphTags(x0)} → ${countParagraphTags(x1)}`)
+      }
+    }
     if (insDelta !== expIns) problems.push(`自检失败：w:ins 增量 ${insDelta} ≠ 预期 ${expIns}`)
     if (delDelta !== expDel) problems.push(`自检失败：w:del 增量 ${delDelta} ≠ 预期 ${expDel}`)
-    const pBefore = countParagraphTags(xml0)
-    const pAfter = countParagraphTags(doc)
-    if (pBefore !== pAfter) problems.push(`自检失败：w:p 数 ${pBefore} → ${pAfter}`)
   } catch (e) {
     problems.push(`自检失败：${e instanceof Error ? e.message : String(e)}`)
   }
 
-  return { ok: problems.length === 0, applied, problems, unprocessed, appliedIndexes: appliedIdx.slice().sort((a, b) => a - b) }
+  const result: TrackedExportResult = {
+    ok: problems.length === 0,
+    applied,
+    problems,
+    unprocessed,
+    appliedIndexes: appliedIdx.slice().sort((a, b) => a - b),
+  }
+  if (touchedPartsCount.size > 0) {
+    result.touchedParts = [...touchedPartsCount.entries()].map(([partUri, count]) => ({ partUri, count }))
+  }
+  if (commentsResult) result.comments = commentsResult
+  return result
+}
+
+
+
+// ------------------------------------------------------------------ 原生 word/comments.xml 批注（v2.0 §3.4）
+
+const W_NS_URI = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+const COMMENTS_CT = 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml'
+const COMMENTS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments'
+const PARAS_WITH_CMT = 'word/paras-comments'
+const COMMENTS_PART = 'word/comments.xml'
+const DOC_RELS = 'word/_rels/document.xml.rels'
+const CT_PART = '[Content_Types].xml'
+
+/**
+ * 把批注写进 word/comments.xml，并在锚点段落里插入 commentRangeStart / commentRangeEnd / commentReference。
+ *
+ * 结构（与 Word 生成的 OOXML 一致）：
+ *   <w:comment w:id="N" w:author="初审" w:date="…" w:initials="初">
+ *     <w:p><w:r><w:t>批注正文</w:t></w:r></w:p>
+ *   </w:comment>
+ * 锚点（在锚点所在 w:p 内、被锚定文本的 run 边界处）：
+ *   <w:commentRangeStart w:id="N"/><w:commentRangeEnd w:id="N"/>
+ *   <w:r><w:commentReference w:id="N"/></w:r>
+ * 锚点段落若不存在或不匹配则只写 comments 部件，不插锚点内容（计入 unanchored）。
+ */
+function writeNativeComments(o: {
+  entries: { name: string; data: Buffer }[]
+  outXmlByName: Map<string, string>
+  comments: ReviewCommentInput[]
+  date: string
+  nextId: number
+  problems: string[]
+}): { written: number; byAuthor: Record<string, number>; anchored: number } {
+  const byAuthor: Record<string, number> = {}
+  const newComments: { id: number; c: ReviewCommentInput; xml: string }[] = []
+  const usedIds = new Set<number>()
+  // 已存在的 comments.xml 里占用的 id 也要避开
+  const existing = o.outXmlByName.get(COMMENTS_PART)
+  if (existing) {
+    const re = /<w:comment\b[^>]*\bw:id="(\d+)"/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(existing)) !== null) usedIds.add(Number(m[1]))
+  }
+  let nextId = o.nextId
+  for (let i = 0; i < o.comments.length; i++) {
+    const c = o.comments[i]!
+    const text = (c.text ?? '').trim()
+    if (!text) { o.problems.push(`批注 ${c.id}：正文为空，跳过`); continue }
+    if (!c.author || !c.author.trim()) { o.problems.push(`批注 ${c.id}：缺 w:author，跳过`); continue }
+    while (usedIds.has(nextId)) nextId++
+    const id = nextId++
+    usedIds.add(id)
+    const date = escapeXml(c.date ?? o.date)
+    const author = escapeXml(c.author)
+    const initials = escapeXml(c.initials ?? c.author.trim().slice(0, 1))
+    const body = `<w:comment w:id="${id}" w:author="${author}" w:date="${date}" w:initials="${initials}">` +
+      `<w:p><w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p></w:comment>`
+    newComments.push({ id, c, xml: body })
+    byAuthor[c.author] = (byAuthor[c.author] ?? 0) + 1
+  }
+  if (newComments.length === 0) return { written: 0, byAuthor, anchored: 0 }
+
+  // ---- 锚点：逐条在目标 part 的 w:p 里按 char 偏移插入 range start / end / reference
+  // 为避免复杂偏移计算导致破坏 run 边界，锚点定位按「段落文本 char 偏移 → 段内最后一个覆盖 run 的 w:t 之后」
+  // 的口径：start 放在区间起点所在 w:t 的 run 之前，end + reference 放在区间终点所在 w:t 的 run 之后。
+  let anchored = 0
+  const anchorsByPart = new Map<string, { id: number; charStart: number; charEnd: number; pi: number }[]>()
+  for (const nc of newComments) {
+    const a = nc.c.anchor
+    if (!a || typeof a.partUri !== 'string' || !Number.isInteger(a.paraIndexInPart)) continue
+    if (!o.outXmlByName.has(a.partUri)) continue
+    const list = anchorsByPart.get(a.partUri)
+    const item = { id: nc.id, charStart: a.charStart, charEnd: a.charEnd, pi: a.paraIndexInPart }
+    if (list) list.push(item)
+    else anchorsByPart.set(a.partUri, [item])
+  }
+  for (const [partUri, anchors] of anchorsByPart) {
+    const xml = o.outXmlByName.get(partUri)
+    if (xml === undefined) continue
+    const els = scanElements(xml)
+    const paras = collectParagraphs(xml, els)
+    // 收集每个 w:t 的字符区间与 run 的偏移，供定位
+    const ins: { pos: number; xml: string }[] = []
+    for (const anch of anchors) {
+      const para = paras[anch.pi]
+      if (!para) continue
+      const cs = Math.max(0, Math.min(anch.charStart, para.text.length))
+      const ce = Math.max(cs, Math.min(anch.charEnd, para.text.length))
+      if (para.text.length === 0) continue
+      // 找到覆盖 cs 的 seg 与覆盖 ce 的 seg（区间为空时取第一个 seg）
+      const startSeg = para.segs.find(s => s.pStart <= cs && cs < s.pEnd) ?? para.segs.find(s => s.pEnd > cs) ?? para.segs[0]
+      const endSeg = ce > cs
+        ? (para.segs.find(s => s.pStart < ce && ce <= s.pEnd) ?? para.segs[para.segs.length - 1])
+        : startSeg
+      if (!startSeg || !endSeg) continue
+      const startRun = els[startSeg.rIdx]!
+      const endRun = els[endSeg.rIdx]!
+      if (startRun.prefix !== 'w' || endRun.prefix !== 'w') continue
+      ins.push({ pos: startRun.start, xml: `<w:commentRangeStart w:id="${anch.id}"/>` })
+      ins.push({ pos: endRun.end, xml: `<w:commentRangeEnd w:id="${anch.id}"/><w:r><w:commentReference w:id="${anch.id}"/></w:r>` })
+      anchored++
+    }
+    if (ins.length === 0) continue
+    ins.sort((a, b) => a.pos - b.pos)
+    let outXml = ''
+    let pos = 0
+    for (const x of ins) {
+      if (x.pos < pos) continue
+      outXml += xml.slice(pos, x.pos) + x.xml
+      pos = x.pos
+    }
+    outXml += xml.slice(pos)
+    o.outXmlByName.set(partUri, outXml)
+  }
+
+  // ---- 写 comments.xml（新建或追加）
+  const body = newComments.map(x => x.xml).join('')
+  if (existing) {
+    // 追加：在 </w:comments> 之前插入
+    const at = existing.lastIndexOf('</w:comments>')
+    o.outXmlByName.set(COMMENTS_PART, at >= 0 ? existing.slice(0, at) + body + existing.slice(at) : existing + body)
+  } else {
+    const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:comments xmlns:w="${W_NS_URI}">${body}</w:comments>`
+    o.outXmlByName.set(COMMENTS_PART, xml)
+    // [Content_Types].xml：加 Override
+    const ct = o.outXmlByName.get(CT_PART)
+    if (ct !== undefined && !ct.includes('/word/comments.xml')) {
+      const override = `<Override PartName="/word/comments.xml" ContentType="${COMMENTS_CT}"/>`
+      const at = ct.lastIndexOf('</Types>')
+      o.outXmlByName.set(CT_PART, at >= 0 ? ct.slice(0, at) + override + ct.slice(at) : ct + override)
+    }
+    // word/_rels/document.xml.rels：加 Relationship（rId 递增不冲突）
+    const rels = o.outXmlByName.get(DOC_RELS)
+    if (rels !== undefined && !rels.includes('relationships/comments')) {
+      const ids = new Set<string>()
+      const re = /Id="(rId\d+)"/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(rels)) !== null) ids.add(m[1])
+      let n = 1
+      while (ids.has(`rId${n}`)) n++
+      const rel = `<Relationship Id="rId${n}" Type="${COMMENTS_REL}" Target="comments.xml"/>`
+      const at = rels.lastIndexOf('</Relationships>')
+      o.outXmlByName.set(DOC_RELS, at >= 0 ? rels.slice(0, at) + rel + rels.slice(at) : rels + rel)
+    }
+  }
+  return { written: newComments.length, byAuthor, anchored }
 }
 
 // ------------------------------------------------------------------ 保真统计（供 fidelity.ts）

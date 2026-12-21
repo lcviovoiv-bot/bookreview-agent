@@ -41,7 +41,7 @@ export interface RawChapter {
 }
 
 export interface ParsedDoc {
-  source: 'docx' | 'epub' | 'pdf' | 'md' | 'txt'
+  source: 'docx' | 'epub' | 'pdf' | 'md' | 'txt' | 'tex'
   sourcePath: string
   sourceSha256: string
   title: string

@@ -103,6 +103,8 @@ export interface ReportContext {
   outDir?: string
   /** 知识包目录；缺省 packs/ */
   packsDir?: string
+  /** 出版国标合规补丁结果（v2.0 §3.7；src/compliance/index.ts → runCompliance）。缺省时报告不渲染合规小节。 */
+  compliance?: import('../compliance/types.ts').ComplianceResult | null
 }
 
 /** 排序/分组用的最小公共形状。 */

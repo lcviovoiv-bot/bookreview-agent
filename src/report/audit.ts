@@ -31,6 +31,7 @@ import { findForbiddenAssertions, findInternalEnums } from './labels.ts'
 import { verifyLocation } from '../structure/anchors.ts'
 import { severityRank } from './shared.ts'
 import { isHintLegitQuote, isLongtailCandidate } from '../store/effective.ts'
+import { complianceAuditDisclosure } from '../compliance/render.ts'
 
 // ---------------------------------------------------------------- 结果类型
 
@@ -46,6 +47,8 @@ export interface AuditResult {
   failures: string[]
   warnings: string[]
   summary: Record<string, number>
+  /** 出版国标合规补丁披露（v2.0 §3.7）：便于写 audit.json 的 compliance 字段；未提供合规结果时省略。 */
+  compliance?: Record<string, unknown>
 }
 
 // ---------------------------------------------------------------- 小工具
@@ -151,6 +154,8 @@ export interface AuditReviewInput {
   staleAtReview?: boolean
   /** 传入书稿 BookMap → 锚点按 `anchors.verifyLocation` 精确校验（可选） */
   bm?: BookMap
+  /** 出版国标合规补丁结果（v2.0 §3.7；src/compliance → runCompliance）。缺省时跳过合规披露检查。 */
+  compliance?: import('../compliance/types.ts').ComplianceResult
 }
 
 export type AuditArtifacts = Omit<AuditReviewInput, 'doc'>
@@ -406,6 +411,18 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
       const miss = kws.filter(k => !reportMd.includes(k))
       push('disclosure-degrade', miss.length === 0, miss.length ? `替代降级披露缺项：${miss.join('、')}` : undefined)
     }
+    if (input.compliance) {
+      // 合规披露：报告必须含合规小节；有 risk 项时必须出现「待核」；不得出现禁语（已由上方全面检查）。
+      const hasSection = reportMd.includes('出版国标合规补丁')
+      const riskN = (input.compliance.tripleReview?.overlaps?.length ?? 0) + (input.compliance.publishingRisks?.risks?.length ?? 0)
+      const riskDisclosed = riskN === 0 || reportMd.includes('待核')
+      const ok = hasSection && riskDisclosed
+      push(
+        'disclosure-compliance',
+        ok,
+        ok ? undefined : (!hasSection ? '报告未披露「出版国标合规补丁」小节' : `合规待核 ${riskN} 项，但报告未出现「待核」披露`),
+      )
+    }
   }
 
   // ---- 可选产物 / 上下文检查
@@ -449,7 +466,9 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
     rejected: Array.isArray(input.rejected) ? input.rejected.length : Number(input.rejected ?? 0) || 0,
   }
 
-  return makeResult(checks, warnings, summary)
+  const reviewResult = makeResult(checks, warnings, summary)
+  if (input.compliance) reviewResult.compliance = complianceAuditDisclosure(input.compliance)
+  return reviewResult
 }
 
 // ---------------------------------------------------------------- auditFix

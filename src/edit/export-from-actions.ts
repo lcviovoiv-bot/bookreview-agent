@@ -19,6 +19,7 @@ import { stamp } from '../util/date.ts'
 import { BrError } from '../util/errors.ts'
 import { shortHash } from '../util/hash.ts'
 import { canonical, writeText } from '../util/json.ts'
+import { tableOffsetToCell } from './docx-locator.ts'
 import type { ChangeRecord, ExportMode, ExportResult, SkippedRecord } from './types.ts'
 
 export interface ExportFromActionsInput {
@@ -34,7 +35,8 @@ export interface ExportFromActionsInput {
   now?: Date
 }
 
-type TrackedChangeInput = Pick<ChangeRecord, 'commentId' | 'blockId' | 'charStart' | 'charEnd' | 'old' | 'new' | 'docxParagraph'>
+type DocxLocatorLite = { partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string; charStart?: number; charEnd?: number }
+type TrackedChangeInput = Pick<ChangeRecord, 'commentId' | 'blockId' | 'charStart' | 'charEnd' | 'old' | 'new' | 'docxParagraph'> & { locator?: DocxLocatorLite }
 /** docx-track 的返回形状（只用到这几个字段；unprocessed = 未处理区清单）。 */
 interface TrackedExportLike {
   ok: boolean
@@ -69,6 +71,49 @@ function blockOf(bm: BookMap, blockId: string): { text: string; docxParagraph?: 
   return b ? { text: b.text ?? '', docxParagraph: b.docxParagraph } : undefined
 }
 
+interface LocatorInfo extends DocxLocatorLite { /** 表格块专用：cellRef → 该单元格段落的定位（paraIndexInPart + 段文本） */ cells?: Map<string, { paraIndexInPart: number; text: string }> }
+type LocatorMap = Map<string, LocatorInfo>
+
+/**
+ * v2.0 §3.4：为 BookMap 的块按顺序对齐多部件定位（blockId → DocxLocatorRef）。
+ * 取值来源：parseDocxLocators(buf)（与 parseDocx 的 blocks 同序）按块序对齐；对不上则返回空表。
+ * 表格块额外附 cells（cellRef → 单元格段落坐标），供 systemChange 做「块内偏移 → 单元格段内偏移」。
+ */
+async function locatorMapFor(sourcePath: string, bm: BookMap): Promise<LocatorMap> {
+  const out: LocatorMap = new Map()
+  if (!/\.docx$/i.test(sourcePath)) return out
+  try {
+    const fs = await import('node:fs')
+    const mod = await tryImport<{ parseDocxLocators: (buf: Buffer) => ({ partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string } | undefined)[] }>('../doc/docx.ts')
+    if (!mod?.parseDocxLocators) return out
+    const buf = fs.readFileSync(sourcePath)
+    const locs = mod.parseDocxLocators(buf)
+    if (locs.length !== bm.blocks.length) return out // 对齐失败就不给（退回老口径）
+    // 表格块 cells：从 docx-locator 的索引取（需要时再建）
+    let cellsByPara: Map<string, { paraIndexInPart: number; text: string }> | null = null
+    const getCells = async (): Promise<Map<string, { paraIndexInPart: number; text: string }>> => {
+      if (cellsByPara) return cellsByPara
+      cellsByPara = new Map()
+      const locMod = await tryImport<{ buildDocxIndex: (p: string) => { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; text: string }[] } }>('./docx-locator.ts')
+      if (locMod?.buildDocxIndex) {
+        try {
+          const idx = locMod.buildDocxIndex(sourcePath)
+          for (const p of idx.paragraphs) if (p.kind === 'table-cell' && p.cellRef) cellsByPara.set(`${p.partUri}|${p.cellRef}`, { paraIndexInPart: p.paraIndexInPart, text: p.text })
+        } catch { /* ignore */ }
+      }
+      return cellsByPara
+    }
+    for (let i = 0; i < bm.blocks.length; i++) {
+      const l = locs[i]
+      if (!l) continue
+      const info: LocatorInfo = { ...l }
+      if (bm.blocks[i]!.type === 'table') info.cells = await getCells()
+      out.set(bm.blocks[i]!.blockId, info)
+    }
+  } catch { /* 定位失败 → 空表（退回老口径） */ }
+  return out
+}
+
 /** 系统替换（auto / confirm）的一条 change。 */
 function systemChange(
   c: ReviewComment,
@@ -78,6 +123,7 @@ function systemChange(
   appliedAt: string,
   seq: number,
   batchId?: string,
+  locatorMap?: LocatorMap,
 ): ChangeRecord {
   const loc = c.location.book
   const blk = blockOf(bm, loc.blockId)
@@ -105,6 +151,21 @@ function systemChange(
   if (c.basis?.ruleId) rec.ruleId = c.basis.ruleId
   if (c.basis?.lexiconEntry) rec.lexiconEntry = c.basis.lexiconEntry
   if (blk?.docxParagraph !== undefined) rec.docxParagraph = blk.docxParagraph
+  const dl = locatorMap?.get(loc.blockId)
+  if (dl) {
+    // 表格块：块文本是整表拼接（行\n 列\t），需把块内偏移映射到单个单元格的段内偏移
+    if (blk && dl.cells && dl.cells.size > 0) {
+      const m = tableOffsetToCell(blk.text, loc.charStart, loc.charEnd)
+      const cell = m ? dl.cells.get(`word/document.xml|${m.cellRef}`) : undefined
+      if (m && cell) {
+        rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, charStart: m.localStart, charEnd: m.localEnd }
+      } else {
+        rec.docxLocator = { ...dl, cellRef: dl.cellRef } // 跨单元格 / 越界：退回整表首个单元格（不精确处理会跳过）
+      }
+    } else {
+      rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: dl.paraIndexInPart, ...(dl.cellRef ? { cellRef: dl.cellRef } : {}), ...(dl.noteId !== undefined ? { noteId: dl.noteId } : {}) }
+    }
+  }
   if (batchId) rec.batchId = batchId
   return rec
 }
@@ -197,14 +258,16 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
   const changes: ChangeRecord[] = []
   const skipped: SkippedRecord[] = []
   let seq = 0
+  // v2.0 §3.4：多部件定位（blockId → DocxLocatorRef），供 docx-track 精确写回 表/注/眉/脚
+  const locatorMap = await locatorMapFor(input.sourcePath, bm)
 
   for (const c of doc.comments) {
     if (c.actionPolicy === 'auto' && c.suggestedEdit) {
-      changes.push(systemChange(c, 'auto', input.mode, bm, appliedAt, ++seq, batchId))
+      changes.push(systemChange(c, 'auto', input.mode, bm, appliedAt, ++seq, batchId, locatorMap))
       continue
     }
     if (isConfirmedB(c)) {
-      changes.push(systemChange(c, 'confirm', input.mode, bm, appliedAt, ++seq))
+      changes.push(systemChange(c, 'confirm', input.mode, bm, appliedAt, ++seq, undefined, locatorMap))
       continue
     }
     if (c.actionPolicy === 'confirm') {
@@ -250,6 +313,8 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
         severity: a.commentId ? doc.comments.find(c => c.commentId === a.commentId)?.severity : undefined,
       }
       if (blk?.docxParagraph !== undefined) rec.docxParagraph = blk.docxParagraph
+      const dl = locatorMap.get(after.blockId)
+      if (dl) rec.docxLocator = dl
       changes.push(rec)
     }
   }
@@ -271,6 +336,7 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
     const trackedInputs: TrackedChangeInput[] = changes.map(c => ({
       commentId: c.commentId, blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old: c.old, new: c.new,
       ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
+      ...(c.docxLocator ? { locator: c.docxLocator } : {}),
     }))
     const mod = await tryImport<{
       exportTrackedDocx: (o: {

@@ -106,7 +106,7 @@ export function parseCMaps(text: string): CMap[] {
 // ---------------------------------------------------------------- PDF 字面量字符串
 
 /** 从 `(` 起解析 PDF 字面量字符串，返回字节数组与结束位置（指向 `)` 之后）。 */
-function readLiteralString(s: string, start: number): { bytes: Uint8Array; end: number } {
+export function readLiteralString(s: string, start: number): { bytes: Uint8Array; end: number } {
   const out: number[] = []
   let i = start + 1
   let depth = 1
@@ -138,7 +138,7 @@ function readLiteralString(s: string, start: number): { bytes: Uint8Array; end: 
   return { bytes: Uint8Array.from(out), end: i }
 }
 
-function readHexString(s: string, start: number): { bytes: Uint8Array; end: number } {
+export function readHexString(s: string, start: number): { bytes: Uint8Array; end: number } {
   const close = s.indexOf('>', start + 1)
   const end = close < 0 ? s.length : close + 1
   let hex = s.slice(start + 1, close < 0 ? s.length : close).replace(/[^0-9a-fA-F]/g, '')
@@ -176,6 +176,11 @@ function decodeBytes(bytes: Uint8Array, cmaps: CMap[]): string {
     if (hits > 0 && hits >= bytes.length * 0.6) return decodeWithCMap(bytes, cm)
   }
   return cp1252(bytes)
+}
+
+/** v2.0 R2-03：供坐标层复用的同一套字节 → Unicode 解码（CMap 优先 / CP1252 回退）。 */
+export function decodePdfBytes(bytes: Uint8Array, cmaps: CMap[]): string {
+  return decodeBytes(bytes, cmaps)
 }
 
 // ---------------------------------------------------------------- 内容流文本抽取
@@ -333,6 +338,17 @@ interface RawStream {
   /** 用 endstream 回退切出的候选（不盲裁尾随 \r\n，保留末字节；旧版会误剪 0x0A 结尾的 Flate 数据） */
   dataByEnd: Buffer
 }
+
+/** v2.0 R2-03：坐标层复用同一套 stream 扫描（含 /Length 与 endstream 两种切法）。 */
+export function findPdfStreams(buf: Buffer): RawStream[] { return findStreams(buf) }
+
+/** v2.0 R2-03：坐标层复用同一套过滤器解码（Flate / ASCIIHex，跳过图片 / 不支持滤镜）。 */
+export function decodePdfStream(s: RawStream): string | null { return decodeStream(s) }
+
+/** v2.0 R2-03：坐标层复用的流类型声明。 */
+export type { RawStream as PdfRawStream }
+export type { PageRef as PdfPageRef }
+export { parsePageObjects as parsePdfPageObjects }
 
 function findStreams(buf: Buffer): RawStream[] {
   const latin = buf.toString('latin1')

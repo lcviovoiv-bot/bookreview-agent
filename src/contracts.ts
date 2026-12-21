@@ -196,7 +196,7 @@ export interface Chapter { chapterId: string; title: string; blockIds: string[];
 
 export interface BookMap {
   schemaVersion: string
-  source: 'docx' | 'epub' | 'pdf' | 'md' | 'txt'
+  source: 'docx' | 'epub' | 'pdf' | 'md' | 'txt' | 'tex'
   sourcePath: string
   sourceSha256: string
   bookId: string
@@ -242,4 +242,49 @@ export interface ModelCandidate {
   basis?: Basis
   /** 候选的 ruleTag（如禁止词合理引用） */
   ruleTag?: string
+}
+
+// ---------------------------------------------------------------- v2.0 Phase 2 单编辑工作流状态机 / 双交付物
+// 依据 docs/plan/bookreview_v2_upgrade_plan.md §3.5：**不引入多角色三审三校行政审批/签批流**，
+// 100% 聚焦单个责任编辑对整部书稿的审查。workflow-state.json 只锁 format/fix 顺序与返稿 recheck。
+/** 工作流阶段（单编辑直线流程：上传→审读→改稿→导出→返稿复核） */
+export type ReviewStage = 'upload' | 'review' | 'fix' | 'format' | 'export' | 'recheck'
+/** 返稿重跑（recheck）请求：对作者返稿后的稿件重新执行审读，产出增量意见（R2-02，省 70%+ 调用） */
+export interface RecheckRequest {
+  /** 上次导出（退改清单）的产物快照 hash */
+  fromExportSha?: string
+  /** 重新审读的范围：all 或指定 chapterIds */
+  scope: 'all' | 'chapters'
+  chapterIds?: string[]
+  /** 仅检新增/改动（增量）或全量 */
+  mode: 'incremental' | 'full'
+  /** 未改项豁免须填理由（R2-02） */
+  reason?: string
+}
+/** 工作流状态（写入 workflow-state.json，OutLayout 键 workflowState）——锁死 format 必须在 fix 之后 */
+export interface WorkflowState {
+  bookId: string
+  currentStage: ReviewStage
+  /** 已完成阶段（顺序即执行序） */
+  completed: ReviewStage[]
+  /** 是否已执行 fix（format 前置硬门：format 只能在 fix 之后） */
+  fixDone: boolean
+  /** 是否已执行 format（默认关闭） */
+  formatDone: boolean
+  /** 返稿复核登记（recheck） */
+  rechecks: RecheckRequest[]
+  /** 内交付物 / 外交付物的生成记录 */
+  deliveries: { internal?: DeliveryBundle; external?: DeliveryBundle }
+  updatedAt: string
+  version: number
+}
+/** 交付物束（内外双交付物） */
+export interface DeliveryBundle {
+  kind: 'internal' | 'external'
+  generatedAt: string
+  /** 相对 out 目录的产物文件清单 */
+  artifacts: string[]
+  /** 该交付物是否包含内部信息（内交付含审计/错误明细，外交付只含对外稿） */
+  includesInternal: boolean
+  sha256?: string
 }

@@ -47,6 +47,8 @@ export interface ChangeRecord {
   lexiconEntry?: string
   /** 原稿 docxParagraph 索引（docx 来源才有） */
   docxParagraph?: number
+  /** v2.0 §3.4：多部件定位坐标（正文 / 表格单元格 / 脚注尾注 / 页眉页脚）；charStart/charEnd 为段内偏移（可选，覆盖块内偏移） */
+  docxLocator?: { partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string; charStart?: number; charEnd?: number }
   /** 该条 change 的 comment 所属 origin */
   origin?: string
 }

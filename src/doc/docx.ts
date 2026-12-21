@@ -31,6 +31,75 @@ import type { XmlNode } from './xml.ts'
 import { isReferenceHeading } from './assemble.ts'
 import type { BlockType } from '../contracts.ts'
 import type { DocDiagnostics, DocParseResult, RawBlock } from './types.ts'
+import { buildDocxIndex, locateInPart, locatorKey, type DocxLocatorRef, type DocxPackageIndex, type LocatedParagraph } from '../edit/docx-locator.ts'
+
+/**
+ * v2.0 §3.4：为 parseDocx(buf).blocks 的每个块给出对应的多部件定位坐标（与 blocks 一一对应）。
+ *
+ * - 普通正文 / 标题 / 表内段落块：按 docxParagraph 从 word/document.xml 的段落序取；
+ * - 表格块（text 为整表拼接；docxParagraph=-1）：取表中首个有文本的 w:tc/w:p 的 cellRef 坐标；
+ * - 脚注 / 尾注 / 页眉 / 页脚 / 批注块：按块类型与序号从对应部件取；
+ * - 匹配不上则返回 undefined（调用方按老口径 docxParagraph 处理）。
+ *
+ * 本函数只读、确定性，不改变 parseDocx 的既有返回结构。
+ */
+export function parseDocxLocators(buf: Buffer): (DocxLocatorRef | undefined)[] {
+  const parsed = parseDocx(buf)
+  const idx = buildDocxIndexFromBuffer(buf)
+  const blocks = parsed.blocks
+  const out: (DocxLocatorRef | undefined)[] = new Array(blocks.length).fill(undefined)
+  const documentParas = idx.paragraphs.filter(p => p.partUri === 'word/document.xml')
+  let fn = 0
+  let hd = 0
+  let ft = 0
+  let cm = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]!
+    if (b.type === 'table') {
+      out[i] = firstOfKind(idx, 'table-cell')
+      continue
+    }
+    if (typeof b.docxParagraph === 'number' && b.docxParagraph >= 0) {
+      const p = documentParas[b.docxParagraph]
+      if (p) out[i] = { partUri: p.partUri, paraIndexInPart: p.paraIndexInPart, ...(p.cellRef ? { cellRef: p.cellRef } : {}) }
+      continue
+    }
+    // 脚注 / 尾注在 parseDocx 里同为 type='footnote'：按块文本精确匹配部件内段落文本区分。
+    const target = b.text.trim()
+    const match = idx.paragraphs.find(p => p.text.trim() === target && (p.kind === 'footnote' || p.kind === 'endnote'))
+    if (match) {
+      out[i] = { partUri: match.partUri, paraIndexInPart: match.paraIndexInPart, ...(match.noteId !== undefined ? { noteId: match.noteId } : {}) }
+      continue
+    }
+    if (b.type === 'footnote') out[i] = nthOfKind(idx, 'footnote', fn++)
+    else if (b.type === 'header') out[i] = nthOfKind(idx, 'header', hd++)
+    else if (b.type === 'footer') out[i] = nthOfKind(idx, 'footer', ft++)
+    else if (b.type === 'comment') out[i] = nthOfKind(idx, 'comment', cm++)
+  }
+  return out
+}
+
+function firstOfKind(idx: { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string }[] }, kind: string): DocxLocatorRef | undefined {
+  return nthOfKind(idx, kind, 0)
+}
+
+function nthOfKind(idx: { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string }[] }, kind: string, n: number): DocxLocatorRef | undefined {
+  const p = idx.paragraphs.filter(x => x.kind === kind)[n]
+  return p ? { partUri: p.partUri, paraIndexInPart: p.paraIndexInPart, ...(p.cellRef ? { cellRef: p.cellRef } : {}), ...(p.noteId !== undefined ? { noteId: p.noteId } : {}) } : undefined
+}
+
+
+function buildDocxIndexFromBuffer(buf: Buffer): DocxPackageIndex {
+  const entries = zipRead(buf)
+  const paragraphs: LocatedParagraph[] = []
+  const byKey = new Map<string, LocatedParagraph>()
+  for (const e of entries) {
+    if (!/^word\/(document|footnotes|endnotes|comments|header\d*|footer\d*)\.xml$/i.test(e.name)) continue
+    const ps = locateInPart(e.name, e.data.toString('utf8'))
+    for (const p of ps) { paragraphs.push(p); byKey.set(locatorKey(p), p) }
+  }
+  return { sourcePath: '', partUris: entries.map(e => e.name), paragraphs, byKey }
+}
 
 // ------------------------------------------------------------------ 小工具
 

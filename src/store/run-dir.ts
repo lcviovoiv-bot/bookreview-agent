@@ -33,6 +33,8 @@ export const OutLayout = {
   audit: 'audit.json',
   disagreement: 'disagreement.json',
   unconfirmedList: 'unconfirmed-list.md',
+  /** v2.0 §3.3：三审工作流状态（阶段/签核/双交付物记录） */
+  workflowState: 'workflow-state.json',
   runtime: 'runtime.json',
   // ---- 流水线阶段产物（§6 S0–S9） -----------------------------------------
   quality: 'quality.json',
@@ -41,6 +43,8 @@ export const OutLayout = {
   mechanicalFindings: 'mechanical-findings.json',
   mechanicalErrors: 'mechanical-errors.json',
   citationAudit: 'citation-audit.json',
+  /** v2.0 §3.7 R2-03：PDF 离线原版校样的 blockId→bbox 坐标表 */
+  pdfBbox: 'review.pdf-bbox.json',
   coverageMechanical: 'coverage-mechanical.json',
   unanchored: 'unanchored.json',
   windows: 'windows.json',

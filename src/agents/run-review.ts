@@ -77,7 +77,7 @@
  *
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 与仓内相对导入（带 .ts）。
  */
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type {
@@ -113,6 +113,7 @@ import { appendEntries, createLedger, saveLedger } from '../structure/ledger.ts'
 import type { LedgerStore } from '../structure/ledger.ts'
 import { today } from '../util/date.ts'
 import { BrError, errMsg } from '../util/errors.ts'
+import { complianceAuditDisclosure } from '../compliance/render.ts'
 import { writeJson, writeText } from '../util/json.ts'
 import { logger } from '../util/logger.ts'
 import { runCards } from './cards.ts'
@@ -455,6 +456,8 @@ function minimalReportHtml(md: string): string {
 
 interface StagesOpts extends ReviewFromBmOptions {
   quality?: QualityReport | null
+  /** 原始输入字节（仅 PDF 需要：v2.0 §3.8 R2-03 坐标高亮 sidecar）；其余格式不传。 */
+  sourceBuf?: Buffer
 }
 
 async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
@@ -1084,6 +1087,22 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
 
   writeJson(p.review, doc)
   put('review.json')
+
+  // v2.0 §3.8 R2-03：PDF 坐标高亮 sidecar（review.pdf-bbox.json）。仅 PDF 输入落盘；失败不影响主链。
+  if (o.sourceBuf && bm.source === 'pdf') {
+    try {
+      const pdfMod = (await import('../doc/pdf-annotate.ts')) as unknown as {
+        annotatePdfReview?: (i: unknown) => unknown
+      }
+      if (typeof pdfMod.annotatePdfReview === 'function') {
+        const sidecar = pdfMod.annotatePdfReview({ pdf: o.sourceBuf, bookmap: bm, comments: doc.comments, bookId: bm.bookId, sourceSha256: bm.sourceSha256 })
+        writeJson(p.pdfBbox, sidecar)
+        put('review.pdf-bbox.json')
+      }
+    } catch (e) {
+      warnings.push(`PDF 坐标高亮 sidecar 生成失败（已跳过）：${errMsg(e)}`)
+    }
+  }
   const effective = replay(doc, [])
   writeJson(p.effective, effective)
   put('review.effective.json')
@@ -1095,6 +1114,20 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   // ---- 报告（report 模块；动态 import + 容错） ----
   let md = ''
   let html = ''
+  // v2.0 §3.7：出版国标合规补丁（纯程序、零外联）。总字数用 BookMap 全书字符数（版面检查字数口径）。
+  let compliance: import('../compliance/types.ts').ComplianceResult | null = null
+  try {
+    const compMod = (await import('../compliance/index.ts')) as unknown as {
+      runCompliance?: (i: unknown) => import('../compliance/types.ts').ComplianceResult
+    }
+    if (typeof compMod.runCompliance === 'function') {
+      const totalChars = bm.chapters.reduce((n, c) => n + (c.charCount ?? 0), 0)
+      compliance = compMod.runCompliance({ comments: doc.comments, totalChars })
+    }
+  } catch {
+    compliance = null
+  }
+
   const reportCtx = {
     // 方案 §5/§9.2：报告层从产物与包目录读取基线披露（M-2）；缺字段时渲染为「未提供（非 mock 包）」
     outDir,
@@ -1121,6 +1154,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     claimsNotExtracted: kbRes?.claimsNotExtracted ?? 0,
     noAffairsWindows: windowAffairs?.summary?.noAffairsWindows ?? 0,
     affairsEntries: windowAffairs?.summary?.entries ?? 0,
+    compliance,
   }
   try {
     const rep = (await import('../report/index.ts')) as unknown as {
@@ -1230,6 +1264,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     totalWindows: windows.length,
     artifacts,
     warnings,
+    ...(compliance ? { compliance: complianceAuditDisclosure(compliance) } : {}),
   })
   put('audit.json')
 
@@ -1295,7 +1330,12 @@ export async function runReview(opts: RunReviewOptions): Promise<ReviewRunResult
   const bm = buildBookmap(parsed, opts.bookId ? { bookId: opts.bookId } : {})
   writeJson(p.bookmap, bm)
 
-  return await runStages(bm, { ...opts, quality })
+  // v2.0 §3.8 R2-03：PDF 原文缓冲传给阶段编排，落盘 review.pdf-bbox.json（坐标高亮 sidecar）
+  let sourceBuf: Buffer | undefined
+  if (parsed.source === 'pdf') {
+    try { sourceBuf = readFileSync(opts.docPath) } catch { sourceBuf = undefined }
+  }
+  return await runStages(bm, { ...opts, quality, ...(sourceBuf ? { sourceBuf } : {}) })
 }
 
 /**

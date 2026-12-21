@@ -25,11 +25,22 @@ export interface FidelityResult {
 
 const DOC_PART = 'word/document.xml'
 
-function readDocumentXml(path: string): string {
+/** v2.0 §3.4：可写文本部件（多部件写回范围；不含 word/comments.xml —— 批注正文不计入字数）。 */
+const TEXT_PART_RE = /^word\/(document|footnotes|endnotes|header\d*|footer\d*)\.xml$/i
+
+/** 读某 docx 全部可写文本部件的段落/字数合计（多部件口径）。 */
+function readPackageTextStats(path: string): { paragraphs: number; chars: number } {
   const entries = zipRead(readFileSync(path))
-  const part = entries.find(e => e.name === DOC_PART)
-  if (!part) throw new Error(`包内缺少 ${DOC_PART}：${path}`)
-  return part.data.toString('utf8')
+  if (!entries.some(e => e.name === DOC_PART)) throw new Error(`包内缺少 ${DOC_PART}：${path}`)
+  let paragraphs = 0
+  let chars = 0
+  for (const e of entries) {
+    if (!TEXT_PART_RE.test(e.name)) continue
+    const s = docxTextStats(e.data.toString('utf8'))
+    paragraphs += s.paragraphs
+    chars += s.chars
+  }
+  return { paragraphs, chars }
 }
 
 export function checkFidelity(
@@ -66,7 +77,9 @@ export function fidelityFromDocx(
   changes: ChangeRecord[],
   skipped: SkippedRecord[],
 ): FidelityResult {
-  const original = docxTextStats(readDocumentXml(sourcePath))
-  const after = docxTextStats(readDocumentXml(outPath))
+  // v2.0 §3.4：多部件口径 —— 段落数/字数 = document + footnotes + endnotes + header* + footer* 之和。
+  // 单部件文档下与原口径（只读 word/document.xml）完全一致。
+  const original = readPackageTextStats(sourcePath)
+  const after = readPackageTextStats(outPath)
   return checkFidelity(original, after, changes, skipped)
 }

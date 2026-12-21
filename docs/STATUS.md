@@ -15,7 +15,9 @@
 - 炸弹#7 Phase0 部分：OMML 公式整段隔离 + fldChar 嵌套栈保护，杜绝 `<m:r>...</w:r>` 畸形（task-52）；
 - Spec-as-Code 起步：`src/spec/out-layout.spec.ts` 产物契约 + ci `artifact-no-orphan` 断言、`src/spec/disclosures.spec.ts` 强必填 RequiredDisclosures + `tests/spec-contracts.test.ts`。
 **Phase 1（v2.0-alpha）DONE（2026-12-21）**：五角色 ModelRouter + Prefix-First + 四路正交透镜 + 有界并发/空辩论短路；封堵 REPRODUCIBLE_RE 正则后门（只认程序证据）；index.sqlite 运行期激活 + 20,992 字 CJK 表 + Myers Diff；S6 去 60,000 硬截断（微摘要+四本台账+FTS）+ ±600 光环；程序证据闭环（D-056）。门禁：tsc 0、ci 12 项、907 测试全绿、eval ok（review-blocker-critical 40/40）。
-Phase 2（生产闭环+国标合规）/ Phase 3（v2.1-STEM）待续。
+**Phase 2/3 六大模块 DONE（2026-12-21，D-057）**：出版国标合规（CY/T 266 差错率 + 重大选题/审图号 + GB/T 12450/12451 + userPrompt）；多部件 DocxLocator（正文+表格单元格+脚注尾注+页眉页脚）+ 原生 word/comments.xml 多 w:author 批注；.tex 解析 + .patch 导出（数学只读保护）；PDF 坐标高亮 sidecar + 原版校样视图（R2-03）；STEM（OMML→LaTeX + 符号台账 + OCR 侧车）；news-studio 半自动采编 + 60 秒 A/B 双签。lead 集成：compliance 接入 run-review/audit、.tex 正式接入 source 联合类型、PDF bbox 落盘、OutLayout 加 pdfBbox/workflowState。门禁：tsc 0、994 测试全绿、ci 13 项、eval ok。
+**权威方案已更新**：`docs/plan/bookreview_v2_upgrade_plan.md`（2026-12-21 版，§3.5 明确单编辑两栏工作台、不做多角色三审审批流）。
+单编辑两栏工作台（task-63）在途。
 
 ---
 

@@ -16,6 +16,9 @@
  *  - 失败抛 BrError：'DOC_NOT_FOUND'（文件不存在/不可读）、'DOC_FORMAT_UNKNOWN'、'DOCX_INVALID'、
  *    'EPUB_INVALID'、'PDF_INVALID'。
  *  - 额外的可选字段 diagnostics / scanned（见 ./types.ts），不改变 §1 的必填形状。
+ *  - v2.0 Phase 3：.tex 通过 detectFormatTex / parseDocumentTex 接入（source 仍标 'txt'，
+ *    因 CONTRACTS §1 的 source 联合类型冻结在 src/contracts.ts，扩展需 lead 统一改）。
+ *    tex 块带 texSourceStart/End 与 texProtected 元数据；数学环境 excluded:'code'（只读保护）。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
@@ -27,6 +30,8 @@ import { parseEpub } from './epub.ts'
 import { parseMdText } from './md.ts'
 import { parsePdf } from './pdf.ts'
 import { parseTxtText } from './txt.ts'
+import { parseTexText, parseTexFile } from './tex.ts'
+import type { TexParseResult, TexEditAction, TexPatchOptions, TexPatchResult } from './tex.ts'
 import type { DocDiagnostics, DocParseResult, ParsedDoc, RawBlock, RawChapter } from './types.ts'
 
 export type { ParsedDoc, RawBlock, RawChapter, DocDiagnostics, DocParseResult } from './types.ts'
@@ -38,6 +43,45 @@ export { parseEpub } from './epub.ts'
 export { parseMdText } from './md.ts'
 export { parseTxtText } from './txt.ts'
 export { parsePdf } from './pdf.ts'
+export { parseTexText, parseTexTextOrThrow, parseTexFile } from './tex.ts'
+export { extractCitations, exportTexPatch, applyTexPatch, checkTexCompilable, writeTexPatch } from './tex.ts'
+export { TEX_MATH_EXCLUDED } from './tex.ts'
+export type { TexParseResult, TexEditAction, TexPatchOptions, TexPatchResult, TexBlock, TexCitation, TexMathKind, TexBlockMeta } from './tex.ts'
+
+/** .tex 格式判定：扩展名 .tex / .latex / .sty → 'tex'（独立于 detectFormat 的返回联合类型）。 */
+export function detectFormatTex(path: string): 'tex' | undefined {
+  const ext = extname(path).toLowerCase()
+  if (ext === '.tex' || ext === '.latex' || ext === '.sty') return 'tex'
+  return undefined
+}
+
+/**
+ * 解析 .tex 文件为 ParsedDoc（v2.0 Phase 3：source 标 'tex'，lead 已扩展 ParsedDoc['source'] 联合类型；
+ * diagnostics.notes[0] 固定写 'source=tex' 供下游识别）。
+ * 保留 texBlocks 的源偏移与数学保护元数据；chapters 由 assembleChapters 按 \chapter 切分。
+ */
+export async function parseDocumentTex(path: string): Promise<ParsedDoc & { texResult: TexParseResult }> {
+  const { result, sourceSha256 } = parseTexFile(path)
+  const blocks: RawBlock[] = result.blocks
+  const chapters: RawChapter[] = assembleChapters(blocks)
+  const flat: RawBlock[] = []
+  for (const c of chapters) for (const b of c.blocks) flat.push(b)
+
+  const firstNamedChapter = chapters.find(c => c.title && c.title !== '正文' && c.title.trim().length > 0)
+  const title = (result.title && result.title.trim()) || firstNamedChapter?.title.trim() || stripExt(basename(path)) || '未命名'
+  const notes = ['source=tex', ...result.diagnostics.notes]
+
+  return {
+    source: 'tex',
+    sourcePath: path,
+    sourceSha256,
+    title,
+    chapters,
+    blocks: flat,
+    diagnostics: { ...result.diagnostics, notes },
+    texResult: result,
+  }
+}
 
 /** 扩展名 → 格式。未知返回 undefined。 */
 function formatFromExt(ext: string): ParsedDoc['source'] | undefined {
@@ -47,6 +91,7 @@ function formatFromExt(ext: string): ParsedDoc['source'] | undefined {
     case '.pdf': return 'pdf'
     case '.md': case '.markdown': case '.mdown': case '.mkd': return 'md'
     case '.txt': case '.text': return 'txt'
+    case '.tex': case '.latex': case '.sty': return 'tex'
     default: return undefined
   }
 }
@@ -79,7 +124,7 @@ export function detectFormat(path: string): ParsedDoc['source'] {
       if (sniffed) return sniffed
     }
   } catch { /* fallthrough */ }
-  throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}（支持 .docx / .epub / .pdf / .md / .txt）`)
+  throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}（支持 .docx / .epub / .pdf / .md / .txt / .tex）`)
 }
 
 function normalizeDiagnostics(p: DocParseResult): DocDiagnostics {
@@ -120,6 +165,11 @@ export async function parseDocument(path: string): Promise<ParsedDoc> {
     case 'pdf': result = parsePdf(buf); break
     case 'md': result = parseMdText(buf.toString('utf8')); break
     case 'txt': result = parseTxtText(buf.toString('utf8')); break
+    case 'tex': {
+      const tex = parseTexText(buf.toString('utf8'))
+      result = { blocks: tex.blocks, title: tex.title, diagnostics: { notes: ['source=tex', ...tex.diagnostics.notes] } }
+      break
+    }
     default: throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}`)
   }
 

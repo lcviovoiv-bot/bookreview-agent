@@ -1,0 +1,33 @@
+[
+  {
+    "eventId": "news-2026-01",
+    "date": "2026-01-15",
+    "category": "会议",
+    "entityRefs": ["某部"],
+    "exactText": "某部召开年度工作会议，部署全年重点任务。",
+    "effectiveFrom": "2026-01-15",
+    "sourceUrl": "fixtures/news-sample.html",
+    "appointments": [
+      { "person": "王明", "org": "某部", "title": "部长", "validFrom": "2026-01-15", "predecessor": null }
+    ],
+    "enteredBy": "录入员A",
+    "reviewedBy": "复核员B",
+    "reviewedAt": "2026-01-16T09:00:20Z",
+    "provenance": { "source": "fixtures/news-sample.html", "kind": "file", "publishedAt": "2026-01-15" }
+  },
+  {
+    "eventId": "news-2026-02",
+    "date": "2026-02-10",
+    "category": "文件",
+    "exactText": "《中华人民共和国数据安全法》自二〇二六年三月一日起施行。",
+    "effectiveFrom": "2026-03-01",
+    "sourceUrl": "fixtures/news-sample.html",
+    "formulations": [
+      { "oldPattern": "数据安全管理办法", "newPattern": "数据安全法", "effectiveFrom": "2026-03-01", "sourceEventId": "news-2026-02" }
+    ],
+    "enteredBy": "录入员A",
+    "reviewedBy": "复核员B",
+    "reviewedAt": "2026-02-11T09:00:30Z",
+    "provenance": { "source": "fixtures/news-sample.html", "kind": "file", "publishedAt": "2026-02-10" }
+  }
+]

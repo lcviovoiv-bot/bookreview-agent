@@ -71,6 +71,24 @@ export const VIEWER_STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
  .up-bar{height:var(--sp-2);border:1px solid var(--line);border-radius:var(--r-pill);overflow:hidden;background:var(--paper-3)}
  #up-fill{height:100%;width:0;background:var(--accent)}
  .up-note{margin-top:var(--sp-3);color:var(--ink-3)}`
+// v2.0 R2-03：PDF 坐标高亮（离线原版校样视图）。颜色只用 design token（ci-assert no-hardcoded-colors）。
+export const PDF_OVERLAY_CSS = `
+ .viewtabs{display:flex;gap:var(--sp-1);margin:0 0 var(--sp-2) 0}
+ .viewtabs button.on{border-color:var(--accent);color:var(--accent)}
+ #pdfview[hidden],#left[hidden]{display:none}
+ .pdfpage{position:relative;width:100%;max-width:680px;margin:0 auto var(--sp-3);background:var(--paper-2);border:1px solid var(--line);border-radius:var(--r-xs);box-shadow:var(--sh-pop)}
+ .pdfpage .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--ink-4);font-size:var(--fs-12);pointer-events:none}
+ .pdfpage .pgno{position:absolute;right:var(--sp-1);bottom:var(--sp-1);font-size:var(--fs-11);color:var(--ink-4)}
+ .pdfbox{position:absolute;box-sizing:border-box;border:1.5px solid var(--mark-open);background:var(--mark-open);opacity:.38;cursor:pointer;border-radius:2px}
+ .pdfbox.st-adopted{border-color:var(--mark-adopted);background:var(--mark-adopted)}
+ .pdfbox.st-dismissed{border-color:var(--mark-dismissed-ink);background:var(--mark-dismissed);opacity:.2}
+ .pdfbox.st-edited{border-color:var(--mark-edited-line);background:var(--mark-edited)}
+ .pdfbox.st-risk{border-color:var(--mark-risk-line);background:var(--mark-risk)}
+ .pdfbox.st-stale{border-color:var(--mark-stale-ink);background:var(--mark-stale);opacity:.25}
+ .pdfbox.on{outline:2px solid var(--mark-on);opacity:.6}
+ .pdfbox .ix{position:absolute;left:0;top:-1.2em;font-size:var(--fs-11);color:var(--mark-ix);font-weight:var(--fw-medium)}
+ .pdflink{margin-left:var(--sp-2)}
+ .pdfempty{padding:var(--sp-4);color:var(--ink-3)}`
 
 export const VIEWER_SCRIPT = `var DATA=JSON.parse(document.getElementById('cua-data').textContent);
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);location.reload()}).catch(function(e){notice(String(e))})}
@@ -78,12 +96,26 @@ function notice(t){var n=document.getElementById('notice');n.textContent=t;n.sty
 function send(cid,action){var id=cid.indexOf('c-')===0?cid.slice(2):cid;return post('/api/action',{commentId:id,action:action,source:'ui',actor:'editor'})}
 function cur(){return document.querySelector('.card.on')}
 function focusCard(el){if(!el)return;var p=cur();if(p)p.classList.remove('on');el.classList.add('on');el.scrollIntoView({block:'nearest'});
-  var m=document.querySelector('mark[data-cid="'+el.dataset.cid+'"]');if(m){m.classList.add('on');m.scrollIntoView({block:'center'})}}
+  var m=document.querySelector('mark[data-cid="'+el.dataset.cid+'"]');if(m){m.classList.add('on');m.scrollIntoView({block:'center'})}
+  focusPdf(el.dataset.cid)}
+/* v2.0 R2-03：PDF 坐标叠加层 —— 点击右栏卡片 → 切到原版校样并高亮对应框；点框 → 回右栏卡片 */
+function pdfEnabled(){var v=document.getElementById('pdfview');return !!(v&&!v.hidden&&document.querySelector('.pdfbox'))}
+function pdfShow(raw){var v=document.getElementById('pdfview'),t=document.getElementById('textview');if(!v||!t)return;
+  v.hidden=!raw;t.hidden=raw;
+  [].forEach.call(document.querySelectorAll('.viewtabs button'),function(b){b.classList.toggle('on',b.dataset.pdfview===(raw?'raw':'text'))})}
+function focusPdf(cid){if(!cid)return;var v=document.getElementById('pdfview'),t=document.getElementById('textview');if(!v||!t)return;
+  if(!v.querySelector('.pdfbox'))return; /* 无坐标表 / 无框 → 不切视图 */
+  if(v.hidden)pdfShow(true);
+  var all=v.querySelectorAll('.pdfbox'),o=null;
+  for(var i=0;i<all.length;i++){all[i].classList.remove('on');if(all[i].dataset.cid===cid)o=all[i]}
+  if(o){o.classList.add('on');o.scrollIntoView({block:'center'})}}
 function move(d){var cs=[].slice.call(document.querySelectorAll('.card:not([hidden])'));var c=cur();var i=cs.indexOf(c);var n=cs[Math.max(0,Math.min(cs.length-1,(i<0?0:i)+d))];focusCard(n)}
 document.addEventListener('click',function(e){var b=e.target.closest?e.target.closest('button[data-act]'):null;
   if(b){var card=b.closest('.card');send(card.dataset.cid,b.dataset.act);return}
   var t=e.target.closest?e.target.closest('.tabs button'):null;if(t){show(t.dataset.tab);return}
-  var m=e.target.closest?e.target.closest('mark'):null;if(m){var c=document.getElementById('card-'+m.dataset.cid);if(c)focusCard(c)}});
+  var m=e.target.closest?e.target.closest('mark'):null;if(m){var c=document.getElementById('card-'+m.dataset.cid);if(c)focusCard(c);return}
+  var x=e.target.closest?e.target.closest('.pdfbox'):null;if(x){var c2=document.getElementById('card-'+x.dataset.cid);if(c2)focusCard(c2);return}
+  var vt=e.target.closest?e.target.closest('.viewtabs button'):null;if(vt){pdfShow(vt.dataset.pdfview==='raw');return}});
 function show(tab){document.getElementById('tab-review').hidden=tab!=='review';document.getElementById('tab-format').hidden=tab!=='format';
   var tn=document.getElementById('tab-new');if(tn)tn.hidden=tab!=='new';
   [].forEach.call(document.querySelectorAll('.tabs button'),function(b){b.classList.toggle('on',b.dataset.tab===tab)})}

@@ -1,0 +1,45 @@
+% sample-stem.tex —— task-59 LaTeX 理工专著夹具（含 equation/align/tabular/cite/ref/注释）
+\documentclass[12pt]{article}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\title{理工专著样书}
+\author{bookreview fixture}
+
+\begin{document}
+\maketitle
+
+\chapter{绪论}
+% 编辑注：本段为样书导语，供审读定位用
+本章介绍研究背景与方法\cite{knuth1984,lamport1994}。
+如图~\ref{fig:framework} 所示，全书采用分层结构。
+
+\section{研究动机}
+理工专著需要稳定处理数学公式与表格，保证可编译性不受审读影响。
+
+\subsection{数学环境示例}
+行内公式 $E = mc^2$ 与独立公式均需只读保护。
+\begin{equation}\label{eq:energy}
+E = mc^2
+\end{equation}
+\[
+\int_0^1 x^2 \, dx = \frac{1}{3}
+\]
+\begin{align}
+a^2 + b^2 &= c^2 \\
+x &= \frac{-b \pm \sqrt{b^2-4ac}}{2a}
+\end{align}
+
+\section{实验数据}
+\begin{tabular}{lcr}
+\hline
+方法 & 准确率 & 耗时 \\
+\hline
+基线 & 0.82 & 1.0s \\
+本文 & 0.95 & 1.3s \\
+\hline
+\end{tabular}
+
+\chapter{结论}
+本章总结全书贡献\cite{knuth1984}并展望未来工作。
+
+\end{document}

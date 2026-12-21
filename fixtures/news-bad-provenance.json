@@ -1,0 +1,13 @@
+[
+  {
+    "eventId": "ev-no-provenance",
+    "date": "2026-04-01",
+    "category": "会议",
+    "exactText": "没有来源标注的条目，必须被采编台拒绝入包。",
+    "effectiveFrom": "2026-04-01",
+    "sourceUrl": "",
+    "appointments": [
+      { "person": "李四", "org": "某部", "title": "副部长", "validFrom": "2026-04-01", "predecessor": null }
+    ]
+  }
+]

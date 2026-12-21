@@ -72,6 +72,7 @@ import { buildRoadmap } from './roadmap.ts'
 import { ensureAuthorNote } from './author-note.ts'
 import { baselineDisclosureRows, collectBaselineDisclosure } from './baseline-disclosure.ts'
 import type { BaselineDisclosure } from './baseline-disclosure.ts'
+import { renderComplianceSection } from '../compliance/render.ts'
 
 // ---------------------------------------------------------------- 选项与节清单
 
@@ -492,32 +493,37 @@ function section7A(c: Ctx): string {
   if (list.length === 0) {
     out.push('（无合规与知识核校条目）')
     out.push('')
-    return out.join('\n')
+  } else {
+    // 按包（编辑语）分组计数
+    const byPack = new Map<string, number>()
+    for (const x of list) {
+      const k = packLabel(x.basis?.pack?.packId ?? (x.origin === 'rule_k' ? '知识包' : ''))
+      byPack.set(k, (byPack.get(k) ?? 0) + 1)
+    }
+    out.push('按知识包分组：' + [...byPack.entries()].map(([k, v]) => `${k} ${v} 条`).join('；') + '。')
+    out.push('')
+    const rows = list.map(x => {
+      const pack = x.basis?.pack
+      const packTxt = pack ? `${packLabel(pack.packId)} v${pack.packVersion}` : (x.origin === 'rule_k' ? '知识包' : '—')
+      const status = x.triage === 'risk' ? '待核（只列待核清单）' : (x.confirmState === 'confirmed' ? '已确认' : '待确认（未进结论）')
+      return [
+        '`' + x.commentId + '`',
+        locationLabel(x, c.chapterTitles),
+        packTxt,
+        sevL(c, x.severity),
+        triL(c, x.triage),
+        status,
+        summaryOf(x),
+      ]
+    })
+    out.push(mdTable(['条目编号', '位置', '知识包', '级别', '判定', '处理状态', '事项'], rows))
+    out.push('')
   }
-  // 按包（编辑语）分组计数
-  const byPack = new Map<string, number>()
-  for (const x of list) {
-    const k = packLabel(x.basis?.pack?.packId ?? (x.origin === 'rule_k' ? '知识包' : ''))
-    byPack.set(k, (byPack.get(k) ?? 0) + 1)
+  // §7A.1 出版国标合规补丁（v2.0 §3.7）：只要有合规结果就渲染（即使知识条目为空）。
+  if (c.ctx.compliance) {
+    out.push(renderComplianceSection(c.ctx.compliance))
+    out.push('')
   }
-  out.push('按知识包分组：' + [...byPack.entries()].map(([k, v]) => `${k} ${v} 条`).join('；') + '。')
-  out.push('')
-  const rows = list.map(x => {
-    const pack = x.basis?.pack
-    const packTxt = pack ? `${packLabel(pack.packId)} v${pack.packVersion}` : (x.origin === 'rule_k' ? '知识包' : '—')
-    const status = x.triage === 'risk' ? '待核（只列待核清单）' : (x.confirmState === 'confirmed' ? '已确认' : '待确认（未进结论）')
-    return [
-      '`' + x.commentId + '`',
-      locationLabel(x, c.chapterTitles),
-      packTxt,
-      sevL(c, x.severity),
-      triL(c, x.triage),
-      status,
-      summaryOf(x),
-    ]
-  })
-  out.push(mdTable(['条目编号', '位置', '知识包', '级别', '判定', '处理状态', '事项'], rows))
-  out.push('')
   return out.join('\n')
 }
 

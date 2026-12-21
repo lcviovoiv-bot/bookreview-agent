@@ -10,11 +10,18 @@
  *  - 提交体只含 ActionRecord 字段（source:'ui', actor:'editor'），成功后 `location.reload()`。
  */
 import type { BookBlock, ReviewComment } from '../contracts.ts'
-import type { PaneBlock, ViewerState } from './state.ts'
+import type { PaneBlock, ViewerState as BaseViewerState } from './state.ts'
+import type { PdfBboxSidecar } from '../doc/pdf-annotate.ts'
+
+/**
+ * v2.0 R2-03：工作台状态 + 可选的 PDF 坐标表。
+ * 不修改 `state.ts`（契约冻结），由 render.ts 在消费端扩展类型；server.ts 传入时结构兼容即可。
+ */
+export type ViewerState = BaseViewerState & { pdfBbox?: PdfBboxSidecar | null }
 import { counts, paneBlocks, visibleComments, workLoc } from './state.ts'
 import { categoryLabel, editorLabel, editorOrigin, editorStateLabel, editorTriage } from '../report/labels.ts'
 import { severityBadgeHtml } from '../report/tokens.ts'
-import { VIEWER_SCRIPT as SCRIPT, VIEWER_STYLE as STYLE } from './app.ts'
+import { VIEWER_SCRIPT as SCRIPT, VIEWER_STYLE as STYLE, PDF_OVERLAY_CSS } from './app.ts'
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
 
@@ -187,6 +194,86 @@ function formatTabHtml(state: ViewerState): string {
 }
 
 
+// ---------------------------------------------------------------- v2.0 R2-03：PDF 坐标高亮叠加层（离线原版校样视图）
+
+/** PDF 页视图里的一条叠加框：commentId + 归一化 bbox（sidecar.comments 的条目）。 */
+export interface PdfOverlayBox {
+  commentId: string
+  stateClass: string
+  index: number
+  bbox: { page: number; x: number; y: number; w: number; h: number }
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+/**
+ * 生成「原版 PDF 校样」页视图的 HTML：每页一个 0.773（US Letter 比例）的占位画布
+ * + 绝对定位的 CSS 矩形框（x/y/w/h 为 0..1 归一化坐标，直接映射为百分比 left/top/width/height）。
+ *
+ * 设计口径（R2-03）：
+ *  - **不嵌入 PDF.js**（离线单文件，零外联）：画布是纯 CSS 占位；「原版页面图片」走同源
+ *    `GET /api/pdf-page?page=N` 的手动链接（`data-pdfpage`），或由 `/api/pdf-bbox.json` 自行取坐标表；
+ *  - 框的颜色 / 形状 / 角标与左栏 mark 同源（stateClass 与 markStateClass 相同）；
+ *    点击框 → 右栏对应 `#card-c-<commentId>` 卡片高亮；点右栏卡片 → 叠加层对应框 `.on` 并滚动到位。
+ */
+export function pdfOverlayHtml(state: ViewerState): string {
+  return pdfSection(state).html
+}
+
+/** 内部：叠加层 HTML + meta（是否启用、框数）—— 供 renderWorkspaceHtml 判断是否输出视图切换。 */
+export function pdfSection(state: ViewerState): { html: string; enabled: boolean; boxes: number } {
+  const sidecar = state.pdfBbox
+  const loaded = state.loaded !== false
+  if (!loaded) return { html: '<div class="pdfempty">尚未载入审阅结果</div>', enabled: false, boxes: 0 }
+  if (!sidecar) return { html: '<div class="pdfempty">本稿未生成 PDF 坐标表（review.pdf-bbox.json）；请用 <code>bookreview review</code> 重跑或在命令行补生成。</div>', enabled: false, boxes: 0 }
+  const all = state.effective?.comments ?? []
+  const pageCount = Math.max(1, sidecar.pages?.length ? sidecar.pages.length : 1)
+  const boxes: PdfOverlayBox[] = []
+  for (const c of all) {
+    const b = (sidecar.comments ?? {})[c.commentId]
+    if (!b) continue
+    const idx = Number(documentIndex(all, c.commentId)) + 1
+    boxes.push({ commentId: c.commentId, stateClass: markStateClassSafe(c), index: idx, bbox: { page: b.page, x: clamp01(b.x), y: clamp01(b.y), w: clamp01(b.w), h: clamp01(b.h) } })
+  }
+  // 页面容器的 data-page 从 1 起；容器用 data-pdfpage 与导出链接的 data-pdfpage 同口径
+  const pages: string[] = []
+  for (let p = 1; p <= pageCount; p++) {
+    const pg = sidecar.pages?.[p - 1]
+    // 画布宽高比：用 sidecar.pages 的旋转后宽高（MediaBox 已归一化）；缺省 US Letter
+    const pw = pg && pg.width > 0 ? pg.width : 612
+    const ph = pg && pg.height > 0 ? pg.height : 792
+    const pboxes = boxes.filter(b => b.bbox.page === p)
+    const inner = pboxes.map(b => {
+      const st = `left:${(b.bbox.x * 100).toFixed(3)}%;top:${(b.bbox.y * 100).toFixed(3)}%;width:${(b.bbox.w * 100).toFixed(3)}%;height:${(b.bbox.h * 100).toFixed(3)}%`
+      return `<div class="pdfbox ${esc(b.stateClass)}" data-cid="${esc(b.commentId)}" data-page="${p}" style="${st}"><span class="ix">${badge(b.index)}</span></div>`
+    }).join('')
+    pages.push(`<div class="pdfpage" data-page="${p}" style="aspect-ratio:${Math.round(pw)}/${Math.round(ph)}">` +
+      `<div class="ph">第 ${p} 页 · 原版校样占位（离线）<a class="pdflink" href="/api/pdf-page?page=${p}" data-pdfpage="${p}" target="_blank" rel="noopener">打开原版页面图片</a></div>` +
+      `${inner}<span class="pgno">第 ${p} 页</span></div>`)
+  }
+  const missing = sidecar.missing?.length ?? 0
+  const html = `<div class="viewtabs"><button data-pdfview="raw" class="on">原版 PDF 校样</button><button data-pdfview="text">纯文本流</button>` +
+    `<span class="note">坐标高亮 ${boxes.length} 条 · 未命中 ${missing} 条</span></div><div id="pdfpages">${pages.join('')}</div>`
+  return { html, enabled: true, boxes: boxes.length }
+}
+
+/** `document` 不可用时（Node 端渲染）→ 用评论列表的位置做 index（与 cardHtml 的 index 一致）。 */
+function documentIndex(all: ReviewComment[], commentId: string): number {
+  return all.findIndex(c => c.commentId === commentId)
+}
+
+/** stateClass：与左栏 mark 同口径（markStateClass），但这里避免循环依赖，直接按字段推导。 */
+function markStateClassSafe(c: ReviewComment): string {
+  if (c.editorState === 'stale') return 'st-stale'
+  if (c.editorState === 'adopted') return 'st-adopted'
+  if (c.editorState === 'dismissed') return 'st-dismissed'
+  if (c.editorState === 'edited') return 'st-edited'
+  if (c.triage === 'risk') return 'st-risk'
+  return 'st-open'
+}
+
 /** 渲染整页 HTML（单文件、离线可用）。 */
 export function renderWorkspaceHtml(state: ViewerState): string {
   // 未载入（服务起在空目录上）：默认打开「新建审阅」页签，审校/格式页签内容为空
@@ -222,13 +309,16 @@ export function renderWorkspaceHtml(state: ViewerState): string {
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
   const cards = visible.map((cm, i) => cardHtml(state, cm, i + 1)).join('\n')
   const left = panes.map(blockHtml).join('\n')
+  // v2.0 R2-03：PDF 坐标叠加层（仅在 state.pdfBbox 存在且载入时输出视图切换 + 页视图）
+  const pdfSec = pdfSection(state)
+  const pdfHtml = pdfSec.html
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(state.bookTitle)} · bookreview 编辑工作台</title>
-<style>${STYLE}</style>
+<style>${STYLE}${PDF_OVERLAY_CSS}</style>
 </head>
 <body>
 <header>
@@ -242,7 +332,7 @@ export function renderWorkspaceHtml(state: ViewerState): string {
     : '上传书稿并发起审阅后，这里会显示审校双栏'}</span>
 </header>
 <main>
-<section id="left" aria-label="原稿">${left}</section>
+<section id="left" aria-label="原稿"><div id="pdfview"${pdfSec.enabled ? '' : ' hidden'}>${pdfHtml}</div><div id="textview"${pdfSec.enabled ? ' hidden' : ''}>${left}</div></section>
 <section id="right" aria-label="问题">
 <div id="tab-review"${loaded ? '' : ' hidden'}>${cards}</div>
 <div id="tab-format" hidden>${formatTabHtml(state)}</div>
