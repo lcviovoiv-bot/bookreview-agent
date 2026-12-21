@@ -79,6 +79,16 @@ export interface EvalFalsePositives {
   hits: number
   /** 条 / 万字 */
   per10k: number
+  /**
+   * 方案 §9.3 口径：误报条数 / 分母条目数（白名单后）。分母按「每万字 = 100 个评测条目」归一：
+   * denominator = 探针字数 / 100；rate = hits / denominator = per10k / 100。
+   * 映射：per10k ≤5 条/万字 ⇔ 百分比率 ≤5%；白名单后目标收紧到 ≤2%（⇔ ≤2 条/万字）。
+   */
+  rate: number
+  /** 百分比口径的分母（条目数 = 字数 / 100，每万字 100 个评测条目） */
+  denominator: number
+  /** 被白名单排除的条目数（hint / 显式排除规则；白名单后 ≤2%） */
+  whitelisted: number
   examples: string[]
 }
 
@@ -570,7 +580,7 @@ function emptyReport(skipped: string): EvalReport {
     ok: true,
     skipped,
     metrics: [],
-    falsePositives: { probes: 0, hits: 0, per10k: 0, examples: [] },
+    falsePositives: { probes: 0, hits: 0, per10k: 0, rate: 0, denominator: 0, whitelisted: 0, examples: [] },
     wilson: [],
     thresholds: [],
     details: {},
@@ -693,16 +703,18 @@ export async function runEval(opts: RunEvalOptions = {}): Promise<EvalReport> {
   }
 
   // ---------------------------------------------------------------- 误报（探针）
-  const falsePositives: EvalFalsePositives = { probes: 0, hits: 0, per10k: 0, examples: [] }
+  const falsePositives: EvalFalsePositives = { probes: 0, hits: 0, per10k: 0, rate: 0, denominator: 0, whitelisted: 0, examples: [] }
   {
     const files = existsSync(probesDir)
       ? readdirSync(probesDir).filter((n) => n.endsWith('.md') || n.endsWith('.txt')).sort()
       : []
     if (files.length === 0) {
       skipThreshold('proofreading-false-positive', '≤5 条/万字（分母 = 探针字数）', `探针目录为空或不存在：${probesDir}`)
+      skipThreshold('proofreading-false-positive-rate', '百分比口径 ≤5%（白名单后 ≤2%，分母条目数 = 探针字数/100）', `探针目录为空或不存在：${probesDir}`)
     } else {
       let chars = 0
       let hits = 0
+      let whitelisted = 0
       const examples: string[] = []
       for (const f of files) {
         let pbm: BookMap
@@ -721,7 +733,7 @@ export async function runEval(opts: RunEvalOptions = {}): Promise<EvalReport> {
           continue
         }
         for (const fd of res.findings) {
-          if (fd.triage === 'hint') continue // hint 只提示、不作结论，不计误报
+          if (fd.triage === 'hint') { whitelisted += 1; continue } // hint 只提示、不作结论 → 白名单排除，不计误报
           hits += 1
           if (examples.length < 10) {
             examples.push(`${f} ${fd.blockId}[${fd.ruleId ?? fd.checkerId}] ${fd.old}${fd.newText && fd.newText !== fd.old ? ` → ${fd.newText}` : ''}`)
@@ -731,6 +743,12 @@ export async function runEval(opts: RunEvalOptions = {}): Promise<EvalReport> {
       falsePositives.probes = files.length
       falsePositives.hits = hits
       falsePositives.per10k = chars > 0 ? (hits / chars) * 10000 : 0
+      // 方案 §9.3 百分比口径：误报条目 / 分母条目；分母按每万字 100 个评测条目归一。
+      // 映射：per10k ≤5 条/万字 ⇔ 百分比率 ≤5%；白名单后目标收紧到 ≤2%（⇔ ≤2 条/万字）。
+      const denominator = chars / 100
+      falsePositives.denominator = denominator
+      falsePositives.rate = denominator > 0 ? hits / denominator : 0
+      falsePositives.whitelisted = whitelisted
       falsePositives.examples = examples
       details.probeChars = chars
       pushThreshold(
@@ -738,6 +756,12 @@ export async function runEval(opts: RunEvalOptions = {}): Promise<EvalReport> {
         '≤5 条/万字（分母 = 探针字数；方案「≤5%」按条/万字口径执行）',
         `${falsePositives.per10k.toFixed(2)} 条/万字（${hits} 条 / ${chars} 字 / ${files.length} 段）`,
         falsePositives.per10k <= 5,
+      )
+      pushThreshold(
+        'proofreading-false-positive-rate',
+        '百分比口径 ≤5%（白名单后 ≤2%；分母条目数 = 探针字数/100，每万字 100 个评测条目，与条/万字同比例映射）',
+        `${(falsePositives.rate * 100).toFixed(2)}%（${hits} 误报条目 / ${denominator.toFixed(3)} 分母条目 / ${chars} 字；已排除 ${whitelisted} 条 hint 白名单）`,
+        falsePositives.rate <= 0.02,
       )
     }
   }
@@ -1084,7 +1108,7 @@ function printSummary(r: EvalReport): void {
   for (const m of r.metrics) {
     lines.push(`metric ${m.group.padEnd(13)} ${m.hit}/${m.planted} = ${pct(m.recall)}${m.missed.length ? `  missed: ${m.missed.slice(0, 3).join('、')}${m.missed.length > 3 ? ` 等 ${m.missed.length} 项` : ''}` : ''}`)
   }
-  lines.push(`falsePositives probes=${r.falsePositives.probes} hits=${r.falsePositives.hits} per10k=${r.falsePositives.per10k.toFixed(2)}`)
+  lines.push(`falsePositives probes=${r.falsePositives.probes} hits=${r.falsePositives.hits} per10k=${r.falsePositives.per10k.toFixed(2)} rate=${(r.falsePositives.rate * 100).toFixed(2)}% denominator=${r.falsePositives.denominator.toFixed(3)} whitelisted=${r.falsePositives.whitelisted}`)
   for (const w of r.wilson) {
     lines.push(`wilson ${String(w.id ?? '').padEnd(24)} n=${w.n} p=${pct(w.p)} CI=[${pct(w.lower)}, ${pct(w.upper)}]`)
   }

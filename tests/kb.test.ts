@@ -7,8 +7,8 @@
  *      certain / compliance / basis.pack 必带 / confirmSeverity BLOCKER）；同日同一 position 多条记录按 asOf 择在位者；
  *      effectiveFrom > asOf 的条目不作为依据；缺 effectiveFrom 的 M-K2 条目跳过并计 entriesMissingDate。
  *   2. M-K3 法规：名称 / 文号 / 条款号（已记载）/ 条款号落空 / 废止 / 被取代。
- *   3. M-K1 规范词 / 异形词 / 辞书 definition 基线：definition → suspected + MINOR + single_pass +
- *      「非权威释义，待核辞书」必现、不得 error/BLOCKER。
+ *   3. M-K1 规范词 / 异形词 / 辞书 definition 基线：definition → origin rule / 非确认 advice / suspected +
+ *      MINOR + single_pass +「非权威释义，待核辞书」必现、不得 error/BLOCKER。
  *   4. M-K1 纪年 / 地名：era_mismatch（相差 ≥1 年 → confirmSeverity BLOCKER）正反例；
  *      place_admin_error（层级 / 归属矛盾 → BLOCKER）正反例；其余 MAJOR。
  *   5. M-K2N：P1 正例（可算且 holder != claim）、P1 反例（holder == claim 不命中）、任职链缺口（计 chainGaps、不命中）、
@@ -18,7 +18,8 @@
  *      >7 天 ≤14 天 warn 不降级、asOf < effectiveFrom 不命中。
  *   6. basis.pack 必带且 effectiveFrom 按包校验（M-K2/M-K2N/M-K3 非空；M-K1/M-K4 null）。
  *   7. 全局不变量：old === block.text.slice(charStart,charEnd)；excluded 块不扫；确定性（两次 JSON 相同）；
- *      rule_k 恒 confirmState pending / triage suspected / severity ≤ MAJOR；stats 计数与 byRuleId / byPack 一致。
+ *      rule_k 恒 confirmState pending / triage suspected / severity ≤ MAJOR（辞书 definition 为独立非确认 advice 例外）；
+ *      stats 计数与 byRuleId / byPack 一致。
  *   8. 验收后加固（task-29 / D-1…D-7）：
  *      D-1 条款号就近归属（跨法规不再误报）；D-2 无条款元数据的条目不做存在性判定（不报落空，只 warn）；
  *      D-3 纪年只认紧邻括注年份或同句无其他纪年时的年份（相邻年份不再误报 era_mismatch）；
@@ -180,6 +181,8 @@ function byRule(r: KbResult, ruleId: string): KbFinding[] {
 function assertInvariants(bm: BookMap, r: KbResult): void {
   const textOf = new Map(bm.blocks.map((b) => [b.blockId, b.text]))
   for (const f of [...r.findings, ...r.riskItems]) {
+    // M-5：辞书 definition 是独立非确认 advice 路径，不适用 rule_k 的 pending 不变量。
+    const definitionAdvice = f.ruleTag === 'definition_non_authoritative'
     assert.equal(f.checkerId, KB_CHECKER_ID)
     assert.equal(f.category, KB_CATEGORY)
     if (f.blockId === '') {
@@ -201,6 +204,14 @@ function assertInvariants(bm: BookMap, r: KbResult): void {
     if (['M-K1', 'M-K4'].includes(f.basis.packId)) assert.equal(f.basis.effectiveFrom, null)
   }
   for (const f of r.findings) {
+    if (f.ruleTag === 'definition_non_authoritative') {
+      assert.equal(f.origin, 'rule')
+      assert.equal(f.confirmState, undefined)
+      assert.equal(f.confirmSeverity, undefined)
+      assert.equal(f.newText, undefined)
+      assert.equal(f.severity, 'MINOR')
+      continue
+    }
     assert.equal(f.origin, 'rule_k')
     assert.equal(f.confirmState, 'pending')
     assert.equal(f.triage, 'suspected')
@@ -428,13 +439,16 @@ test('M-K1 辞书 definition 基线：suspected + MINOR + single_pass + 「非�
   assert.equal(d.old, '觊觎')
   assert.equal(d.triage, 'suspected')
   assert.equal(d.severity, 'MINOR')
-  assert.equal(d.confirmSeverity, 'MINOR')
+  assert.equal(d.origin, 'rule')
+  assert.equal(d.confirmState, undefined)
+  assert.equal(d.confirmSeverity, undefined)
   assert.equal(d.confidence, 'single_pass')
   assert.equal(d.ruleTag, 'definition_non_authoritative')
   assert.ok(d.message.includes('非权威释义，待核辞书'), `message 必须含强制文案: ${d.message}`)
   assert.ok((d.note ?? '').includes('非权威释义，待核辞书'))
-  assert.equal(d.origin, 'rule_k')
-  assert.equal(d.confirmState, 'pending')
+  assert.equal(d.origin, 'rule')
+  assert.equal(d.confirmState, undefined)
+  assert.equal(d.newText, undefined)
   const rank: Severity[] = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION']
   assert.ok(rank.indexOf(d.severity) >= rank.indexOf('MINOR'))
   // 不进 error
@@ -455,6 +469,19 @@ test('M-K1 辞书 definition：反例（未出现词条 → 0 命中）；非 no
   assert.ok(d.message.includes('非权威释义，待核辞书'))
   assert.equal(d.severity, 'MINOR')
   assert.equal(d.confidence, 'single_pass')
+})
+
+test('M-5：辞书 definition 独立非确认路径（origin rule / suspected / MINOR / 无 confirmState / 无 suggestedEdit）', () => {
+  const r = run([mkBlock(0, '他对奖项觊觎已久。')], [k1Pack()])
+  const d = r.findings.find((f) => f.ruleId === 'KB-MK1-DEFINITION')!
+  assert.equal(d.origin, 'rule')
+  assert.equal(d.triage, 'suspected')
+  assert.equal(d.severity, 'MINOR')
+  assert.ok(!('confirmState' in d))
+  assert.ok(!('confirmSeverity' in d))
+  assert.equal(d.newText, undefined)
+  assert.ok(d.message.includes('非权威释义，待核辞书'))
+  assert.equal(r.stats.byTriage.error, 0)
 })
 
 // ================================================================ 4. M-K1 纪年 / 地名
@@ -929,6 +956,11 @@ test('全量：混合 4 个包 + 各类条目 → 逐条不变量成立（old ==
   assert.ok(r.findings.length >= 10)
   // 每条 rule_k 的 confirmSeverity 在 §7.1 表内
   for (const f of r.findings) {
+    if (f.ruleTag === 'definition_non_authoritative') {
+      // M-5：辞书 definition 是非确认 advice 路径，不参与 confirmSeverity 矩阵。
+      assert.equal(f.confirmSeverity, undefined)
+      continue
+    }
     assert.ok(['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR'].includes(f.confirmSeverity as string))
   }
   // 序列化后确定性

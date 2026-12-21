@@ -17,6 +17,8 @@
  *      缺字段（undefined）或空串 → 拒
  *   3. formulations：oldPattern / newPattern 非空且不同；effectiveFrom 合法；sourceEventId 非空
  *   4. 每日条目量 ≤40：按 date 分组 appointments + formulations 合计 ≤40 条/日（AFFAIRS.dailyEntryLimit）
+ *   4a. 结构化字段双人复核：每条必须带 enteredBy / reviewedBy / reviewedAt，二人不同且 reviewedAt ≥ 事件 date；
+ *       缺失 / 同人 / 复核早于录入日期 → error（拒打包）。
  *   5. 审签（A/B 角双签，全必填）：
  *        signedOffBy（A 角）、countersignedBy（B 角，必须与 A 角不同）、signedOffAt（ISO 时间）、
  *        signedOffSha256 === 内容 sha256（= packContentSha256(entriesText, originsText)，与审签人无关；
@@ -84,9 +86,10 @@ export interface NewsItem {
   sourceUrl: string
   appointments?: NewsAppointment[]
   formulations?: NewsFormulation[]
-  /** 可选：录入人 / 复核人（写入 origins） */
+  /** 录入人 / 复核人（A/B 角必须不同；写入 origins） */
   enteredBy?: string
   reviewedBy?: string
+  /** 复核时间（ISO 8601 日期或日期时间；不得早于事件 date） */
   reviewedAt?: string
   [k: string]: unknown
 }
@@ -205,8 +208,20 @@ export function validateNews(input: unknown): NewsValidation {
     }
   }
   for (const it of items) {
-    if (typeof it.enteredBy !== 'string' || it.enteredBy.trim() === '') warnings.push(`event ${it.eventId}: no enteredBy (origins.jsonl 应记录入人)`)
-    if (typeof it.reviewedBy !== 'string' || it.reviewedBy.trim() === '') warnings.push(`event ${it.eventId}: no reviewedBy (origins.jsonl 应记复核人)`)
+    const who = `event ${it.eventId}`
+    const enteredBy = typeof it.enteredBy === 'string' ? it.enteredBy.trim() : ''
+    const reviewedBy = typeof it.reviewedBy === 'string' ? it.reviewedBy.trim() : ''
+    if (enteredBy === '') errors.push(`${who}: enteredBy missing (A/B 角双人复核必填；origins.jsonl 应记录入人)`)
+    if (reviewedBy === '') errors.push(`${who}: reviewedBy missing (A/B 角双人复核必填；origins.jsonl 应记复核人)`)
+    if (enteredBy !== '' && reviewedBy !== '' && enteredBy === reviewedBy) errors.push(`${who}: enteredBy == reviewedBy (录入 / 复核必须不同人)`)
+    if (typeof it.reviewedAt !== 'string' || it.reviewedAt.trim() === '') {
+      errors.push(`${who}: reviewedAt missing (origins.jsonl 应记复核时间)`)
+    } else {
+      const t = it.reviewedAt.trim()
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : (isIsoDateTime(t) ? t.slice(0, 10) : '')
+      if (day === '') errors.push(`${who}: reviewedAt invalid ('${it.reviewedAt}', need ISO date / datetime)`)
+      else if (isIsoDate(it.date) && day < it.date) errors.push(`${who}: reviewedAt ${day} < date ${it.date} (复核早于录入日期)`)
+    }
   }
   return { ok: errors.length === 0, errors, warnings, items }
 }

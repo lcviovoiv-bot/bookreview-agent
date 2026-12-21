@@ -70,6 +70,8 @@ import {
 import { computeVerdict, renderVerdictBlock, unprocessedCounts } from './verdict.ts'
 import { buildRoadmap } from './roadmap.ts'
 import { ensureAuthorNote } from './author-note.ts'
+import { baselineDisclosureRows, collectBaselineDisclosure } from './baseline-disclosure.ts'
+import type { BaselineDisclosure } from './baseline-disclosure.ts'
 
 // ---------------------------------------------------------------- 选项与节清单
 
@@ -174,6 +176,28 @@ function sortByPositionAndSeverity(list: ReviewComment[]): ReviewComment[] {
 
 // ---------------------------------------------------------------- §1
 
+function baselineOf(c: Ctx): BaselineDisclosure | null {
+  if (c.ctx.baselineDisclosure !== undefined) {
+    if (c.ctx.baselineDisclosure === null) return null
+    if (c.ctx.outDir || c.ctx.packsDir) {
+      const d = collectBaselineDisclosure(c.ctx.outDir ?? '', c.ctx.packsDir ?? 'packs')
+      return { ...d, ...c.ctx.baselineDisclosure }
+    }
+    return c.ctx.baselineDisclosure
+  }
+  const outDir = c.ctx.outDir
+  if (!outDir) return null
+  return collectBaselineDisclosure(outDir, c.ctx.packsDir ?? 'packs')
+}
+
+function baselineWarningLines(d: BaselineDisclosure | null): string[] {
+  if (!d) return []
+  const out: string[] = []
+  if (d.dataAsOfWarn) out.push(`> 首页告警：dataAsOf ${d.dataAsOf} 距评审日 ${d.dataAsOfAgeDays} 天（>7 天）${d.dataAsOfStale ? '；已超 14 天，涉政结论强制待核（stale）' : ''}。`)
+  for (const w of d.warnings) out.push(`> ${w}`)
+  return out
+}
+
 function section1(c: Ctx): string {
   const { doc, ctx } = c
   const out: string[] = []
@@ -205,6 +229,7 @@ function section1(c: Ctx): string {
     ['问题条目总数', String(c.comments.length)],
   ]))
   out.push('')
+  const baseline = baselineOf(c)
   out.push('### 1.1 Q0 质检')
   out.push('')
   const q = ctx.quality
@@ -225,7 +250,27 @@ function section1(c: Ctx): string {
     }
   }
   out.push('')
-  out.push('### 1.2 替代降级披露')
+  out.push('### 1.2 替代版知识基线披露（M-2）')
+  out.push('')
+  for (const w of baselineWarningLines(baseline)) out.push(w)
+  if (baseline) {
+    out.push(mdTable(['披露项', '内容'], baselineDisclosureRows(baseline).map(([k, v]) => [k, v])))
+    out.push('')
+    out.push(`${packLabel('M-K2')} 五类覆盖缺口：${baseline.k2Five.map((g) => `${g.label} ${g.count}/${g.target}（缺 ${g.gap}）`).join('；')}`)
+    out.push('')
+    out.push(`首页提示：${baseline.procurementAdvice}`)
+  } else {
+    out.push(mdTable(['披露项', '内容'], [
+      ['知识包', '未提供（非 mock 包）'],
+      [`${packLabel('M-K2')} 待核 / 涉政条目`, '未提供（非 mock 包）'],
+      ['辞书基线覆盖 / 待核', '未提供（非 mock 包）'],
+      ['晚于基准日条目数', '未提供（非 mock 包）'],
+      ['调用重试 / 补跑次数', '未提供（非 mock 包）'],
+      ['上下文裁剪', '未提供（非 mock 包）'],
+    ]))
+  }
+  out.push('')
+  out.push('### 1.3 替代降级披露')
   out.push('')
   const riskCount = c.comments.filter(isRiskComment).length
   out.push(`- 待核清单：${riskCount} 条（只列待核清单，不下结论）`)
@@ -234,7 +279,7 @@ function section1(c: Ctx): string {
   out.push(`- 未确认候选（长尾）：${unconfirmedLongtail(c)} 条`)
   out.push(`- 未锚定候选：${ctx.unanchored ?? 0} 条`)
   const packs = ctx.packVersions ?? []
-  out.push(`- 知识包：${packs.length ? packs.map(p => `${packLabel(p.packId)} v${p.version}（${p.builtAt}）`).join('；') : '未提供'}`)
+  out.push(`- 知识包：${packs.length ? packs.map(p => `${packLabel(p.packId)} v${p.version}（${p.builtAt}）`).join('；') : baseline ? baseline.packVersions.map((p) => `${packLabel(p.packId)} ${p.version}（${p.builtAt}）`).join('；') : '未提供（非 mock 包）'}`)
   out.push('')
   return out.join('\n')
 }
@@ -812,7 +857,7 @@ function section12(c: Ctx): string {
   out.push('### 12.5 知识包版本与日期')
   out.push('')
   const packs = ctx.packVersions ?? []
-  if (packs.length === 0) out.push('知识包：未提供。')
+  if (packs.length === 0) out.push(`知识包：${baselineOf(c) ? baselineOf(c)!.packVersions.map((p) => `${packLabel(p.packId)} ${p.version}（${p.builtAt}）`).join('；') : '未提供（非 mock 包）'}`)
   else {
     out.push(mdTable(['知识包', '版本', '构建日', '审签'], packs.map(p => [
       packLabel(p.packId),
@@ -848,7 +893,20 @@ function section12(c: Ctx): string {
     if (dg.length > 30) out.push(`> 另有 ${dg.length - 30} 条见 disagreement 原始记录。`)
   }
   out.push('')
-  out.push('### 12.7 其他披露')
+  out.push('### 12.7 替代版基线覆盖缺口与采购建议（M-2）')
+  out.push('')
+  const b12 = baselineOf(c)
+  if (b12) {
+    out.push(mdTable(['披露项', '内容'], baselineDisclosureRows(b12).map(([k, v]) => [k, v])))
+    out.push('')
+    for (const g of b12.gaps) out.push(`- ${g.replace(/M-K2/g, packLabel('M-K2')).replace(/M-K1/g, packLabel('M-K1'))}`)
+    out.push('')
+    out.push(b12.procurementAdvice)
+  } else {
+    out.push('未提供（非 mock 包）')
+  }
+  out.push('')
+  out.push('### 12.8 其他披露')
   out.push('')
   out.push(mdTable(['披露项', '数值'], [
     ['任职链缺口', String(ctx.chainGaps ?? 0)],
@@ -861,7 +919,7 @@ function section12(c: Ctx): string {
   ]))
   out.push('')
   if (!c.author) {
-    out.push('### 12.8 内部审计字段（内部）')
+    out.push('### 12.9 内部审计字段（内部）')
     out.push('')
     out.push('（本小节仅编辑可见，标注「内部」；报告正文与作者版不含任何内部枚举。）')
     out.push('')
@@ -944,7 +1002,7 @@ export function renderReport(doc: ReportDoc, ctx: ReportContext = {}, opts: Rend
 }
 
 /**
- * 作者版报告：author 编辑语、去 §12 内部账（§12.8 内部审计字段不渲染）、§0 去置信；
+ * 作者版报告：author 编辑语、去 §12 内部账（§12.9 内部审计字段不渲染）、§0 去置信；
  * §1–§12 节号不变（§12 仅保留对外可披露的覆盖 / 待核 / 知识包 / disagreement 摘要）。
  */
 export function renderAuthorReport(doc: ReportDoc, ctx: ReportContext = {}): string {

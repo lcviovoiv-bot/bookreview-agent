@@ -11,16 +11,18 @@
  *   - 'definition' → 辞书释义基线命中（**非权威**）：
  *       只做字面命中该词条（entry.text），**不对释义正确性下结论**，只给「非权威释义，待核辞书」候选；
  *       triage 'suspected'、severity 'MINOR'、confidence 'single_pass'、ruleTag 'definition_non_authoritative'、
- *       confirmSeverity 'MINOR'（不得 BLOCKER / CRITICAL，不进 error）；
+  *       origin 'rule' / 无 confirmState / 无 confirmSeverity（不得 BLOCKER / CRITICAL，不进 error，不进系统替换）；
  *       文案**强制**含「非权威释义，待核辞书」。
  *   - 其它 kind 由 era.ts 处理（era / place）。
  *
- * 命中一律：origin 'rule_k'、confirmState 'pending'、triage 'suspected'、severity ≤ MAJOR、category 'compliance'、
- * basis.pack 必带（M-K1：effectiveFrom = null + packBuiltAt）。
+ * 规范词命中：origin 'rule_k'、confirmState 'pending'、triage 'suspected'、severity ≤ MAJOR、category 'compliance'；
+ * 辞书 definition 命中：origin 'rule'、triage 'suspected'、severity MINOR、无 confirmState/confirmSeverity/newText、
+ * 文案强制含「非权威释义，待核辞书」（§7.2），走非确认 advice 路径。basis.pack 恒必带（M-K1：effectiveFrom = null + packBuiltAt）。
  */
 import type { BookMap } from '../../contracts.ts'
 import type { PackEntry } from '../../pack/types.ts'
 import {
+  adviceCandidate,
   basisOf,
   countEmptyLiteral,
   emptyPass,
@@ -58,7 +60,7 @@ function definitionGloss(entry: PackEntry): string {
   return d
 }
 
-/** M-K1 规范词 / 异形词 / 辞书 definition 检查：返回 rule_k 候选。 */
+/** M-K1 规范词 / 异形词 / 辞书 definition 检查：规范词返回 rule_k 候选，definition 返回非确认 advice 候选。 */
 export function checkNorms(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResult {
   const out = emptyPass()
   const blocks = scannableBlocks(bm).list
@@ -80,7 +82,7 @@ export function checkNorms(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassRe
         const nonAuth = isNonAuthoritative(entry)
         for (const { block } of blocks) {
           for (const hit of scanLiterals(block.text, [word])) {
-            out.candidates.push(ruleKCandidate({
+            out.candidates.push(adviceCandidate({
               packId: 'M-K1',
               basis,
               ruleId: 'KB-MK1-DEFINITION',
@@ -92,7 +94,6 @@ export function checkNorms(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassRe
               message: `${DEFINITION_LABEL}：词条「${hit.literal}」命中 M-K1 辞书释义基线（非权威${nonAuth ? '' : '；包未标 non_authoritative'}）${gloss ? `；基线释义：${gloss}` : ''}。须编辑对照授权辞书后再定。`,
               severity: 'MINOR',
               confidence: 'single_pass',
-              confirmSeverity: 'MINOR',
               note: `${DEFINITION_LABEL}；source=${nonAuth ? 'non_authoritative' : 'unspecified'}`,
             }))
           }

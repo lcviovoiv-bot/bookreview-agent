@@ -15,6 +15,22 @@ export const PROFILE = {
   planTemperature: 0.0,
 } as const
 
+/**
+ * v1.7 §4 行 166：锁死双档 `EXTRA_HIGH / THINKING_HIGH`（与 PROFILE.name 并列）。
+ * THINKING_HIGH 是思考/推理强度档位：doctor 探测 reasoning_effort 时优先尝试本档，
+ * 端点不接受时按降级阶梯回退（low/medium/high）并在 runtime.warnings 留痕，不降 PROFILE、不截断。
+ */
+export const THINKING_HIGH = {
+  /** 档位名（与 PROFILE.name 组成方案锁定的双档） */
+  name: 'THINKING_HIGH',
+  /** reasoning_effort 探测优先级：首选 high（等价 THINKING_HIGH），再试端点常见别名，最后降级阶梯 */
+  preferredEfforts: ['high', 'medium', 'low'] as const,
+  /** enable_thinking 风格的布尔参数别名（部分端点用该参数代替 reasoning_effort） */
+  enableThinkingParam: 'enable_thinking',
+  /** 端点完全不接受推理参数时的补偿策略：4 路独立 + 输出上限拉满（不降档、不截断） */
+  fallback: { verifiers: PROFILE.verifiers, strategy: '4-independent-verifiers-and-max-output' } as const,
+} as const
+
 /** Call budget for a 300k-char / 12-chapter / 40-window book (v1.7 §3). */
 export const CALL_BUDGET = { base: 328, retryCap: 164, hardCap: 492 } as const
 export const FORMAT: { specPerCall: number; specPerRequest: number; formatCallLimit: number } = { specPerCall: 1, specPerRequest: 10, formatCallLimit: 10 }

@@ -20,12 +20,14 @@
  *                        来源：MIT 仓库 lcviovoiv-bot/deepreview 的 UI-GOOGLE-STYLE-DESIGN §9。
  *   replay-check-independent  eval/replay-check.ts（有效视图的独立第二实现）去注释后不得 import src/store/* 或 src/fuse/*
  *                        ——否则「独立复核」退化为与被复核方共享实现，§9.3「独立第二实现」不成立。
+ *   etype-coverage        src/mechanical/etype-map.ts 13 项对照表覆盖率 ≥11/13，gap 恰为「译文检查/不规范名词」（方案 §4 P2 / §9.3）。
  *
  * 用法：`node eval/ci-assert.ts`（打印 JSON 到 stdout；exit 0/1）。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkEtypeCoverage } from '../src/mechanical/etype-map.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SRC = join(ROOT, 'src')
@@ -268,6 +270,12 @@ export function runCiAssert(): CiCheck[] {
       hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
     }
     checks.push({ id: 'replay-check-independent', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- etype-coverage：方案 §4 P2 / §9.3 要求 13 项对照表覆盖率 ≥11/13、gap 固定为两项
+  {
+    const r = checkEtypeCoverage()
+    checks.push({ id: 'etype-coverage', ok: r.ok, hits: r.reasons, detail: r.ok ? '11/13' : r.reasons.join('; ') })
   }
 
   return checks

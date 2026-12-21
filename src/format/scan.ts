@@ -39,6 +39,10 @@ export interface FormatConflict {
   reviewNew: string
   editorState: string
   forcedOverDismissed?: { commentId: string; reason: string }
+  /** F-LITERAL-PAIR 命中 K 包区间：强制二次确认，任何 --force 不得覆盖。 */
+  needsSecondConfirm?: boolean
+  forceForbidden?: boolean
+  reason?: string
 }
 
 export interface FormatNeedReview {
@@ -203,14 +207,29 @@ export function scanBook(
 
         // 1) K 包 / ref_llm 覆盖优先（不可 force）
         let reviewReason: { reason: string; commentId: string } | null = null
+        let packCovered = false
         for (const c of blockComments) {
           const r = needsReviewOf(c, hit.charStart, hit.charEnd)
           if (r !== null) {
             reviewReason = { reason: r, commentId: c.commentId }
+            if (c.origin === 'rule_k' && c.basis?.pack) packCovered = true
             break
           }
         }
         if (reviewReason !== null) {
+          if (rule.ruleId === 'F-LITERAL-PAIR' && packCovered) {
+            conflicts.push({
+              fmtId,
+              commentId: reviewReason.commentId,
+              formatNew: hit.new,
+              reviewNew: '',
+              editorState: 'open',
+              needsSecondConfirm: true,
+              forceForbidden: true,
+              reason: 'F-LITERAL-PAIR 命中 K 包区间（涉政 / 讲话 / 法规 / 时政），须二次确认且不允许 --force',
+            })
+            continue
+          }
           item.needsReview = true
           needsReview.push({
             fmtId,

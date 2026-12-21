@@ -92,10 +92,24 @@ export interface LoadedPack {
   version: string
 }
 
+/** trust.json 中单个公钥的可审计记录（D-054 / M-4）。 */
+export interface TrustKeyRecord {
+  /** SPKI 公钥 PEM */
+  publicKeyPem: string
+  /** 谁签发了这条公钥记录：创世钥自签（signedBy 等于自身 keyId）或旧 keyId */
+  signedBy: string
+  /** 签发签名：对规范化消息 `bookreview.trust-key/1\n<keyId>\n<signedBy>\n<publicKeyPem>` 的 ed25519 base64 */
+  signature: string
+  /** 签署时间（ISO 8601）；创世钥可省略 */
+  rotatedAt?: string
+  /** 创世钥 / bootstrap 标记（自签或人工导入） */
+  bootstrap?: boolean
+}
+
 /** packs/trust.json：公钥表 + 当前验签公钥 id。 */
 export interface TrustFile {
-  /** keyId → ed25519 公钥 PEM（SPKI） */
-  keys: Record<string, string>
+  /** keyId → 公钥记录（兼容旧格式：PEM 字符串；loadTrust 会保留原样） */
+  keys: Record<string, string | TrustKeyRecord>
   /** 当前验签公钥 id（必须在 keys 中） */
   current: string
   /** 可选：最近轮换时间（记录用） */

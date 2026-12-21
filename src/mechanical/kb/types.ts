@@ -25,8 +25,8 @@ export const KB_CHECKER_ID = 'kb' as const
 /** K 命中的 category（涉政 / 法规 / 规范 / 辞书统一归 compliance）。 */
 export const KB_CATEGORY = 'compliance' as const
 
-/** 命中来源档位：rule_k = 程序谓词 / 逐字命中候选；model = 只进待核清单的 risk 提示。 */
-export type KbOrigin = 'rule_k' | 'model'
+/** 命中来源档位：rule = 非确认候选（辞书释义）；rule_k = 程序谓词 / 逐字命中候选；model = 只进待核清单的 risk 提示。 */
+export type KbOrigin = 'rule' | 'rule_k' | 'model'
 /** K 检查器只产出这两档 triage。 */
 export type KbTriage = Extract<Triage, 'suspected' | 'risk'>
 

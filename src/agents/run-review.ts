@@ -116,6 +116,8 @@ import { BrError, errMsg } from '../util/errors.ts'
 import { writeJson, writeText } from '../util/json.ts'
 import { logger } from '../util/logger.ts'
 import { runCards } from './cards.ts'
+import { buildAllWindowAffairs, buildChapterAffairs } from './affairs.ts'
+import type { AffairsItem, ChapterAffairsContext, WindowAffairsContext } from './affairs.ts'
 import { runChapterMerge } from './merge.ts'
 import { parseRefWithLlmDetailed } from './parse-ref.ts'
 import { PARSE_REF_LIMIT, buildRefLlmFindings, isDirtyRef, runRefLlmParse } from './ref-compare.ts'
@@ -225,6 +227,8 @@ export interface RunReviewOptions {
   model: string
   apiKey?: string
   asOf?: string
+  /** 显式 --as-of 已经 CLI 闸门确认（方案 §5 行 268）；写入 audit.json.asOfConfirmed */
+  asOfConfirmed?: boolean
   arm?: Arm
   precision?: Precision
   resume?: boolean
@@ -301,16 +305,35 @@ function mechanicalKnownText(mech: MechFinding[], win: Window): string {
     .join('\n')
 }
 
-/** 一窗的 WindowContextInput（书卡 / 前后章卡 / 本章台账 / 本窗机械已知项）。 */
-function windowCtxInput(bm: BookMap, win: Window, cards: CardsResult | null, ledger: LedgerStore, mech: MechFinding[]): WindowContextInput {
-  if (!cards) return {}
+/** 一窗的 WindowContextInput（书卡 / 前后章卡 / 本章台账 / 本窗机械已知项 / 本窗时政 top-k）。 */
+function windowCtxInput(
+  bm: BookMap,
+  win: Window,
+  cards: CardsResult | null,
+  ledger: LedgerStore,
+  mech: MechFinding[],
+  windowAffairs: WindowAffairsContext | null,
+): WindowContextInput {
+  const affairs: AffairsItem[] = []
+  const rec = windowAffairs?.windows?.find((w) => w.windowId === win.windowId)
+  for (const e of rec?.entries ?? []) {
+    affairs.push({
+      eventId: e.eventId,
+      date: e.date,
+      effectiveFrom: e.effectiveFrom,
+      exactText: e.exactText,
+      ...(e.category ? { category: e.category } : {}),
+    })
+  }
+  if (!cards && affairs.length === 0) return {}
   const chapterCards: Record<string, string> = {}
-  for (const [cid, cc] of Object.entries(cards.chapterCards)) chapterCards[cid] = chapterCardText(cc)
+  for (const [cid, cc] of Object.entries(cards?.chapterCards ?? {})) chapterCards[cid] = chapterCardText(cc)
   return {
-    bookCard: bookCardText(cards.bookCard),
+    ...(cards ? { bookCard: bookCardText(cards.bookCard) } : {}),
     chapterCards,
-    ledgerText: chapterLedgerText(ledger, win.chapterId),
+    ledgerText: ledger ? chapterLedgerText(ledger, win.chapterId) : '',
     mechanicalKnown: mechanicalKnownText(mech, win),
+    ...(affairs.length > 0 ? { affairs } : {}),
   }
 }
 
@@ -561,19 +584,21 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     )
   }
 
-  // ---- 职务声明 claims（S2.5 / S3 的确定性部分） ----
+  // ---- 职务声明 claims（S2.5 的确定性部分；PROOF 的 claim_suspect 在 S4 后追加） ----
   let claims: Claim[] = extractClaims(bm)
   writeJson(p.claims, claims)
   put('claims.json')
 
   // ---- K 字面检查（有 packsDir 才跑；0 次调用） ----
   let kbRes: KbResult | null = null
+  let loadedPacks: LoadedPack[] = []
   if (typeof o.packsDir === 'string' && o.packsDir.trim() !== '') {
     const lp = loadPacksFrom(o.packsDir)
     warnings.push(...lp.warnings)
+    loadedPacks = lp.packs
     if (lp.packs.length > 0) {
       try {
-        kbRes = checkKb(bm, lp.packs, { asOf, claims, effectiveNow: asOf })
+        kbRes = checkKb(bm, lp.packs, { asOf, claims, effectiveNow: today() })
         writeJson(join(outDir, 'kb-findings.json'), kbRes)
         put('kb-findings.json')
         warnings.push(...(kbRes.warnings ?? []))
@@ -642,9 +667,41 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     }
   }
 
+  // ---- S2.5 章级时政检索（0 次调用；依赖 S2 的书卡 / 章卡 / 台账） ----
+  let chapterAffairs: ChapterAffairsContext | null = null
+  try {
+    chapterAffairs = buildChapterAffairs({
+      bm,
+      cards,
+      ledger,
+      claims,
+      packs: loadedPacks,
+      asOf,
+      effectiveNow: today(),
+    })
+    writeJson(p.chapterAffairsContext, chapterAffairs)
+    put('chapter-affairs-context.json')
+    warnings.push(...chapterAffairs.warnings)
+  } catch (e) {
+    warnings.push(`buildChapterAffairs 失败: ${errMsg(e)}`)
+  }
+
   if (arm === 'B' && used() >= hardCap) {
     hitCap = true
     warnings.push(`调用账触顶（硬上限 ${hardCap}）：S2 后已达 ${used()} 次，停止新增调用（S4 / S6 未完成）`)
+  }
+
+  // ---- S3.5 窗口时政裁剪（0 次调用；≤8 条 / 单条 ≤400 字 / no-affairs / 孤块并入） ----
+  let windowAffairs: WindowAffairsContext | null = null
+  try {
+    windowAffairs = buildAllWindowAffairs({ chapterContext: chapterAffairs, windows })
+    writeJson(p.windowAffairsContext, windowAffairs)
+    put('window-affairs-context.json')
+    if (windowAffairs.summary.noAffairsWindows > 0) {
+      warnings.push(`S3.5 时政裁剪：${windowAffairs.summary.noAffairsWindows}/${windowAffairs.summary.totalWindows} 窗无时政命中（no-affairs）`)
+    }
+  } catch (e) {
+    warnings.push(`buildAllWindowAffairs 失败: ${errMsg(e)}`)
   }
 
   // ---- S4 窗口评审 ----
@@ -679,7 +736,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
           windowKeysReviewed.add(key)
         } else {
           try {
-            res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings), {
+            res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
               precision,
               includeProof: true,
             })
@@ -721,7 +778,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
           windowKeysReviewed.add(key)
         } else {
           try {
-            res = await runProof(llm, bm, win, {}, { precision })
+            res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), { precision })
           } catch (e) {
             if (!isAuthError(e)) throw e
             authAbort('S4')
@@ -1037,6 +1094,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   let md = ''
   let html = ''
   const reportCtx = {
+    // 方案 §5/§9.2：报告层从产物与包目录读取基线披露（M-2）；缺字段时渲染为「未提供（非 mock 包）」
+    outDir,
+    packsDir: typeof o.packsDir === 'string' && o.packsDir.trim() !== '' ? o.packsDir : '',
     quality: o.quality ?? null,
     coverage,
     mechanical: mech.coverage,
@@ -1055,7 +1115,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     dataAsOf: doc.dataAsOf,
     asOfStale: doc.asOfStale,
     staleAtReview: doc.staleAtReview,
-    ...(kbRes ? { chainGaps: kbRes.chainGaps, claimsNotExtracted: kbRes.claimsNotExtracted } : {}),
+    chainGaps: chapterAffairs?.chainGaps ?? kbRes?.chainGaps ?? 0,
+    claimsNotExtracted: kbRes?.claimsNotExtracted ?? 0,
+    noAffairsWindows: windowAffairs?.summary?.noAffairsWindows ?? 0,
+    affairsEntries: windowAffairs?.summary?.entries ?? 0,
   }
   try {
     const rep = (await import('../report/index.ts')) as unknown as {
@@ -1121,9 +1184,14 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     'coverage-mechanical.json',
     'windows.json',
     'coverage.json',
+    'chapter-affairs-context.json',
+    'window-affairs-context.json',
     'claims.json',
   ])
   const calls: RunCalls = { baseCalls, retryCalls, rerunCalls: reruns(), hardCap, hitCap }
+  // 方案 §8C.8 行 779：format 白话草案调用单独披露（不计入 328/492；D-025 仅豁免 runtime.json 与预算）
+  const { readFormatCalls } = await import('../format/draft.ts')
+  const formatCalls = readFormatCalls(outDir)
   writeJson(p.audit, {
     schema: 'bookreview/audit-run/1',
     bookId: bm.bookId,
@@ -1132,6 +1200,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     precision,
     ...(o.scanOnly === true ? { scanOnly: true } : {}),
     asOf,
+    asOfConfirmed: o.asOfConfirmed === true,
     chapters: bm.chapters?.length ?? 0,
     windows: windows.length,
     calls,
@@ -1149,6 +1218,9 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     // 未发出 HTTP 的失败次数（连接被拒 / DNS 失败 / TLS 握手失败）。超时**已发出** HTTP 故计 calls。
     // 与 realHttpCalls 分开记（rev-b0-01c 缺陷 1）：原先 fetchImpl 之前就 calls++，端点不可达会虚高。
     realHttpFailed: llm.stats.failed,
+    // 方案 §8C.8：format 白话草案调用（独立账，不计入 calls.baseCalls / 328 / 492）
+    formatCalls: formatCalls.formatCalls,
+    formatCallLimit: formatCalls.formatCallLimit,
     refLlmComparisons,
     unfinishedChannels,
     unfinishedWindows,

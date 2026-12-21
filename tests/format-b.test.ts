@@ -12,7 +12,7 @@ import { zipRead, zipWrite } from '../src/util/zip.ts'
 import { BrError } from '../src/util/errors.ts'
 import { applyFormat, docxParagraphTexts } from '../src/format/apply.ts'
 import { rollbackFormat } from '../src/format/rollback.ts'
-import { draftFormatSpec } from '../src/format/draft.ts'
+import { draftFormatSpec, readFormatCalls } from '../src/format/draft.ts'
 import type { FormatDecision, FormatRunRecord } from '../src/format/apply.ts'
 import type { FormatPlanItem } from '../src/format/scan.ts'
 import type { BookMap } from '../src/contracts.ts'
@@ -111,6 +111,7 @@ function makeOut(name: string, opts: { decisions?: FormatDecision[] } = {}): str
   const outDir = join(tmp, name)
   const fmtDir = join(outDir, 'format')
   mkdirSync(fmtDir, { recursive: true })
+  writeFileSync(join(outDir, 'run.json'), JSON.stringify({ fixAppliedAt: '2026-12-18T00:00:00.000Z' }, null, 2))
   writeFileSync(join(fmtDir, 'plan.json'), JSON.stringify({ requestId: REQ, sourcePath: src, items: [...ITEMS, ...ITEMS2] }, null, 2))
   writeFileSync(join(fmtDir, 'decisions.jsonl'), [...(opts.decisions ?? DECISIONS), ...DECISIONS2].map((d) => JSON.stringify(d)).join('\n') + '\n')
   writeFileSync(join(fmtDir, 'conflicts.json'), JSON.stringify({
@@ -256,6 +257,7 @@ test('同段同 run 多条命中：账本条数 == 成稿 ins/del 数；重跑 a
   const outDir = join(tmp, 'same-run')
   const fmtDir = join(outDir, 'format')
   mkdirSync(fmtDir, { recursive: true })
+  writeFileSync(join(outDir, 'run.json'), JSON.stringify({ fixAppliedAt: '2026-12-18T00:00:00.000Z' }, null, 2))
   const two = [
     item({ fmtId: 'fmt-q1', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
     item({ fmtId: 'fmt-q2', blockId: 'b1', charStart: 4, charEnd: 5, old: '"', new: '”' }),
@@ -290,6 +292,7 @@ test('写回部分失败时账本只记实际写入的条目（账本 == 成稿�
   const outDir = join(tmp, 'partial')
   const fmtDir = join(outDir, 'format')
   mkdirSync(fmtDir, { recursive: true })
+  writeFileSync(join(outDir, 'run.json'), JSON.stringify({ fixAppliedAt: '2026-12-18T00:00:00.000Z' }, null, 2))
   const items = [
     item({ fmtId: 'fmt-ok', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
     // docxParagraph 越界 → 写回模块必然跳过
@@ -316,6 +319,7 @@ test('同 requestId 多批：回滚只标记最近一批（rev-b5fc D2）', asyn
   const outDir = join(tmp, 'batches')
   const fmtDir = join(outDir, 'format')
   mkdirSync(fmtDir, { recursive: true })
+  writeFileSync(join(outDir, 'run.json'), JSON.stringify({ fixAppliedAt: '2026-12-18T00:00:00.000Z' }, null, 2))
   const items = [
     item({ fmtId: 'fmt-b1a', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
     item({ fmtId: 'fmt-b1b', blockId: 'b1', charStart: 4, charEnd: 5, old: '"', new: '”' }),
@@ -349,6 +353,7 @@ test('同 requestId 两批 at 完全相同：回滚只标最近一批（batchSeq
   const outDir = join(tmp, 'same-at')
   const fmtDir = join(outDir, 'format')
   mkdirSync(fmtDir, { recursive: true })
+  writeFileSync(join(outDir, 'run.json'), JSON.stringify({ fixAppliedAt: '2026-12-18T00:00:00.000Z' }, null, 2))
   const items = [
     item({ fmtId: 'fmt-s1', blockId: 'b1', charStart: 2, charEnd: 3, old: '"', new: '“' }),
     item({ fmtId: 'fmt-s2', blockId: 'b1', charStart: 4, charEnd: 5, old: '"', new: '”' }),
@@ -458,6 +463,9 @@ test('draft：非法 ruleId 进 unmatched；calls 累计；第 11 次 FORMAT_DRA
   assert.match(r.request.requestId, /^draft-\d{8}-\d{6}$/)
   assert.match(r.request.note ?? '', /未确认前不得 apply/)
   assert.equal(JSON.parse(readFileSync(join(outDir, 'format', 'draft-calls.json'), 'utf8')).calls, 1)
+  const calls = readFormatCalls(outDir)
+  assert.equal(calls.formatCalls, 1)
+  assert.equal(calls.formatCallLimit, 10)
   assert.ok(existsSync(join(outDir, 'format', 'request.draft.json')))
   assert.ok(!existsSync(join(outDir, 'runtime.json')))
 
@@ -470,4 +478,57 @@ test('draft：非法 ruleId 进 unmatched；calls 累计；第 11 次 FORMAT_DRA
     (e: unknown) => e instanceof BrError && e.code === 'FORMAT_DRAFT_LIMIT',
   )
   assert.ok(!existsSync(join(outDir, 'runtime.json')))
+})
+
+test('M-6：无 fix 产物拒绝 format；显式 --input 为原稿拒绝；有 fix 输出 through apply', async () => {
+  const noFix = makeOut('no-fix')
+  rmSync(join(noFix, 'run.json'))
+  await assert.rejects(
+    () => applyFormat({ outDir: noFix, requestId: REQ, mode: 'tracked', bm, sourcePath: src }),
+    (e: unknown) => e instanceof BrError && e.code === 'FORMAT_BEFORE_FIX',
+  )
+  const srcOnly = makeOut('src-only')
+  await assert.rejects(
+    () => applyFormat({ outDir: srcOnly, requestId: REQ, mode: 'tracked', bm, sourcePath: src, inputPath: src }),
+    (e: unknown) => e instanceof BrError && e.code === 'FORMAT_BEFORE_FIX',
+  )
+  const fixed = makeOut('fixed')
+  const staged = join(tmp, 'fix-output.docx')
+  // 模拟 fix 产物：与原稿不同但仍为合法 docx（附一段不影响正文的自定义 XML 注释）。
+  const parts: [string, string][] = [
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/document.xml', DOCUMENT.replace('</w:body>', '<!-- fix -->\n</w:body>')],
+    ['word/styles.xml', STYLES],
+  ]
+  writeFileSync(staged, zipWrite(parts.map(([name, data]) => ({ name, data: Buffer.from(data, 'utf8'), method: 'deflate' as const }))))
+  writeFileSync(join(fixed, 'run.json'), JSON.stringify({ fixAppliedAt: '2026-12-18T00:00:00.000Z', fixOutput: staged }, null, 2))
+  const r = await applyFormat({ outDir: fixed, requestId: REQ, mode: 'tracked', bm, inputPath: staged, sourcePath: src })
+  assert.equal(r.ok, true, r.problems.join('; '))
+})
+
+test('M-7：readFormatCalls 从 draft-calls.json 读取调用账，缺文件为 0', () => {
+  const outDir = join(tmp, 'read-format-calls')
+  mkdirSync(outDir, { recursive: true })
+  assert.deepEqual(readFormatCalls(outDir), { formatCalls: 0, formatCallLimit: 10 })
+  mkdirSync(join(outDir, 'format'), { recursive: true })
+  writeFileSync(join(outDir, 'format', 'draft-calls.json'), JSON.stringify({ requestTag: 'default', calls: 3, limit: 10 }))
+  assert.deepEqual(readFormatCalls(outDir), { formatCalls: 3, formatCallLimit: 10 })
+})
+
+test('M-8：forceForbidden 条目即使 decisions 含 force 也一律跳过并记 problem', async () => {
+  const outDir = makeOut('force-forbidden')
+  const conflictsPath = join(outDir, 'format', 'conflicts.json')
+  writeFileSync(conflictsPath, JSON.stringify({
+    requestId: REQ,
+    conflicts: [{ fmtId: 'fmt-a1', commentId: 'c-k', formatNew: '“', reviewNew: '', editorState: 'open', needsSecondConfirm: true, forceForbidden: true }],
+  }, null, 2))
+  const r = await applyFormat({ outDir, requestId: REQ, mode: 'tracked', bm, sourcePath: src, forceDismissed: '强制' })
+  assert.equal(r.ok, true)
+  assert.equal(r.applied, 1, '另一条已勾选的 fmt-b1 仍可应用')
+  assert.match(r.problems.join('; '), /fmt-a1.*forceForbidden|fmt-a1.*二次确认/)
+  assert.equal(changesOf(outDir).some((c) => c.fmtId === 'fmt-a1'), false)
+  assert.equal(changesOf(outDir).some((c) => c.fmtId === 'fmt-b1'), true)
 })

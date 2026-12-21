@@ -20,7 +20,7 @@ export function summarizePlan(plan: readonly FormatPlanItem[]): { byRule: Record
   return { byRule, totalHits: plan.length, affectedBlocks: blocks.size }
 }
 
-/** 写 5 个产物，返回写出的相对路径（相对 outDir）。 */
+/** 写 5 个产物（含 K 包区间强制冲突），返回写出的相对路径（相对 outDir）。 */
 export function writePlanArtifacts(outDir: string, requestId: string, scan: FormatScanResult, compiled: CompiledRequest): string[] {
   const summary = summarizePlan(scan.plan)
   const dir = join(outDir, 'format')

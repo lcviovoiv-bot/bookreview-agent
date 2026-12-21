@@ -35,7 +35,7 @@ import type {
   VerdictLevel,
 } from '../contracts.ts'
 import { ACTION_POLICIES, SEVERITIES, TRIAGES } from '../contracts.ts'
-import { HINT_LEGIT_QUOTE_TAG, GBT7714_HARD_TAG, severityRank, isLongtailComment } from './matrix.ts'
+import { HINT_LEGIT_QUOTE_TAG, DEFINITION_ADVICE_TAG, GBT7714_HARD_TAG, severityRank, isLongtailComment } from './matrix.ts'
 
 /** M-K1 中仅这两种 ruleTag 确认后可升 BLOCKER（程序可判）。 */
 const MK1_BLOCKER_RULE_TAGS: readonly string[] = ['era_mismatch', 'place_admin_error']
@@ -50,8 +50,13 @@ const PACK_DEFAULT_SEVERITY: Record<string, Severity> = {
   'M-K5': 'MAJOR',
 }
 
-/** 辞书 definition 基线（M-K1 非权威释义）→ MINOR。 */
-export const DEFINITION_RULE_TAGS: readonly string[] = ['definition_non_authoritative']
+/** 辞书 definition 基线（M-K1 非权威释义）→ MINOR；保留别名供下游判断。 */
+export const DEFINITION_RULE_TAGS: readonly string[] = [DEFINITION_ADVICE_TAG]
+
+/** 辞书非权威释义候选：非确认 advice 路径，确认后仍 suspected / MINOR，仅允许降到 SUGGESTION。 */
+export function isDefinitionAdvice(c: Pick<ReviewComment, 'ruleTag' | 'origin' | 'actionPolicy'>): boolean {
+  return c.ruleTag === DEFINITION_ADVICE_TAG || (c.origin === 'rule' && c.actionPolicy === 'advice' && c.ruleTag === DEFINITION_ADVICE_TAG)
+}
 
 /**
  * 确认后默认级别（§7.1 定级表；`severity = severityOverride ?? defaultConfirmSeverity(c)`）。
@@ -72,6 +77,7 @@ export function defaultConfirmSeverity(c: ReviewComment): Severity {
   const kbConfirm = (c as ReviewComment & { confirmSeverity?: Severity | null }).confirmSeverity
   if (kbConfirm && SEVERITIES.includes(kbConfirm)) return kbConfirm
 
+  if (isDefinitionAdvice(c)) return 'MINOR'
   if (c.ruleTag === HINT_LEGIT_QUOTE_TAG) return 'MINOR'
 
   const packId = c.basis?.pack?.packId
@@ -108,6 +114,10 @@ export interface OverrideCheck {
  */
 export function canOverrideSeverity(c: ReviewComment, next: Severity, baseSeverity?: Severity): OverrideCheck {
   if (!SEVERITIES.includes(next)) return { ok: false, reason: `未知级别 ${String(next)}` }
+  if (isDefinitionAdvice(c)) {
+    // 非确认 advice 行无确认态，不参与 severityOverride（§7.2：仅可降到 SUGGESTION 是级别上限口径，不是开放调级入口）。
+    return { ok: false, reason: '辞书非权威释义为非确认 advice 路径，不适用 severityOverride' }
+  }
   const confirmed = c.editorState === 'adopted' || c.confirmState === 'confirmed'
   if (!confirmed) return { ok: false, reason: '仅已确认（editorState=adopted 或 confirmState=confirmed）的条目可调级' }
   if (c.ruleTag === HINT_LEGIT_QUOTE_TAG) {

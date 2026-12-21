@@ -12,7 +12,7 @@ import type { KeyObject } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { BrError } from '../util/errors.ts'
-import type { TrustFile } from './types.ts'
+import type { TrustFile, TrustKeyRecord } from './types.ts'
 import { isPlainObject } from './validate.ts'
 
 export interface PackKeyPair {
@@ -80,14 +80,26 @@ export function verifySignature(publicKeyPem: string, data: string | Uint8Array,
   }
 }
 
+/** 兼容旧 trust：PEM 字符串视为 bootstrap 公钥（验签继续可用）。 */
+export function keyPemOf(v: string | TrustKeyRecord | undefined): string {
+  if (typeof v === 'string') return v
+  return v && typeof v.publicKeyPem === 'string' ? v.publicKeyPem : ''
+}
+
+/** 公钥记录签名消息（固定字段序 + LF；UTF-8 字节签名）。 */
+export function trustKeyMessage(keyId: string, signedBy: string, publicKeyPem: string): string {
+  return `bookreview.trust-key/1\n${keyId}\n${signedBy}\n${publicKeyPem}`
+}
+
 /** 取 trust.current 指向的验签公钥 PEM；trust 不合法抛 BrError('PACK_TRUST')。 */
 export function currentPublicKey(trust: TrustFile): string {
   if (!isPlainObject(trust)) throw new BrError('PACK_TRUST', 'trust is not an object')
   const t = trust as unknown as TrustFile
-  if (typeof t.current !== 'string' || !isPlainObject(t.keys) || typeof t.keys[t.current] !== 'string' || t.keys[t.current].length === 0) {
+  const pem = keyPemOf(t.keys?.[t.current])
+  if (typeof t.current !== 'string' || !isPlainObject(t.keys) || pem.length === 0) {
     throw new BrError('PACK_TRUST', `trust.current '${String(t.current)}' has no public key`)
   }
-  return t.keys[t.current]
+  return pem
 }
 
 /** 新建 trust 文件（单钥）。 */
@@ -95,6 +107,35 @@ export function createTrust(keyId: string, publicKeyPem: string): TrustFile {
   if (typeof keyId !== 'string' || keyId.length === 0) throw new BrError('PACK_TRUST', 'keyId is required')
   if (typeof publicKeyPem !== 'string' || !publicKeyPem.includes('BEGIN PUBLIC KEY')) throw new BrError('PACK_TRUST', 'publicKeyPem must be an SPKI PEM')
   return { keys: { [keyId]: publicKeyPem }, current: keyId }
+}
+
+/** 校验 trust 的「旧钥签新钥」链完整性（创世钥自签或 bootstrap 标记；旧格式 PEM 兼容为 bootstrap）。 */
+export function validateTrustChain(trust: TrustFile): string[] {
+  const errors: string[] = []
+  if (!isPlainObject(trust) || !isPlainObject(trust.keys)) return ['trust.keys must be an object']
+  const keys = trust.keys as Record<string, string | TrustKeyRecord>
+  for (const [kid, v] of Object.entries(keys)) {
+    if (typeof v === 'string') {
+      if (!v.includes('BEGIN PUBLIC KEY')) errors.push(`trust.keys['${kid}']: invalid PEM`)
+      continue // 旧格式单钥 trust：bootstrap 兼容
+    }
+    if (!isPlainObject(v)) { errors.push(`trust.keys['${kid}']: invalid record`); continue }
+    const r = v as TrustKeyRecord
+    if (typeof r.publicKeyPem !== 'string' || !r.publicKeyPem.includes('BEGIN PUBLIC KEY')) errors.push(`trust.keys['${kid}']: publicKeyPem invalid`)
+    if (typeof r.signedBy !== 'string' || r.signedBy.length === 0) { errors.push(`trust.keys['${kid}']: signedBy missing`); continue }
+    const self = r.signedBy === kid
+    if (!self && !Object.prototype.hasOwnProperty.call(keys, r.signedBy)) {
+      errors.push(`trust.keys['${kid}']: signedBy '${r.signedBy}' missing (broken chain)`)
+      continue
+    }
+    if (self && r.bootstrap === true) continue
+    const signerPem = keyPemOf(keys[r.signedBy])
+    if (!signerPem) { errors.push(`trust.keys['${kid}']: signer public key missing`); continue }
+    const msg = trustKeyMessage(kid, r.signedBy, r.publicKeyPem)
+    if (!verifySignature(signerPem, msg, r.signature)) errors.push(`trust.keys['${kid}']: signature invalid (not signed by '${r.signedBy}')`)
+  }
+  if (typeof trust.current !== 'string' || !Object.prototype.hasOwnProperty.call(keys, trust.current)) errors.push('trust.current missing from keys')
+  return errors
 }
 
 /** 读 packs/trust.json。结构不合法 / 文件缺失都抛 BrError('PACK_TRUST')。 */
@@ -109,14 +150,16 @@ export function loadTrust(path: string): TrustFile {
   const keys = raw.keys
   if (!isPlainObject(keys)) throw new BrError('PACK_TRUST', `trust file ${path}: keys must be an object`)
   for (const [k, v] of Object.entries(keys)) {
-    if (typeof v !== 'string') throw new BrError('PACK_TRUST', `trust file ${path}: key '${k}' is not a PEM string`)
+    if (typeof v !== 'string' && !isPlainObject(v)) throw new BrError('PACK_TRUST', `trust file ${path}: key '${k}' is not a PEM string or record`)
   }
   const current = raw.current
-  if (typeof current !== 'string' || typeof keys[current] !== 'string') {
+  if (typeof current !== 'string' || (typeof keys[current] !== 'string' && !isPlainObject(keys[current]))) {
     throw new BrError('PACK_TRUST', `trust file ${path}: current must name an existing key`)
   }
-  const out: TrustFile = { keys: keys as Record<string, string>, current }
+  const out: TrustFile = { keys: keys as Record<string, string | TrustKeyRecord>, current }
   if (typeof raw.rotatedAt === 'string') out.rotatedAt = raw.rotatedAt
+  const bad = validateTrustChain(out)
+  if (bad.length > 0) throw new BrError('PACK_TRUST', `trust file ${path}: ${bad[0]}`)
   return out
 }
 
@@ -125,7 +168,7 @@ export function saveTrust(path: string, trust: TrustFile): void {
   const t: TrustFile = { keys: {}, current: trust.current }
   for (const k of Object.keys(trust.keys).sort()) t.keys[k] = trust.keys[k]!
   if (trust.rotatedAt !== undefined) t.rotatedAt = trust.rotatedAt
-  if (typeof t.keys[t.current] !== 'string') throw new BrError('PACK_TRUST', 'saveTrust: current must name an existing key')
+  if (typeof t.keys[t.current] !== 'string' && !isPlainObject(t.keys[t.current])) throw new BrError('PACK_TRUST', 'saveTrust: current must name an existing key')
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.tmp-${process.pid}`
   writeFileSync(tmp, JSON.stringify(t, null, 2) + '\n', 'utf8')

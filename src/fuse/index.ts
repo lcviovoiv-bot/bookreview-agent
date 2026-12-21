@@ -17,6 +17,7 @@ export {
   LONGTAIL_TYPES,
   HINT_LEGIT_QUOTE_TAG,
   REF_LLM_TAG,
+  DEFINITION_ADVICE_TAG,
   GBT7714_HARD_TAG,
   severityRank,
   strongerSeverity,
@@ -38,6 +39,7 @@ export {
   computeVerdict,
   computeStats,
   isUnprocessedError,
+  isDefinitionAdvice,
   DEFINITION_RULE_TAGS,
 } from './triage.ts'
 export type { OverrideCheck } from './triage.ts'

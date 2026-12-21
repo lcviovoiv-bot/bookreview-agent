@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!--
+  src/viewer/index.html —— 双栏编辑工作台 HTML 模板工件（方案 §4 行 226；m-2）。
+
+  这是一个**模板参考文件**：render.ts 在运行时把内联的 VIEWER_STYLE / VIEWER_SCRIPT
+  （来自 app.ts）和动态生成的内容填入占位符，输出**单文件、零外链** HTML。
+  本文件本身不含 <link>/<script src>/外部字体，直接填占位符即可离线使用。
+
+  占位符：
+    %%TITLE%%  页面标题（已转义书名）
+    %%STYLE%%  app.ts 的 VIEWER_STYLE（内联 CSS）
+    %%BODY%%   render.ts 生成的 header + main + notice
+    %%DATA%%   JSON.stringify 后的 cua-data（< & > 已转义）
+    %%SCRIPT%% app.ts 的 VIEWER_SCRIPT（内联 JS）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>%%TITLE%%</title>
+<style>%%STYLE%%</style>
+</head>
+<body>
+%%BODY%%
+<script id="cua-data" type="application/json">%%DATA%%</script>
+<script>%%SCRIPT%%</script>
+</body>
+</html>

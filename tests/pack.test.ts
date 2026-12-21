@@ -410,6 +410,9 @@ function newsItem(over: Partial<NewsItem> = {}): NewsItem {
     sourceUrl: 'https://www.example.gov.cn/news/1.htm',
     appointments: [{ person: '王明', org: '某大学', title: '校长', validFrom: '2020-01-01', validTo: null, predecessor: null }],
     formulations: [{ oldPattern: '旧提法', newPattern: '新提法', effectiveFrom: '2020-01-01', sourceEventId: 'ev-1' }],
+    enteredBy: '值班编辑A',
+    reviewedBy: '复核编辑B',
+    reviewedAt: '2026-01-15T01:00:00.000Z',
     ...over,
   }
 }
@@ -582,7 +585,7 @@ test('buildNewsPack 拒：appointments+formulations 合计 >40 条/日；40 条�
   const sameDay = validateNews([a, b])
   assert.equal(sameDay.ok, false)
   assert.ok(sameDay.errors.some((e) => e.includes('2026-01-15') && e.includes('41')), sameDay.errors.join('; '))
-  const nextDay = validateNews([a, { ...b, date: '2026-01-16' }])
+  const nextDay = validateNews([a, { ...b, date: '2026-01-16', reviewedAt: '2026-01-17' }])
   assert.equal(nextDay.ok, true, nextDay.errors.join('; '))
 
   await assert.rejects(
@@ -678,7 +681,7 @@ test('buildMockPacks：产出 packs/（5 个包 + trust + installed/index.json�
   assert.equal(k2n.origins[0]!.reviewedBy, '复核编辑B')
 
   const k3 = loadPack(join(dir, 'M-K3-1.0.0.bpkg'), trust)
-  assert.equal(k3.entries.length, 2)
+  assert.equal(k3.entries.length, 28387)
   for (const e of k3.entries) {
     assert.ok(typeof e.meta['docNo'] === 'string' && (e.meta['docNo'] as string).length > 0)
     assert.ok(typeof e.meta['article'] === 'string' && (e.meta['article'] as string).length > 0)

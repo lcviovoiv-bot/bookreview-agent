@@ -29,6 +29,7 @@
  */
 import type { BookMap, Severity, Triage } from '../../contracts.ts'
 import { AFFAIRS } from '../../config/constants.ts'
+import { BrError } from '../../util/errors.ts'
 import { daysBetween } from '../../util/date.ts'
 import { extractClaims } from '../../structure/claims.ts'
 import type { Claim } from '../../structure/claims.ts'
@@ -102,6 +103,70 @@ function dataAsOfOf(packs: PackInfo[]): string | null {
 /** 涉政类包（stale 时强制降为 risk 待核）。 */
 const POLITICAL_PACKS: readonly string[] = ['M-K2', 'M-K2N']
 
+export interface DataFreshnessResult {
+  /** 规范化后的日期（YYYY-MM-DD）；缺包 / 非法 → null */
+  packDataAsOf: string | null
+  reviewAsOf: string | null
+  effectiveNow: string
+  /** effectiveNow − dataAsOf（天）；无法计算 → null */
+  daysSinceDataAsOf: number | null
+  /** >7 天：报告首页告警 */
+  warn: boolean
+  /** >14 天：stale，涉政结论强制降为 risk 待核 */
+  stale: boolean
+  /** effectiveNow − asOf（天）；无法计算 → null */
+  daysSinceAsOf: number | null
+  /** asOf 距今 >90 天：按历史基准日口径复核 */
+  asOfStale: boolean
+  warnings: string[]
+}
+
+/**
+ * 显式的数据新鲜度口径（m-4；v1.7 §5.1「dataAsOf / asOf 分开显示」）。
+ *
+ * `effectiveNow` 必须是真实评审日（YYYY-MM-DD），**不得取历史 `--as-of`**；本函数强制校验并抛
+ * `BrError('KB_DATA_FRESHNESS')`，防止把历史基准日当成「今天」而掩盖时政包超期。
+ * `packDataAsOf` 取 M-K2N 的 builtAt 日期；无时政包时为 null（不告警 stale）。
+ */
+export function checkDataFreshness(packDataAsOf: string | null | undefined, reviewAsOf: string | null | undefined, effectiveNow: string): DataFreshnessResult {
+  const norm = (v: unknown): string | null => {
+    if (typeof v !== 'string') return null
+    const d = v.slice(0, 10)
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z')) ? d : null
+  }
+  const now = norm(effectiveNow)
+  if (now === null) throw new BrError('KB_DATA_FRESHNESS', `effectiveNow must be a valid YYYY-MM-DD review date (got ${String(effectiveNow)})`)
+  const pack = norm(packDataAsOf)
+  const asOf = norm(reviewAsOf)
+  const warnings: string[] = []
+  let daysSinceDataAsOf: number | null = null
+  let stale = false
+  let warn = false
+  if (pack !== null) {
+    const n = daysBetween(pack, now)
+    if (Number.isFinite(n)) {
+      daysSinceDataAsOf = n
+      stale = n > AFFAIRS.staleDays
+      warn = n > AFFAIRS.warnDays
+      if (stale) warnings.push(`M-K2N 时政包已 ${n} 天未更新（>${AFFAIRS.staleDays} 天）→ stale=true，涉政类结论强制降为 risk 待核`)
+      else if (warn) warnings.push(`M-K2N 时政包已 ${n} 天未更新（>${AFFAIRS.warnDays} 天）→ 报告首页告警`)
+    }
+  } else {
+    warnings.push('未提供 M-K2N 时政包 → 时政谓词 P1 / P2 未运行，dataAsOf=null')
+  }
+  let daysSinceAsOf: number | null = null
+  let asOfStale = false
+  if (asOf !== null) {
+    const n = daysBetween(asOf, now)
+    if (Number.isFinite(n)) {
+      daysSinceAsOf = n
+      asOfStale = n > AFFAIRS.asOfWarnDays
+      if (asOfStale) warnings.push(`asOf ${asOf} 距今 ${n} 天（>${AFFAIRS.asOfWarnDays} 天）→ 按 asOf 基准日口径复核，非现行口径`)
+    }
+  }
+  return { packDataAsOf: pack, reviewAsOf: asOf, effectiveNow: now, daysSinceDataAsOf, warn, stale, daysSinceAsOf, asOfStale, warnings }
+}
+
 /**
  * 校验并过滤一批 rule_k 候选（不变量自检）：
  *  - blockId 必须在 bm 中存在；偏移合法；old === text.slice(start, end)；
@@ -166,37 +231,19 @@ function sortFindings(list: KbFinding[], bm: BookMap): KbFinding[] {
  */
 export function checkKb(bm: BookMap, packs: LoadedPack[], opts: KbOptions): KbResult {
   const asOf = normDate(opts?.asOf)
-  const effectiveNow = normDate(opts?.effectiveNow) || asOf
   const warnings: string[] = []
   const counters = emptyCounters()
   if (asOf === '') warnToList(warnings, 'checkKb: 未给合法 asOf（YYYY-MM-DD）→ 所有带 effectiveFrom 的条目都视为晚于基准日而跳过')
 
-  // 1) 规范化 packs + 时政包时效
+  // 1) 规范化 packs + 时政包时效（m-4：显式 checkDataFreshness；effectiveNow 不回退到历史 asOf）
   const packInfos = choosePacks(Array.isArray(packs) ? packs : [])
   const dataAsOf = dataAsOfOf(packInfos)
-  let daysSinceDataAsOf: number | null = null
-  let staleAtReview = false
-  if (dataAsOf !== null && effectiveNow !== '') {
-    const n = daysBetween(dataAsOf, effectiveNow)
-    if (Number.isFinite(n)) {
-      daysSinceDataAsOf = n
-      if (n > AFFAIRS.staleDays) {
-        staleAtReview = true
-        warnToList(warnings, `M-K2N 时政包已 ${n} 天未更新（>${AFFAIRS.staleDays} 天）→ stale=true，涉政类结论强制降为 risk 待核`)
-      } else if (n > AFFAIRS.warnDays) {
-        warnToList(warnings, `M-K2N 时政包已 ${n} 天未更新（>${AFFAIRS.warnDays} 天）→ 报告首页告警`)
-      }
-    }
-  }
-  if (!packInfos.some((p) => p.packId === 'M-K2N')) warnToList(warnings, '未提供 M-K2N 时政包 → 时政谓词 P1 / P2 未运行，dataAsOf=null')
-  let asOfStale = false
-  if (effectiveNow !== '' && asOf !== '') {
-    const n = daysBetween(asOf, effectiveNow)
-    if (Number.isFinite(n) && n > AFFAIRS.asOfWarnDays) {
-      asOfStale = true
-      warnToList(warnings, `asOf ${asOf} 距今 ${n} 天（>${AFFAIRS.asOfWarnDays} 天）→ 按 asOf 基准日口径复核，非现行口径`)
-    }
-  }
+  const effectiveNow = normDate(opts?.effectiveNow) || asOf
+  const freshness = checkDataFreshness(dataAsOf, asOf, effectiveNow)
+  for (const w of freshness.warnings) warnToList(warnings, w)
+  const daysSinceDataAsOf = freshness.daysSinceDataAsOf
+  const staleAtReview = freshness.stale
+  const asOfStale = freshness.asOfStale
   for (const p of packInfos) {
     if (p.packId === 'M-K2N' && !p.signedOff) warnToList(warnings, 'M-K2N 未审签（signedOff:false）→ 只读不裁决：该包 rule_k 全部降为 risk 待核')
   }

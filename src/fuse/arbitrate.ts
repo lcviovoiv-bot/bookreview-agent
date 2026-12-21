@@ -62,6 +62,7 @@ import type { AnchorCluster, AnchorSpan } from './cluster.ts'
 import {
   LONGTAIL_TYPES,
   REF_LLM_TAG,
+  DEFINITION_ADVICE_TAG,
   clampMaxSeverity,
   isConfidenceValue,
   isHintLegitQuote,
@@ -611,6 +612,34 @@ function mergeG0Plans(plans: G0Plan[]): G0Plan {
 
 // ---------------------------------------------------------------- K 命中（rule_k）
 
+/** 辞书 definition（非权威）→ 独立非确认 advice 路径：origin rule / suspected / MINOR / 无 suggestedEdit / 无 confirmState。 */
+function planDefinitionAdvice(kb: KbFinding): CommentDraft {
+  const summary = oneLine(kb.message) || '非权威释义，待核辞书'
+  const evidence: Evidence[] = [{ claim: summary, support: kb.basis?.refText || kb.basis?.entryId || kb.packId || 'pack' }]
+  const body = `${summary}${kb.note ? `\n\n${kb.note}` : ''}\n\n知识包条目：${kb.basis?.refText ?? ''}（${kb.basis?.packId ?? ''} ${kb.basis?.packVersion ?? ''} / ${kb.basis?.entryId ?? ''}）`
+  const draft: CommentDraft = {
+    anchor: kb.blockId ? { blockId: kb.blockId, charStart: kb.charStart, charEnd: kb.charEnd } : null,
+    origin: 'rule',
+    lane: 'proofreading',
+    triage: 'suspected',
+    severity: 'MINOR',
+    category: kb.category || 'compliance',
+    confidence: isConfidenceValue(kb.confidence) ? kb.confidence : 'single_pass',
+    summary,
+    bodyMarkdown: body,
+    evidence,
+    basis: { pack: { ...kb.basis } },
+    suggestedEdit: null,
+    advice: '非权威释义，待核辞书',
+    actionPolicy: 'advice',
+    confirmState: undefined,
+    relatedCommentIds: [],
+    source: { passes: 1, agreed: 1, channel: 'kb' },
+  }
+  if (kb.ruleTag !== undefined) draft.ruleTag = kb.ruleTag
+  return draft
+}
+
 function planK(kb: KbFinding): CommentDraft {
   // KbTriage 只有 'suspected' | 'risk'；hint 行的 rule_k 禁用词合理引用行（若上游给出）也按 hint 行口径处理
   const hintRow = kb.ruleTag === 'banned_word_legit_quote' && (kb as { triage?: string }).triage === 'hint'
@@ -1020,9 +1049,23 @@ export function arbitrate(input: FuseInput): FuseOutput {
     units.push({ kind: 'g0', blockId: f.blockId, charStart: f.charStart, charEnd: f.charEnd, g0: f })
   }
 
+  // ---- 1b) 非权威辞书释义（rule origin, advice）：走独立非确认路径，不与 rule_k / G0 争同簇优先级。
+  for (const kb of input.kb ?? []) {
+    if (!kb || kb.ruleTag !== DEFINITION_ADVICE_TAG || kb.blockId === '') continue
+    const block = blockMap.get(kb.blockId)
+    if (!block) continue
+    if (!Number.isInteger(kb.charStart) || !Number.isInteger(kb.charEnd)) continue
+    if (kb.charStart < 0 || kb.charEnd > block.text.length || kb.charEnd <= kb.charStart) continue
+    if (block.text.slice(kb.charStart, kb.charEnd) !== kb.old) continue
+    const plan = planDefinitionAdvice(kb)
+    const c = buildComment(plan, bm, ctx.taken)
+    if (c) built.push(c)
+  }
+
   // ---- 2) K 命中（rule_k）
   for (const kb of input.kb ?? []) {
-    if (!kb || kb.origin !== 'rule_k') continue
+    if (!kb) continue
+    if (kb.origin !== 'rule_k') continue
     if (typeof kb.blockId !== 'string' || kb.blockId.length === 0) continue
     const block = blockMap.get(kb.blockId)
     if (!block) continue

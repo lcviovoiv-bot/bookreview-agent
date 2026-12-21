@@ -6,6 +6,8 @@
  * R-NUM-THOUSAND     四位以上数字千分位（排除年份 / 编号 / 页码 / 文号 / 电话 / 小数）
  * R-UNIT-SPACE       数字与单位间空格；℃ / % / ° 形态（单位表 lexicon/单位表.tsv）
  * R-SEQ-STYLE        序号层级统一（params.pattern 如 ['一、','（一）','1.','（1）']，默认 1、→1.）
+ *                    含罗马数字序列（I/II/III/IV…、i/ii/iii…，etype 对照第 3 项）：非规范写法校验
+
  * R-DATE-FORMAT      2026.12.18 / 2026/12/18 → 2026年12月18日（排除版本号 / 编号 / 文号 / 页码）
  * R-REF-GBT7714      题录著录（轻量：标点与字段分隔；不够格不报）
  */
@@ -486,6 +488,92 @@ function renderSeq(style: string, numText: string, cn: boolean): string | null {
   return null
 }
 
+// ---------------------------------------------------------------- R-SEQ-STYLE 罗马数字序列（etype 第 3 项）
+
+/** 罗马数字字符（大写 / 小写），仅用于行首序号 token，不碰正文里的英文单词。 */
+const ROMAN_UPPER = /^[IVXLCDM]+$/
+const ROMAN_LOWER = /^[ivxlcdm]+$/
+
+/** 罗马数字 → 数值（标准减法规则；非规范写法如 IIII 仍可解析为 4，再与规范形式对比）。 */
+function romanValue(s: string): number {
+  const table: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 }
+  let total = 0
+  for (let i = 0; i < s.length; i++) {
+    const v = table[s[i]!.toUpperCase()] ?? 0
+    const next = i + 1 < s.length ? (table[s[i + 1]!.toUpperCase()] ?? 0) : 0
+    total += next > v ? -v : v
+  }
+  return total
+}
+
+/** 数值 → 规范罗马数字（减法式：4=IV、9=IX、40=XL…，上限 3999，超出原样保留不报）。 */
+function toRoman(n: number): string {
+  if (!Number.isInteger(n) || n < 1 || n > 3999) return ''
+  const pairs: [number, string][] = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ]
+  let out = ''
+  let rest = n
+  for (const [v, sym] of pairs) {
+    while (rest >= v) { out += sym; rest -= v }
+  }
+  return out
+}
+
+interface RomanMark {
+  lineIdx: number
+  start: number
+  end: number
+  token: string
+  canonical: string
+  upper: boolean
+}
+
+/**
+ * 扫描行首罗马数字序号（I. / （II） / III、…）：
+ *  - 仅在同一块文本里出现 ≥2 个同大小写罗马序号时认定为「罗马序列」（避免把作者首字母 / 英文缩写误判）；
+ *  - 非规范写法（IIII / VX / IIV / iiii…）给出规范替换；规范写法不报；
+ *  - 与 R-SEQ-STYLE 的中文 / 阿拉伯序号共用 ruleId 'R-SEQ-STYLE'，不新增冻结 R-* id。
+ */
+function scanRomanSeq(text: string, spans: ReturnType<typeof protectedSpans>, hits: RuleHit[], d: { triage: 'error'; severity: 'MINOR'; confidence: 'certain' }): void {
+  const lines = text.split('\n')
+  const marks: RomanMark[] = []
+  let off = 0
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]!
+    const lineStart = off
+    off += line.length + 1
+    let lead = 0
+    while (lead < line.length && (line[lead] === ' ' || line[lead] === '\t' || line[lead] === '\u3000')) lead++
+    const body = line.slice(lead)
+    // 行首 token + 序号分隔符：I. / I、/ （II） / III） / IV:
+    const m = /^([IVXLCDMivxlcdm]+)(?:[.、）):：]|\s+(?=[^\s]))/.exec(body)
+    if (!m) continue
+    const token = m[1]!
+    const upper = ROMAN_UPPER.test(token)
+    if (!upper && !ROMAN_LOWER.test(token)) continue
+    const value = romanValue(token)
+    if (value < 1 || value > 3999) continue
+    const canonBase = toRoman(value)
+    if (!canonBase) continue
+    const canonical = upper ? canonBase : canonBase.toLowerCase()
+    const s = lineStart + lead
+    const e = s + token.length
+    if (rangeTouchesSpans(spans, s, e)) continue
+    marks.push({ lineIdx: li, start: s, end: e, token, canonical, upper })
+  }
+  // 同大小写至少 2 个序号才认定为序列（保守、不误报首字母）
+  for (const upper of [true, false]) {
+    const group = marks.filter(x => x.upper === upper)
+    if (group.length < 2) continue
+    for (const g of group) {
+      if (g.token === g.canonical) continue // 规范写法不报
+      hits.push(mkHit('R-SEQ-STYLE', text, g.start, g.end, g.canonical, `罗马数字序号应写作规范形式「${g.canonical}」（第 ${g.lineIdx + 1} 项）`, 'numbering', d))
+    }
+  }
+}
+
 function scanSeqStyle(text: string, params?: RuleParams): RuleHit[] {
   const pattern = paramStringArray(params, 'pattern') ?? SEQ_PATTERNS_DEFAULT
   const spans = protectedSpans(text)
@@ -513,6 +601,8 @@ function scanSeqStyle(text: string, params?: RuleParams): RuleHit[] {
     if (rangeTouchesSpans(spans, s, e)) continue
     hits.push(mkHit('R-SEQ-STYLE', text, s, e, expected, `序号层级样式应统一为「${style}」`, 'numbering', d))
   }
+  // etype 第 3 项：罗马数字序列规范性（与中文 / 阿拉伯序号共用本 ruleId，不新增冻结 id）
+  scanRomanSeq(text, spans, hits, d)
   return finalizeHits(text, applyExcludes(text, hits, params))
 }
 
@@ -523,7 +613,7 @@ export const R_SEQ_STYLE: TextRule = {
   scan: scanSeqStyle,
   describe: () => ({
     params: ['pattern', 'exclude'],
-    defaultExclude: ['代码', '表格单元格'],
+    defaultExclude: ['代码', '表格单元格', '正文英文首字母缩写（同块同大小写罗马序号 <2 不判序列）'],
   }),
 }
 

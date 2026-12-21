@@ -25,6 +25,9 @@ export const HINT_LEGIT_QUOTE_TAG = 'banned_word_legit_quote'
 /** 含 llm 字段题录的 ruleTag 标记（PARSE_REF 产物）。 */
 export const REF_LLM_TAG = 'ref_llm'
 
+/** 辞书非权威释义的 ruleTag（独立非确认 advice 路径）。 */
+export const DEFINITION_ADVICE_TAG = 'definition_non_authoritative'
+
 /** GB/T 7714 硬偏差的 ruleTag（确认后默认 BLOCKER）。 */
 export const GBT7714_HARD_TAG = 'gbt7714_hard'
 
@@ -256,6 +259,17 @@ export const MATRIX: Record<string, MatrixRow> = {
     origin: 'model',
     triage: 'hint',
     maxSeverity: 'SUGGESTION',
+    confidence: 'single_pass',
+    actionPolicy: 'advice',
+    confirmState: null,
+  },
+  // 辞书释义 M-K1 definition（非权威）→ suspected / MINOR / advice（非确认路径，不给系统替换）
+  definition_advice: {
+    id: 'definition_advice',
+    situation: '辞书释义命中 M-K1 definition 基线（非权威，待核辞书）',
+    origin: 'rule',
+    triage: 'suspected',
+    maxSeverity: 'MINOR',
     confidence: 'single_pass',
     actionPolicy: 'advice',
     confirmState: null,

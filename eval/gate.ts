@@ -119,7 +119,7 @@ if (!argv.has('--skip-e2e')) {
       const doctor = run(['src/cli.ts', 'doctor', '--base-url', baseUrl, '--model', 'mock', '--out', join(outDir, 'doctor')], { env })
       if (!doctor.ok) return { status: 'FAIL', detail: 'doctor: ' + tail(doctor.err || doctor.out) }
 
-      const review = run(['src/cli.ts', 'review', 'fixtures/sample-book.md', '--base-url', baseUrl, '--model', 'mock', '--as-of', '2026-12-18', '--out', outDir], { env, timeoutMs: 900_000 })
+      const review = run(['src/cli.ts', 'review', 'fixtures/sample-book.md', '--base-url', baseUrl, '--model', 'mock', '--as-of', '2026-12-18', '--confirm-as-of', '--out', outDir], { env, timeoutMs: 900_000 })
       if (!review.ok) return { status: 'FAIL', detail: 'review: ' + tail(review.err || review.out) }
 
       const audit = run(['src/cli.ts', 'audit-review', '--out', outDir], { env })

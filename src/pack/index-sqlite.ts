@@ -75,6 +75,21 @@ const STROKES: Record<string, number> = (() => {
 
 const CJK = /[\u3400-\u9fff]/u
 
+/**
+ * `internal-dev` 批量合成条目（D-054 / task-46）：数量大且非权威，仅保留 entries 表与 FTS5 基础表，
+ * 跳过 trigram / 拼音 / 笔画辅助索引行，避免 6 万级 mock 条目把 index.sqlite 撑到数十 MB。
+ * 权威条目（真实来源 / 无 internal-dev 标记）仍建完整索引。
+ */
+export function isBulkSyntheticEntry(entry: PackEntry): boolean {
+  const meta = entry.meta ?? {}
+  const dev = (v: unknown): boolean => typeof v === 'string' && v.trim().toLowerCase() === 'internal-dev'
+  return meta['synthetic'] === true
+    || dev(meta['source'])
+    || dev(meta['license'])
+    || dev(meta['provenance'])
+    || meta['authoritative'] === false
+}
+
 /** 单字拼音首字母（缺失 → ''）。 */
 export function pinyinInitial(ch: string): string {
   return PINYIN_INITIAL[ch] ?? ''
@@ -200,19 +215,23 @@ export function buildIndexSqlite(entries: readonly PackEntry[]): Buffer {
       const text = searchText(e)
       insertEntry.run(e.entryId, e.packId, e.kind, e.text ?? null, e.pattern ?? null, text)
       insertFts.run(e.entryId, text)
-      insertFtsTri.run(e.entryId, text)
-      const py = pinyinSequence(e.text ?? '')
-      if (py.length > 0) pinyin.push([py, e.entryId])
-      if (e.pattern) {
-        const pp = pinyinSequence(e.pattern)
-        if (pp.length > 0) pinyin.push([pp, e.entryId])
+      const bulk = isBulkSyntheticEntry(e)
+      // D-054：bulk synthetic 只跳过辅助索引行；entries / FTS5 基础表仍逐条覆盖，verify 的集合校验不受影响。
+      if (!bulk) {
+        insertFtsTri.run(e.entryId, text)
+        const py = pinyinSequence(e.text ?? '')
+        if (py.length > 0) pinyin.push([py, e.entryId])
+        if (e.pattern) {
+          const pp = pinyinSequence(e.pattern)
+          if (pp.length > 0) pinyin.push([pp, e.entryId])
+        }
+        for (const a of entryAliases(e)) {
+          const pa = pinyinSequence(a)
+          if (pa.length > 0) pinyin.push([pa, e.entryId])
+        }
+        const st = strokeSequence(e.text ?? '')
+        if (st.length > 0) strokes.push([st, e.entryId])
       }
-      for (const a of entryAliases(e)) {
-        const pa = pinyinSequence(a)
-        if (pa.length > 0) pinyin.push([pa, e.entryId])
-      }
-      const st = strokeSequence(e.text ?? '')
-      if (st.length > 0) strokes.push([st, e.entryId])
       for (const a of entryAliases(e)) aliases.push([a, e.entryId])
     }
     const cmp = (a: [string, string], b: [string, string]): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)

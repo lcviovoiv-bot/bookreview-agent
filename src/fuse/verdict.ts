@@ -11,6 +11,7 @@ export {
   computeVerdict,
   computeStats,
   isUnprocessedError,
+  isDefinitionAdvice,
   DEFINITION_RULE_TAGS,
 } from './triage.ts'
 export type { OverrideCheck } from './triage.ts'

@@ -333,6 +333,37 @@ test('scanBook：needsReview（rule_k + K 包覆盖区间；forceDismissed 无�
   assert.equal(res.conflicts.length, 0)
 })
 
+test('M-8：F-LITERAL-PAIR 命中 K 包区间 → conflicts.json 强制冲突（二次确认且禁 force）', () => {
+  const bm = makeBookmap()
+  const blockId = 'ch01.b001'
+  const comment = makeComment('c-k-literal', blockId, 0, QUOTE_TEXT.length, 'open', {
+    origin: 'rule_k',
+    basis: { pack: { packId: 'M-K2', packVersion: '1', entryId: 'e1', refText: QUOTE_TEXT, effectiveFrom: null, packBuiltAt: '2026-12-01' } },
+  })
+  const compiled = compileRequest({
+    requestId: 'req-literal',
+    scope: { type: 'book' },
+    outputMode: 'tracked',
+    rules: [{ ruleId: 'F-LITERAL-PAIR', params: { pairs: [{ from: '甲', to: '乙' }] } }],
+  })
+  const res = scanBook(bm, compiled, { effective: effectiveOf([comment]), forceDismissed: '强制' })
+  assert.ok(res.conflicts.length > 0)
+  for (const c of res.conflicts) {
+    assert.equal(c.needsSecondConfirm, true)
+    assert.equal(c.forceForbidden, true)
+    assert.equal(c.commentId, 'c-k-literal')
+  }
+  assert.equal(res.plan.length, 0)
+  const outDir = join(tmp, 'm8-conflicts')
+  writePlanArtifacts(outDir, compiled.requestId, res, compiled)
+  const saved = JSON.parse(readFileSync(join(outDir, 'format', 'conflicts.json'), 'utf8')) as { conflicts: { forceForbidden?: boolean }[] }
+  assert.ok(saved.conflicts.length > 0 && saved.conflicts.every((c) => c.forceForbidden === true))
+
+  const plain = scanBook(bm, compiledFor(['F-QUOTE-CURLY']), { effective: effectiveOf([comment]), forceDismissed: '强制' })
+  assert.equal(plain.conflicts.length, 0)
+  assert.ok(plain.plan.some((p) => p.needsReview === true))
+})
+
 test('scanBook：fmtId 唯一 + 确定性（同输入两次 JSON 相同）', () => {
   const bm = makeBookmap()
   const compiled = compiledFor(['F-QUOTE-CURLY', 'F-PUNCT-WIDTH'])

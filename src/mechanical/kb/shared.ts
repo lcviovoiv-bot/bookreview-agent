@@ -256,6 +256,55 @@ export function ruleKCandidate(x: CandidateInput): KbFinding {
   return f
 }
 
+/** 非权威辞书释义候选输入（不进确认 / 替换路径）。 */
+export interface AdviceCandidateInput {
+  packId: string
+  basis: PackBasis
+  ruleId: string
+  ruleTag?: string
+  blockId: string
+  charStart: number
+  charEnd: number
+  old: string
+  message: string
+  /** 仅可降到 SUGGESTION，默认 MINOR（§7.2 辞书 definition 行）。 */
+  severity?: Severity
+  confidence?: Confidence
+  note?: string
+}
+
+/**
+ * 非权威辞书释义候选（origin 'rule' / triage 'suspected' / severity ≤ MINOR / actionPolicy 由仲裁层按 ruleTag 定 advice）：
+ * 无 confirmState / confirmSeverity / newText；确认路径不得把它升 error 或交给系统替换。
+ */
+export function adviceCandidate(x: AdviceCandidateInput): KbFinding {
+  const raw = x.severity ?? 'MINOR'
+  return {
+    checkerId: KB_CHECKER_ID,
+    origin: 'rule',
+    packId: x.packId,
+    basis: x.basis,
+    ...(x.ruleTag !== undefined ? { ruleTag: x.ruleTag } : {}),
+    ruleId: x.ruleId,
+    blockId: x.blockId,
+    charStart: x.charStart,
+    charEnd: x.charEnd,
+    old: x.old,
+    message: x.message,
+    category: KB_CATEGORY,
+    triage: 'suspected',
+    severity: severityRankValue(raw) >= severityRankValue('MINOR') ? raw : 'MINOR',
+    confidence: x.confidence ?? 'single_pass',
+    ...(x.note !== undefined ? { note: x.note } : {}),
+  }
+}
+
+function severityRankValue(s: Severity): number {
+  const order: readonly Severity[] = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION']
+  const i = order.indexOf(s)
+  return i < 0 ? order.length : i
+}
+
 /** risk 待核项输入（内部）。 */
 export interface RiskInput {
   packId: string

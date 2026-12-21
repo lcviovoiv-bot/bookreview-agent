@@ -12,7 +12,7 @@
  *   --base-url <url>       本地 dsapi 端点（缺省读 BOOKREVIEW_BASE_URL 或 http://127.0.0.1:8000/v1）
  *   --model <name>         模型名（缺省读 BOOKREVIEW_MODEL 或 dsapi）
  *   --api-key <key>        占位即可
- *   --as-of <YYYY-MM-DD>   基准日（缺省今天）
+ *   --as-of <YYYY-MM-DD>   基准日（缺省今天；显式给出需同时给 --confirm-as-of）
  *   --arm A|A+|B           三臂（缺省 B）
  *   --precision accurate|recall
  *   --resume               断点续跑
@@ -83,7 +83,7 @@ const USAGE = `bookreview v1.7 —— 面向出版社编辑的离线图书审读
 
 通用选项：
   --out <dir>  --book-id <id>  --base-url <url>  --model <name>  --api-key <key>
-  --as-of <YYYY-MM-DD>  --arm A|A+|B  --precision accurate|recall  --resume  --debug
+  --as-of <YYYY-MM-DD>  --arm A|A+|B  --precision accurate|recall  --resume  --confirm-as-of  --debug
 `
 
 // ---------------------------------------------------------------- 公共
@@ -163,6 +163,10 @@ async function cmdReview(a: Args): Promise<number> {
   const docPath = a._[1]
   if (!docPath) throw new BrError('CLI_ARGS', 'review 需要 <doc> 路径')
   const o = commonOpts(a)
+  // 方案 §5 行 268：显式 --as-of 须确认一次（离线 CLI 用 --confirm-as-of 显式闸门替代交互确认）
+  if (o.asOf && !bool(a.flags['confirm-as-of'])) {
+    throw new BrError('CLI_ARGS', '显式 --as-of 需同时给出 --confirm-as-of（历史基准日会改变时政过滤与数据新鲜度判断；方案 §5 行 268）')
+  }
   const outDir = await resolveOutDir(a, docPath)
   const { runReview } = await load<typeof import('./agents/run-review.ts')>('./agents/run-review.ts')
   // 若该 outDir 已有 doctor 探测结果（runtime.json），把 contextWindow / maxOutputTokens 传给单窗 token 预检；
@@ -180,6 +184,7 @@ async function cmdReview(a: Args): Promise<number> {
     model: o.model,
     apiKey: o.apiKey,
     asOf: o.asOf,
+    asOfConfirmed: o.asOf ? bool(a.flags['confirm-as-of']) : false,
     arm: o.arm,
     precision: o.precision,
     resume: o.resume,
@@ -269,17 +274,27 @@ async function cmdFix(a: Args, channel: 'both' | 'confirm' | 'human'): Promise<n
   const bm = readJsonFile<import('./contracts.ts').BookMap>(p.bookmap)
   const sourcePath = str(a.flags.source) ?? bm.sourcePath
   const mode = (str(a.flags.mode) === 'errata' ? 'errata' : 'tracked') as 'tracked' | 'errata'
-  const res = await mod.exportFromActions({
+  // replace 子命令走 src/edit/replace.ts 的 confirm-channel 封装（方案 §4 行 223）；
+  // 其余通道（fix both / export-edits human）仍直接调 exportFromActions。
+  const input = {
     effective,
     actions: len.actions,
     bm,
     sourcePath,
     outDir,
     mode,
-    includeHumanEdits: channel === 'both' ? bool(a.flags['include-human-edits']) : channel === 'human',
     requireAllConfirmed: bool(a.flags['require-all-confirmed']),
     autoAdoptA: bool(a.flags['auto-adopt-a']),
-  })
+  }
+  const res = channel === 'confirm'
+    ? await (await load<typeof import('./edit/replace.ts')>('./edit/replace.ts')).replaceFromActions({
+        ...input,
+        includeHumanEdits: false,
+      })
+    : await mod.exportFromActions({
+        ...input,
+        includeHumanEdits: channel === 'both' ? bool(a.flags['include-human-edits']) : true,
+      })
   outJson(res)
   return res.ok ? 0 : 4
 }

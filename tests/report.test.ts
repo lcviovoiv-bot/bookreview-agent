@@ -612,7 +612,7 @@ test('renderReport：正文（§12 内部小节除外）0 内部枚举；全文 
   // 全文 0 禁语
   assert.deepEqual(audit.forbidden, [], '全文不得出现「已核实/伪造/不存在」')
   // 正文 = 除 §12「内部」小节之外的全部内容
-  const internalAt = md.indexOf('### 12.8 内部审计字段（内部）')
+  const internalAt = md.indexOf('### 12.9 内部审计字段（内部）')
   assert.ok(internalAt > 0, '§12 应有「内部」小节')
   const body = md.slice(0, internalAt)
   assert.deepEqual(findInternalEnums(body), [], '正文 0 内部枚举')
@@ -804,7 +804,7 @@ test('export：review_letter / author_list / author_report 0 内部枚举；auth
   const authorReport = exportReport(doc, 'author_report', ctx) as string
   assert.deepEqual(findInternalEnums(authorReport), [], 'author_report 0 内部枚举')
   assert.deepEqual(findForbiddenAssertions(authorReport), [])
-  // 作者版：§12 仍编号但去内部账（12.8 内部审计字段不出现）
+  // 作者版：§12 仍编号但去内部账（12.9 内部审计字段不出现）
   assert.equal(/^## §12 /m.test(authorReport), true, '作者版仍保留 §12 对外披露部分')
   assert.equal(authorReport.includes('内部审计字段'), false, '作者版不得有 §12 内部审计字段')
   assert.equal(authorReport.includes('comments.bySeverity'), false)

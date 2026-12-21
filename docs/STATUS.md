@@ -3,6 +3,16 @@
 > 状态：`TODO` → `DOING`（已派单）→ `REVIEW`（工程师完成，审查员在验）→ `DONE`（审查员 PASS）→ `FIX`（FAIL 退回修）
 > 唯一任务状态源是共享 Team 任务板；本表是人读快照。门禁：`node eval/gate.ts`。
 
+## 结论（2026-12-21 收尾）
+
+**v1.7 偏离修复全部 DONE**：`docs/AUDIT-SPEC-v1.7.md` 17 项偏离（1 BLOCKER + 8 MAJOR + 6 MINOR + 2 INFO，D-055）全部修复并经独立复核（16 ✅ + M-2 复核后接通 reportCtx）；决策见 D-054（知识包底线优先于包体）/ D-055（全量修复）。
+
+**门禁证据（2026-12-21）**：`tsc --noEmit` 0 错；`node --test tests/*.test.ts` **867/867 pass / 0 fail**；`node eval/ci-assert.ts` ok=true **11 项全绿**（新增 etype-coverage）；`node eval/gate.ts` **exit 0，6 步全 PASS**（typecheck/unit-tests/ci-assert/fixtures/e2e-smoke/eval）；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true，14 阈值项全 PASS。
+
+**v2.0 已启动**：方案「全面升级版 v2.0」已落盘 `docs/plan/bookreview建设方案_全面升级版_v2.0.md`（257 行，来源 Notion 页面 + GitHub commit 79c1bd1）。8 大源码炸弹诊断（/tmp/bomb-status.json）：7 颗完整存活 + 1 颗部分（otherChapterHits），按 Phase 0→1→2 推进。
+
+---
+
 ## 结论（2026-12-18 收尾）
 
 **全部批次 DONE；`node eval/gate.ts` → exit 0，`ok: true`，6 步全 PASS。**

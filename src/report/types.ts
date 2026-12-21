@@ -97,6 +97,12 @@ export interface ReportContext {
   dataAsOf?: string | null
   asOfStale?: boolean
   staleAtReview?: boolean
+  /** 替代版基线降级披露：从产物文件读取（collectBaselineDisclosure）；缺省时报告层尝试从 outDir 自动读取 */
+  baselineDisclosure?: import('./baseline-disclosure.ts').BaselineDisclosure | null
+  /** 运行时输出目录；有 baselineDisclosure 时可省略 */
+  outDir?: string
+  /** 知识包目录；缺省 packs/ */
+  packsDir?: string
 }
 
 /** 排序/分组用的最小公共形状。 */

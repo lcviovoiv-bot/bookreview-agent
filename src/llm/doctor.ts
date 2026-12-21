@@ -16,6 +16,7 @@ import { BrError, errMsg } from '../util/errors.ts'
 import { nowIso } from '../util/date.ts'
 import { logger } from '../util/logger.ts'
 import { defaultRuntime, type RuntimeInfo, type RuntimeSource } from '../config/runtime.ts'
+import { THINKING_HIGH } from '../config/constants.ts'
 import { pickChoice } from './client.ts'
 
 export interface DoctorOpts {
@@ -224,20 +225,25 @@ export async function runDoctor(baseUrl: string, model: string, apiKey?: string,
       }
     }
 
-    // ---- 3) reasoningEffort 探针
-    const efforts = ['low', 'medium', 'high']
+    // ---- 3) reasoningEffort 探针（v1.7 §4 行 166：优先 THINKING_HIGH 档 = 'high'，端点不支持时按阶梯降级并记录 warning）
+    const efforts: readonly string[] = THINKING_HIGH.preferredEfforts
     if (!dis.reasoning) {
       try {
         let accepted: string | null = null
-        for (const eff of efforts) {
+        for (let i = 0; i < efforts.length; i++) {
+          const eff = efforts[i]!
           const r = await probeChat({ reasoning_effort: eff, temperature: 0 }, '回复：好', 16)
           if (r.status >= 200 && r.status < 300) { accepted = eff; break }
           if (r.status !== 400 && r.status !== 422) break // 其它错误不继续试
         }
         info.reasoningEffort = accepted
-        if (accepted === null) warnings.push('端点不接受 reasoning_effort → reasoningEffort=null（请求不发送该参数）')
+        if (accepted === null) {
+          warnings.push('端点不接受 reasoning_effort（THINKING_HIGH 优先档 high 及各降级档均被拒）→ reasoningEffort=null（请求不发送该参数；按 4 路独立 + 输出上限拉满补偿，不降 PROFILE）')
+        } else if (accepted !== efforts[0]) {
+          warnings.push(`端点不支持 THINKING_HIGH 优先档「${efforts[0]}」→ reasoningEffort 降级为「${accepted}」（不降 PROFILE、不截断）`)
+        }
       } catch (e) {
-        warnings.push(`reasoningEffort 探针失败（${errMsg(e)}）→ reasoningEffort=null`)
+        warnings.push(`reasoningEffort 探针失败（${errMsg(e)}）→ reasoningEffort=null（THINKING_HIGH 优先档未能确认）`)
       }
     }
 

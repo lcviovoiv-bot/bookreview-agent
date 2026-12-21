@@ -23,6 +23,7 @@
  *  - 本文件不含任何字符级体例判定（判定全部来自 scan/plan 阶段，同源 mechanical 规则）。
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { extname, join, resolve } from 'node:path'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { BrError, errMsg } from '../util/errors.ts'
@@ -72,12 +73,76 @@ export interface FormatChangeRecord {
 interface PlanFile { sourcePath?: string; items?: FormatPlanItem[] }
 interface ConflictFile { conflicts?: FormatConflict[] }
 interface RunFile { records?: FormatRunRecord[] }
+interface FixRunFile { fixAppliedAt?: string; fixOutput?: string }
 /** 计划条目上可能带的写回定位（可选扩展；缺省取 BookMap 块的 docxParagraph）。 */
 type PlanItemWithPara = FormatPlanItem & { docxParagraph?: number }
 interface Forced { commentId: string; reason: string }
 
 const QUOTE_LIKE = ['quote', 'classic', 'code']
 const DOC_PART = 'word/document.xml'
+
+// ---------------------------------------------------------------- fix 顺序闸门（§8C.4）
+
+function fileSha256(path: string): string | null {
+  if (!existsSync(path)) return null
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+/** 最近一次 fix 输出：优先 run.json.fixOutput，其次从 changes.jsonl 的最后一条 outputFile 反查。 */
+function latestFixOutput(outDir: string): string | null {
+  const fixRunPath = join(outDir, 'run.json')
+  if (existsSync(fixRunPath)) {
+    try {
+      const r = readJson<FixRunFile>(fixRunPath)
+      if (typeof r.fixOutput === 'string' && r.fixOutput !== '' && existsSync(r.fixOutput)) return r.fixOutput
+    } catch { /* 畸形 run.json 不阻断，继续从 changes 反查 */ }
+  }
+  for (const name of ['changes.jsonl']) {
+    const p = join(outDir, name)
+    if (!existsSync(p)) continue
+    try {
+      const rows = readJsonl<Record<string, unknown>>(p)
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const v = rows[i]?.outputFile
+        if (typeof v === 'string' && v !== '' && existsSync(v)) return v
+      }
+    } catch { /* 畸形账本按无 fix 输出处理 */ }
+  }
+  return null
+}
+
+/**
+ * format 只能在 fix 之后：无 fix 产物 → FORMAT_BEFORE_FIX；
+ * 有 fix 产物时返回缺省输入（最近 fix 输出），显式 --input 为原稿则拒绝。
+ * 反向顺序（先 format 再 review）无偏移映射：旧 review 快照可能过期，在本运行目录会提示失效。
+ */
+function requireFixOrder(outDir: string, explicitInput: string | undefined, sourcePath: string | undefined): string | null {
+  const fixChanges = existsSync(join(outDir, 'changes.jsonl'))
+  const fixSkipped = existsSync(join(outDir, 'skipped.jsonl'))
+  let fixMarked = false
+  const fixRunPath = join(outDir, 'run.json')
+  if (existsSync(fixRunPath)) {
+    try { fixMarked = typeof readJson<FixRunFile>(fixRunPath).fixAppliedAt === 'string' } catch { /* ignore */ }
+  }
+  if (!fixChanges && !fixSkipped && !fixMarked) {
+    const formatRunPath = join(outDir, 'format', 'run.json')
+    const reverse = existsSync(formatRunPath)
+      ? '；检测到已有 format/run.json：若这是先 format 再 review 的反向顺序，旧 review 快照不可复用，请以 format 输出为输入重新 review'
+      : ''
+    throw new BrError('FORMAT_BEFORE_FIX', `format 必须在审校 fix 之后执行：未找到 fix 产物（changes.jsonl / skipped.jsonl / run.json.fixAppliedAt）；请先 fix，再以 fix 输出为 --input 运行 format${reverse}`)
+  }
+  const fixOutput = latestFixOutput(outDir)
+  const source = sourcePath
+  if (explicitInput !== undefined) {
+    const inSha = fileSha256(explicitInput)
+    const srcSha = source ? fileSha256(source) : null
+    if (inSha !== null && srcSha !== null && inSha === srcSha) {
+      throw new BrError('FORMAT_BEFORE_FIX', 'format 输入为原稿（与 bookmap.sourcePath 的 sha256 相同）：须以 fix 输出为 --input，或以 fix 输出为输入重新 review')
+    }
+    return explicitInput
+  }
+  return fixOutput ?? null
+}
 
 // ---------------------------------------------------------------- 输入文档的段落文本（只读，不判定）
 
@@ -199,12 +264,17 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   }
   const now = input.now ?? new Date()
   const at = now.toISOString()
+  const orderedInput = requireFixOrder(outDir, input.inputPath, input.sourcePath)
   const plan = readJson<PlanFile>(planPath)
   const items = (Array.isArray(plan.items) ? plan.items : []).filter((it) => it && it.requestId === requestId)
 
   const conflictFile = existsSync(join(fmtDir, 'conflicts.json')) ? readJson<ConflictFile>(join(fmtDir, 'conflicts.json')) : {}
   const conflictByFmt = new Map<string, FormatConflict>()
   for (const c of conflictFile.conflicts ?? []) if (c && typeof c.fmtId === 'string') conflictByFmt.set(c.fmtId, c)
+  const forcedForbidden = new Set<string>()
+  for (const c of conflictFile.conflicts ?? []) {
+    if (c && typeof c.fmtId === 'string' && c.forceForbidden === true) forcedForbidden.add(c.fmtId)
+  }
 
   const decisions = input.decisions
     ? decisionMapOf(input.decisions, requestId)
@@ -225,13 +295,13 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
   }
   const chainCandidates = records.filter(chainable)
   const lastOut = chainCandidates.length > 0 ? chainCandidates[chainCandidates.length - 1]! : undefined
-  if (input.inputPath === undefined && lastOut === undefined) {
+  if (input.inputPath === undefined && orderedInput === null && lastOut === undefined) {
     const foreign = [...records].reverse().find((r) => r && r.revertedAt === undefined && typeof r.output === 'string' && existsSync(r.output))
     if (foreign) {
       problems.push(`输入链回退：最近一次 apply 输出为 ${foreign.mode} 模式（${foreign.output}），与本次 mode=${input.mode} 不兼容 → 改用原稿`)
     }
   }
-  const inputPath = input.inputPath ?? lastOut?.output ?? input.sourcePath ?? plan.sourcePath ?? input.bm?.sourcePath
+  const inputPath = orderedInput ?? lastOut?.output ?? input.sourcePath ?? plan.sourcePath ?? input.bm?.sourcePath
   if (!inputPath) problems.push('找不到输入文档（未给 --input / sourcePath，run.json 也无历史输出）')
   if (!inputPath || !existsSync(inputPath)) return fail(problems.concat(inputPath ? [`输入文档不存在：${inputPath}`] : []), runFile, changesFile, 0)
 
@@ -287,6 +357,11 @@ export async function applyFormat(input: FormatApplyInput): Promise<FormatApplyR
     const label = `${item.fmtId} ${item.ruleId} ${item.blockId}[${item.charStart},${item.charEnd})`
     if (item.dedupOf !== undefined) { skipped++; continue }                        // 去重：审校侧已改，不写
     if (item.needsReview === true) { problems.push(`${label}：needsReview，须人工核对，跳过`); skipped++; continue }
+    if (forcedForbidden.has(item.fmtId)) {
+      problems.push(`${label}：命中 K 包区间，须二次确认（conflicts.json forceForbidden=true），--force 不可覆盖，跳过`)
+      skipped++
+      continue
+    }
     const conflict = conflictByFmt.get(item.fmtId)
     let forced: Forced | undefined
     if (conflict) {

@@ -373,8 +373,8 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
       forbiddenHits.length ? `禁语 ${forbiddenHits.length} 处：${listPreview(Array.from(new Set(forbiddenHits.map(h => h.token))))}` : undefined,
     )
 
-    // 14) 正文区（§12.8「内部审计字段（内部）」之前）内部枚举 0 次
-    const internalAt = reportMd.indexOf('### 12.8 内部审计字段（内部）')
+    // 14) 正文区（§12.9「内部审计字段（内部）」之前）内部枚举 0 次
+    const internalAt = reportMd.indexOf('### 12.9 内部审计字段（内部）')
     const body = internalAt >= 0 ? reportMd.slice(0, internalAt) : reportMd
     const enumHits = findInternalEnums(body)
     push(

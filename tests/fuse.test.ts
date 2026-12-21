@@ -533,6 +533,44 @@ test('§7.2 行 6：K 命中（rule_k）→ pending / suspected / ≤MAJOR / con
   assert.equal(defaultConfirmSeverity(c), 'BLOCKER')
 })
 
+test('M-5：辞书 definition（origin rule）→ advice / suspected / MINOR / 无 confirmState / 无 suggestedEdit；adopt 后不升 error', async () => {
+  const a = at(T2_BLOCK, '需要核对')
+  const kb = kbFinding({
+    ...a,
+    origin: 'rule',
+    packId: 'M-K1',
+    basis: { packId: 'M-K1', packVersion: '1.0.0', entryId: 'mk1:definition:1', refText: '需要核对', effectiveFrom: null, packBuiltAt: '2026-01-15T00:00:00.000Z', supersedes: null },
+    ruleTag: 'definition_non_authoritative',
+    ruleId: 'KB-MK1-DEFINITION',
+    message: '非权威释义，待核辞书',
+    severity: 'MINOR',
+    confidence: 'single_pass',
+    confirmSeverity: undefined,
+    confirmState: undefined,
+    newText: undefined,
+  })
+  const out = arbitrate(fuseInput({ kb: [kb] }))
+  const c = out.doc.comments.find((x) => x.ruleTag === 'definition_non_authoritative')!
+  assert.equal(c.origin, 'rule')
+  assert.equal(c.triage, 'suspected')
+  assert.equal(c.severity, 'MINOR')
+  assert.equal(c.actionPolicy, 'advice')
+  assert.equal(c.confirmState, undefined)
+  assert.equal(c.suggestedEdit, null)
+  assert.equal(defaultConfirmSeverity(c), 'MINOR')
+  assert.equal(canOverrideSeverity({ ...c, editorState: 'adopted' }, 'MAJOR').ok, false)
+
+  const mod = await import('../src/store/effective.ts')
+  const actions = [
+    { actionId: 'act-def', seq: 1, commentId: c.commentId, action: 'adopt', actor: 'editor', at: '2026-12-18T00:00:00.000Z', source: 'ui' },
+  ] as never[]
+  const eff = mod.replay(out.doc, actions, { computeVerdict, defaultConfirmSeverity, canOverrideSeverity })
+  const after = eff.comments.find((x) => x.commentId === c.commentId)!
+  assert.equal(after.triage, 'suspected')
+  assert.equal(after.severity, 'MINOR')
+  assert.equal(after.suggestedEdit, null)
+})
+
 test('§7.2 行 6b：K 命中 severity 超 MAJOR 时被夹紧到 MAJOR（pending 上限）', () => {
   const a = at(T1_BLOCK, '作为')
   const k = kbFinding({ ...a, severity: 'BLOCKER' as Severity })
