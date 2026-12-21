@@ -6,6 +6,7 @@
  * 输出（opts.outFile）：zip，成员固定为
  *   manifest.json      固定字段序的 JSON（签名对象 = 其原始字节）
  *   entries.jsonl.gz   条目 JSONL 的 gzip（level 9）
+ *   index.sqlite       FTS5 + 拼音/笔画/别名索引（node:sqlite 确定性构建）
  *   origins.jsonl      来源 / 录入 / 复核记录 JSONL
  *   signature.bin      ed25519(manifest.json 原始字节) 的 base64
  *
@@ -26,7 +27,8 @@ import { isPackId } from '../pack/types.ts'
 import type { PackEntry, PackManifest, PackOrigin, PackId } from '../pack/types.ts'
 import { isValidVersion } from '../pack/version.ts'
 import { isPlainObject } from '../pack/validate.ts'
-import { MEMBER_ENTRIES, MEMBER_MANIFEST, MEMBER_ORIGINS, MEMBER_SIGNATURE, packContentSha256 } from '../pack/verify.ts'
+import { MEMBER_ENTRIES, MEMBER_INDEX, MEMBER_MANIFEST, MEMBER_ORIGINS, MEMBER_SIGNATURE, packContentSha256 } from '../pack/verify.ts'
+import { buildIndexSqlite } from '../pack/index-sqlite.ts'
 
 export interface BuildPackOptions {
   /** 输出 .bpkg 路径（相对 cwd 或绝对路径） */
@@ -190,9 +192,11 @@ export async function buildPack(inputDir: string, opts: BuildPackOptions): Promi
   }
 
   const entriesGz = gzipSync(Buffer.from(entriesText, 'utf8'), { level: 9 })
+  const indexSqlite = buildIndexSqlite(entries)
 
   const sha: Record<string, string> = {
     [MEMBER_ENTRIES]: sha256(entriesGz),
+    [MEMBER_INDEX]: sha256(indexSqlite),
     [MEMBER_ORIGINS]: sha256(Buffer.from(originsText, 'utf8')),
   }
 
@@ -221,6 +225,7 @@ export async function buildPack(inputDir: string, opts: BuildPackOptions): Promi
   const zip = zipWrite([
     { name: MEMBER_MANIFEST, data: manifestRaw },
     { name: MEMBER_ENTRIES, data: entriesGz },
+    { name: MEMBER_INDEX, data: indexSqlite },
     { name: MEMBER_ORIGINS, data: Buffer.from(originsText, 'utf8') },
     { name: MEMBER_SIGNATURE, data: Buffer.from(signature, 'utf8') },
   ])

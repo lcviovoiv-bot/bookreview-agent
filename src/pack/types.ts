@@ -1,14 +1,15 @@
 /**
  * src/pack/types.ts —— 知识包（.bpkg）冻结类型（B2-03）。
  *
- * `.bpkg` = zip，成员固定四个：
+ * `.bpkg` = zip，成员固定五个（v1.7 §5）：
  *   manifest.json       —— JSON（签名对象：ed25519 对**原始字节**签名，字节必须原样）
  *   entries.jsonl.gz    —— gzip 后的 JSONL，每行一个 PackEntry
+ *   index.sqlite        —— FTS5 + 拼音/笔画/别名索引（node:sqlite 确定性构建）
  *   origins.jsonl       —— JSONL，每行一个来源 / 录入 / 复核记录（PackOrigin）
  *   signature.bin       —— ed25519 原始签名字节（对 manifest.json 原始字节）
  *
  * 口径（docs/CONTRACTS.md §4、v1.7 §5 / §5.2）：
- *  - manifest.sha 绑定成员文件：`{ 'entries.jsonl.gz': hex, 'origins.jsonl': hex }`（sha256 of raw bytes）。
+ *  - manifest.sha 绑定成员文件：`{ 'entries.jsonl.gz': hex, 'index.sqlite': hex, 'origins.jsonl': hex }`（sha256 of raw bytes）。
  *  - manifest.entries = 条目数（= entries.jsonl 的解压后行数），verify 时与 entries 实际条数比对。
  *  - 版本：manifest.version 必须严格大于已装版本且满足 minPrevVersion（installPack 防回滚）。
  *  - 审签（仅 M-K2N 强制）：manifest.signedOffBy（A 角审签人）+ manifest.countersignedBy（B 角复核人，

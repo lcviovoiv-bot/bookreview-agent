@@ -2,7 +2,7 @@
  * src/pack/verify.ts —— .bpkg 验签（B2-03；v1.7 §5.2 签名与信任 / 防回滚）。
  *
  * verifyPack(file, trust) 做完全部确定性校验，任一项不符返回 `{ ok:false, reason }`（不抛错）：
- *   1. zip 可读；成员集合**恰为** 4 个固定成员 manifest.json / entries.jsonl.gz / origins.jsonl / signature.bin（无重名 / 无多余 / 无缺失）
+ *   1. zip 可读；成员集合**恰为** 5 个固定成员 manifest.json / entries.jsonl.gz / index.sqlite / origins.jsonl / signature.bin（无重名 / 无多余 / 无缺失）
  *   2. manifest.json 结构合法（packId ∈ PACK_IDS、version / minPrevVersion 是合法版本号、builtAt、entries 计数、sha 表）
  *   3. manifest.sha 绑定：成员文件原始字节的 sha256 必须与 manifest.sha[成员名] 一致
  *   4. 签名：signature.bin 必须是 88 字节规范 base64（解码恰 64 字节、重新编码逐字符相同，不做 trim），
@@ -20,6 +20,7 @@
  */
 import { gunzipSync } from 'node:zlib'
 import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { sha256 } from '../util/hash.ts'
 import { zipRead } from '../util/zip.ts'
 import { currentPublicKey, verifySignature, ED25519_SIG_BASE64_LEN } from './trust.ts'
@@ -28,12 +29,14 @@ import type { PackEntry, PackManifest, PackOrigin, TrustFile } from './types.ts'
 import { compareVersions, isValidVersion } from './version.ts'
 import { isIsoDateTime, isPlainObject } from './validate.ts'
 
-/** `.bpkg` 固定成员。 */
-export const PACK_MEMBERS = ['manifest.json', 'entries.jsonl.gz', 'origins.jsonl', 'signature.bin'] as const
 export const MEMBER_MANIFEST = 'manifest.json'
 export const MEMBER_ENTRIES = 'entries.jsonl.gz'
+export const MEMBER_INDEX = 'index.sqlite'
 export const MEMBER_ORIGINS = 'origins.jsonl'
 export const MEMBER_SIGNATURE = 'signature.bin'
+
+/** `.bpkg` 固定成员（5）：清单 / 条目 / 索引 / 来源 / 签名。 */
+export const PACK_MEMBERS = [MEMBER_MANIFEST, MEMBER_ENTRIES, MEMBER_INDEX, MEMBER_ORIGINS, MEMBER_SIGNATURE] as const
 
 export interface VerifyResult {
   ok: boolean
@@ -122,7 +125,7 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
   } catch (e) {
     return fail(`not a valid .bpkg zip (${file}): ${e instanceof Error ? e.message : String(e)}`, 'ZIP')
   }
-  // 成员集合必须恰为 4 个固定成员：无重名、无多余成员、无缺失
+  // 成员集合必须恰为 5 个固定成员：无重名、无多余成员、无缺失
   const seenNames = new Set<string>()
   for (const e of rawEntries) {
     if (seenNames.has(e.name)) return fail(`duplicate zip member: ${e.name}`, 'ZIP')
@@ -147,7 +150,7 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
   const manifest = parsedManifest as unknown as PackManifest
 
   // manifest.sha 绑定：成员原始字节 sha256
-  for (const name of [MEMBER_ENTRIES, MEMBER_ORIGINS] as const) {
+  for (const name of [MEMBER_ENTRIES, MEMBER_INDEX, MEMBER_ORIGINS] as const) {
     const declared = manifest.sha[name]
     if (typeof declared !== 'string' || declared.length === 0) return fail(`manifest.sha['${name}'] missing`)
     const actual = sha256(members.get(name)!)
@@ -209,6 +212,25 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
   if (originsParsed.error) return fail(`origins.jsonl: invalid JSON at ${originsParsed.error}`, 'ORIGINS')
   for (let i = 0; i < originsParsed.rows.length; i++) {
     if (!isPlainObject(originsParsed.rows[i])) return fail(`origins.jsonl: line ${i + 1} is not an object`, 'ORIGINS')
+  }
+
+  // index.sqlite：node:sqlite 可读 + 表结构齐全（FTS5 + 拼音/笔画/别名），entryId 必须属于本包条目
+  const indexRaw = members.get(MEMBER_INDEX)!
+  let indexDb: DatabaseSync | null = null
+  try {
+    indexDb = new DatabaseSync(':memory:')
+    indexDb.deserialize(new Uint8Array(indexRaw))
+    for (const table of ['entries', 'entries_fts', 'pinyin_index', 'stroke_index', 'alias_index']) {
+      const row = indexDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
+      if (!row) return fail(`index.sqlite: missing table '${table}'`, 'ENTRIES')
+    }
+    const indexed = new Set(indexDb.prepare('SELECT entryId FROM entries').all().map((r) => String(r['entryId'])))
+    for (const id of seen) if (!indexed.has(id)) return fail(`index.sqlite: missing entryId '${id}'`, 'ENTRIES')
+    for (const id of indexed) if (!seen.has(id)) return fail(`index.sqlite: unexpected entryId '${id}'`, 'ENTRIES')
+  } catch (e) {
+    return fail(`index.sqlite: invalid database (${e instanceof Error ? e.message : String(e)})`, 'ENTRIES')
+  } finally {
+    indexDb?.close()
   }
 
   // 版本合法：version >= minPrevVersion

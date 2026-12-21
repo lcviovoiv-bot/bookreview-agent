@@ -207,12 +207,13 @@ test('build → verify → load 往返：manifest.sha 绑定 + entries/origins �
   assert.deepEqual(v.entries![0], entries[0])
   assert.equal(v.origins!.length, 1)
 
-  // zip 成员固定四个
+  // zip 成员固定 5 个（v1.7 §5：+ index.sqlite）
   const members = [...readZipMap(b.file).keys()].sort()
-  assert.deepEqual(members, ['entries.jsonl.gz', 'manifest.json', 'origins.jsonl', 'signature.bin'])
+  assert.deepEqual(members, ['entries.jsonl.gz', 'index.sqlite', 'manifest.json', 'origins.jsonl', 'signature.bin'])
   // manifest.sha 绑定真实成员原始字节
   const map = readZipMap(b.file)
   assert.equal(v.manifest!.sha!['entries.jsonl.gz'], sha256(map.get('entries.jsonl.gz')!))
+  assert.equal(v.manifest!.sha!['index.sqlite'], sha256(map.get('index.sqlite')!))
   assert.equal(v.manifest!.sha!['origins.jsonl'], sha256(map.get('origins.jsonl')!))
 
   const loaded = loadPack(b.file, TRUST)
@@ -942,9 +943,9 @@ test('D-6 --verify-only：有效包 exit 0 打印 ok:true；篡改包 exit 1 打
   assert.equal(noArgs.status, 2)
 })
 
-// ---------------- D-7 多余成员 / 重名成员 / 成员集合必须恰为 4 个
+// ---------------- D-7 多余成员 / 重名成员 / 成员集合必须恰为 5 个
 
-test('D-7 verify：多余成员 / 重名成员 / 成员集合不恰为 4 → 拒（ZIP 类）', async () => {
+test('D-7 verify：多余成员 / 重名成员 / 成员集合不恰为 5 → 拒（ZIP 类）', async () => {
   const b = await build(entriesDir(sampleEntries('M-K1', 2)))
   const raw = readZipMap(b.file)
 
@@ -964,6 +965,7 @@ test('D-7 verify：多余成员 / 重名成员 / 成员集合不恰为 4 → 拒
     { name: 'manifest.json', data: raw.get('manifest.json')! },
     { name: 'manifest.json', data: raw.get('manifest.json')! },
     { name: 'entries.jsonl.gz', data: raw.get('entries.jsonl.gz')! },
+    { name: 'index.sqlite', data: raw.get('index.sqlite')! },
     { name: 'origins.jsonl', data: raw.get('origins.jsonl')! },
     { name: 'signature.bin', data: raw.get('signature.bin')! },
   ]))
@@ -971,7 +973,7 @@ test('D-7 verify：多余成员 / 重名成员 / 成员集合不恰为 4 → 拒
   assert.equal(v2.ok, false)
   assert.ok(v2.reason && v2.reason.includes('duplicate zip member'), v2.reason)
 
-  // 成员名集合恰为 4（正常包）
+  // 成员名集合恰为 5（正常包）
   assert.deepEqual([...raw.keys()].sort(), [...PACK_MEMBERS].sort())
 
   // 缺一个成员
