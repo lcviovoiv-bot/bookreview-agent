@@ -265,3 +265,67 @@ test('上传响应体不含 apiKey；页面无 apiKey 输入框', async () => {
     assert.ok(page.includes('BOOKREVIEW_API_KEY'), '应说明 key 来自服务端环境变量')
   })
 })
+
+test('XSS：书名 / 正文含 <script> / onerror 载荷时页面不产生第三个 script 标签', async () => {
+  await withServer({}, async (srv, _dir, post) => {
+    const evil = '# <script>alert(1)</script> 章节\n\n正文里的 <img src=x onerror=alert(2)> 与 <script>alert(3)</script>。\n\n「做为」的错字。\n'
+    const up = await post('/api/upload', { fileName: 'evil.md', contentBase64: Buffer.from(evil, 'utf8').toString('base64') })
+    assert.equal(up.status, 200)
+    const rv = await post('/api/review', { fileName: up.json.fileName, arm: 'A', asOf: '2026-12-18' })
+    assert.equal(rv.status, 202)
+    let job: any = null
+    for (let i = 0; i < 80; i++) { job = (await post('/api/review/status', {})).json.job; if (job?.status !== 'running') break; await new Promise((r) => setTimeout(r, 150)) }
+    assert.equal(job.status, 'done', `作业应完成（error=${job.error}）`)
+
+    const page = await fetch(srv.url).then((r) => r.text())
+    // 页面只有两个内联 script（cua-data + SCRIPT）；载荷不得变成第三个
+    assert.equal((page.match(/<script[ >]/g) ?? []).length, 2, '载荷不得变成可执行 script 标签')
+    assert.equal(page.includes('<script>alert(1)'), false, '原始 <script>alert(1) 不得出现')
+    assert.equal(page.includes('<img src=x onerror'), false, '原始 onerror 载荷不得出现')
+    assert.ok(page.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), '载荷应被 HTML 转义')
+  })
+})
+
+test('作业状态机：done / error 之后再提交都能起新作业，且不丢当前已载入的书', async () => {
+  await withServer({}, async (srv, _dir, post) => {
+    const up = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
+    const wait = async (): Promise<any> => {
+      for (let i = 0; i < 80; i++) { const j = (await post('/api/review/status', {})).json.job; if (j?.status !== 'running') return j; await new Promise((r) => setTimeout(r, 150)) }
+      return null
+    }
+
+    // 首次成功
+    await post('/api/review', { fileName: up.json.fileName, arm: 'A', asOf: '2026-12-18' })
+    const j1 = await wait()
+    assert.equal(j1.status, 'done')
+    const st1 = await fetch(srv.url + 'api/state').then((r) => r.json()) as any
+    assert.equal(st1.loaded, true)
+    const n1 = st1.effective.comments.length as number
+    assert.ok(n1 > 0)
+
+    // done 之后再提交 → 新作业，不破坏已载入的 state
+    const again = await post('/api/review', { fileName: up.json.fileName, arm: 'A', asOf: '2026-12-18' })
+    assert.equal(again.status, 202)
+    const j2 = await wait()
+    assert.equal(j2.status, 'done')
+    assert.notEqual(j2.jobId, j1.jobId, '应是新作业')
+    const st2 = await fetch(srv.url + 'api/state').then((r) => r.json()) as any
+    assert.equal(st2.loaded, true)
+    assert.equal(st2.effective.comments.length, n1, '已载入的书不受影响')
+
+    // 失败作业（arm B 指向不可达端点）→ status=error，且不丢当前书
+    const bad = await post('/api/review', { fileName: up.json.fileName, arm: 'B', baseUrl: 'http://127.0.0.1:1/v1' })
+    assert.equal(bad.status, 202)
+    const j3 = await wait()
+    assert.equal(j3.status, 'error')
+    assert.match(j3.error ?? '', /LLM_NETWORK/)
+    const st3 = await fetch(srv.url + 'api/state').then((r) => r.json()) as any
+    assert.equal(st3.loaded, true, '失败后仍保持已载入的书')
+    assert.equal(st3.effective.comments.length, n1)
+
+    // 失败后再提交 → 可以
+    const retry = await post('/api/review', { fileName: up.json.fileName, arm: 'A', asOf: '2026-12-18' })
+    assert.equal(retry.status, 202)
+    assert.equal((await wait()).status, 'done')
+  })
+})

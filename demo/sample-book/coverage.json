@@ -1,0 +1,838 @@
+{
+  "blocks": [
+    {
+      "blockId": "ch01.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch02.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch02-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch03.b010",
+      "coveredBy": 4,
+      "windows": [
+        "ch03-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch04.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch04-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch05.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch05-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch06.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch06-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch07.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch07-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b010",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b011",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b012",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch08.b013",
+      "coveredBy": 4,
+      "windows": [
+        "ch08-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch09.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch09-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch10.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch10-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch11.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch11-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b006",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b007",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b008",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b009",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b010",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b011",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b012",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    },
+    {
+      "blockId": "ch12.b013",
+      "coveredBy": 4,
+      "windows": [
+        "ch12-w01"
+      ]
+    }
+  ],
+  "uncovered": [],
+  "insufficient": [],
+  "excluded": [],
+  "coveredByTarget": 4,
+  "passesPerWindow": 4,
+  "summary": {
+    "totalBlocks": 117,
+    "excludedBlocks": 0,
+    "evaluatedBlocks": 117,
+    "coveredBlocks": 117,
+    "uncoveredBlocks": 0,
+    "insufficientBlocks": 0,
+    "coveredRatio": 1
+  },
+  "insufficientSegments": []
+}

@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图书审读报告：地方文献的数字化整理与知识组织</title>
+<style>
+:root{--paper:#ffffff;--paper-2:#ffffff;--paper-3:#f0f4f9;--ink:#202124;--ink-2:#3c4043;--ink-3:#5f6368;--ink-4:#6b6f6d;--line:#dadce0;--line-2:#e8eaed;--border-strong:#747775;--accent:#1a73e8;--accent-hover:#174ea6;--accent-active:#0842a0;--accent-soft:rgba(26,115,232,.08);--accent-ring:rgba(26,115,232,.28);--accent-container:#e8f0fe;--accent-on-container:#0842a0;--on-accent:#ffffff;--sev-blocker:#8c1d18;--sev-critical:#b3261e;--sev-major:#a15200;--sev-minor:#41607d;--sev-suggestion:#5f6368;--sev-blocker-soft:rgba(140,29,24,.10);--sev-critical-soft:rgba(179,38,30,.08);--sev-major-soft:rgba(161,82,0,.08);--sev-minor-soft:rgba(65,96,125,.08);--sev-suggestion-soft:rgba(95,99,104,.08);--success:#0f5223;--success-container:#c4eed0;--success-on-container:#0f5223;--danger:#b3261e;--danger-container:#f9dedc;--danger-on-container:#8c1d18;--info-container:#c2e7ff;--info-on-container:#004a77;--notice-bg:#fef7e0;--notice-border:#e0b45c;--notice-text:#7a3e00;--mark-open:#ffe066;--mark-adopted:#c8f7c5;--mark-dismissed:#eee;--mark-dismissed-ink:#777;--mark-edited:#c8f7c5;--mark-edited-line:#6c6;--mark-risk:#fff3cd;--mark-risk-line:#e67e22;--mark-stale:#ddd;--mark-stale-ink:#999;--mark-on:#e74c3c;--mark-ix:#c0392b;--font-serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC",serif;--font-sans:"Source Han Sans SC","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;--fs-11:11px;--fs-12:12px;--fs-13:13px;--fs-14:14px;--fs-16:16px;--fs-18:18px;--fs-22:22px;--fs-30:32px;--fw-regular:400;--fw-medium:500;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;--sp-10:40px;--sp-12:48px;--r-xs:4px;--r-sm:4px;--r-md:8px;--r-lg:12px;--r-pill:999px;--sh-pop:0 1px 2px 0 rgba(60,64,67,.3),0 2px 6px 2px rgba(60,64,67,.15);--overlay:rgba(32,33,36,.4);--motion-fast:150ms;--motion-base:200ms;--ease-standard:cubic-bezier(.2,0,0,1);--focus-ring:0 0 0 3px var(--accent-ring);--container-max:1080px;}@media (prefers-color-scheme:dark){:root{--paper:#131314;--paper-2:#1b1e23;--paper-3:#23272d;--ink:#e3e3e3;--ink-2:#c2c7cc;--ink-3:#9aa1a8;--ink-4:#6e757c;--line:#2e3339;--line-2:#252a30;--border-strong:#8e918f;--accent:#a8c7fa;--accent-hover:#c2dbff;--accent-active:#d3e3fd;--accent-soft:rgba(168,199,250,.12);--accent-ring:rgba(168,199,250,.32);--accent-container:#0b2a52;--accent-on-container:#d3e3fd;--on-accent:#062e6f;--sev-blocker:#c5221f;--sev-critical:#d33a2f;--sev-major:#b06000;--sev-minor:#8fb3d9;--sev-suggestion:#8e918f;--sev-blocker-soft:rgba(197,34,31,.18);--sev-critical-soft:rgba(211,58,47,.16);--sev-major-soft:rgba(176,96,0,.18);--sev-minor-soft:rgba(143,179,217,.16);--sev-suggestion-soft:rgba(142,145,143,.16);--success:#5fa97d;--success-container:#0f5223;--success-on-container:#c4eed0;--danger:#d33a2f;--danger-container:#8c1d18;--danger-on-container:#f9dedc;--info-container:#004a77;--info-on-container:#c2e7ff;--notice-bg:#3a2a00;--notice-border:#7a5c00;--notice-text:#fdd663;--mark-open:#7a5c00;--mark-adopted:#0f5223;--mark-dismissed:#2e3339;--mark-dismissed-ink:#9aa1a8;--mark-edited:#0f5223;--mark-edited-line:#5fa97d;--mark-risk:#5c3d00;--mark-risk-line:#b06000;--mark-stale:#2e3339;--mark-stale-ink:#6e757c;--mark-on:#d33a2f;--mark-ix:#f28b82;--overlay:rgba(0,0,0,.6);}}
+*{box-sizing:border-box}body{margin:0;font:var(--fs-14)/1.7 var(--font-sans);color:var(--ink);background:var(--paper)}a{color:var(--accent)}a:hover{color:var(--accent-hover)}code{font:var(--fs-13) var(--font-mono);background:var(--paper-3);padding:1px 4px;border-radius:var(--r-xs)}table{border-collapse:collapse;width:100%;font-size:var(--fs-13)}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--paper-3);color:var(--ink-2);font-weight:var(--fw-medium)}hr{border:0;border-top:1px solid var(--line);margin:var(--sp-5) 0}:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.sev-shape{flex:none;display:inline-block;width:10px;height:10px}.sev-shape--square-ring{background:currentColor;border-radius:0;outline:2px solid currentColor;outline-offset:1px}.sev-shape--square{background:currentColor;border-radius:0}.sev-shape--triangle{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid currentColor;background:transparent}.sev-shape--dot{background:currentColor;border-radius:50%}.sev-shape--ring{border:1.5px solid currentColor;border-radius:50%;background:transparent}.sev-badge{display:inline-flex;align-items:center;gap:var(--sp-1);height:20px;padding:0 var(--sp-2);border:1px solid transparent;border-radius:var(--r-xs);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:1;letter-spacing:.02em;white-space:nowrap}.sev-badge--BLOCKER{background:var(--sev-blocker);color:#fff;box-shadow:inset 0 0 0 1.5px #fff}.sev-badge--CRITICAL{background:var(--sev-critical);color:#fff}.sev-badge--MAJOR{background:var(--sev-major);color:#fff}.sev-badge--MINOR{background:var(--sev-minor-soft);border:1.5px solid var(--sev-minor);color:var(--sev-minor);padding:0 7px}.sev-badge--SUGGESTION{background:transparent;border:1px dashed var(--sev-suggestion);color:var(--sev-suggestion);padding:0 7px}.sev-badge--UNLOCATED{background:transparent;border:1px dashed var(--ink-4);color:var(--ink-4);padding:0 7px}.sev-badge__count{font-variant-numeric:tabular-nums;opacity:.85}
+.layout{display:flex;gap:var(--sp-6);max-width:1280px;margin:0 auto;padding:var(--sp-6)}
+nav.toc{position:sticky;top:var(--sp-4);align-self:flex-start;flex:0 0 220px;max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-3) 14px;background:var(--paper-3);font-size:var(--fs-13)}
+nav.toc h2{font-size:var(--fs-14);margin:0 0 var(--sp-2);color:var(--ink-2);font-weight:var(--fw-medium)}
+nav.toc ul{list-style:none;margin:0;padding:0}
+nav.toc li{margin:2px 0}
+nav.toc li.l3{padding-left:var(--sp-3)}
+nav.toc a{color:var(--accent);text-decoration:none}
+nav.toc a:hover{color:var(--accent-hover);text-decoration:underline}
+main{flex:1;min-width:0}
+h1{font:var(--fw-medium) var(--fs-30)/1.3 var(--font-serif);border-bottom:2px solid var(--line);padding-bottom:var(--sp-2)}
+h2{font:var(--fw-medium) var(--fs-22)/1.4 var(--font-serif);margin-top:var(--sp-8);border-bottom:1px solid var(--line);padding-bottom:var(--sp-1)}
+h3{font-size:var(--fs-18);margin-top:var(--sp-6);font-weight:var(--fw-medium)}
+h4{font-size:var(--fs-16);margin-top:var(--sp-5);font-weight:var(--fw-medium)}
+.table-wrap{overflow-x:auto;margin:var(--sp-2) 0 14px}
+blockquote{margin:var(--sp-2) 0;padding:6px var(--sp-3);border-left:4px solid var(--accent);background:var(--paper-3);color:var(--ink-2)}
+ol,ul{padding-left:22px}
+@media print{nav.toc{display:none}.layout{padding:0}}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="目录"><h2>目录</h2><ul><li class="l2"><a href="#sec-0">§0 编辑判定</a></li>
+<li class="l2"><a href="#sec-1">§1 书稿画像与 Q0 质检</a></li>
+<li class="l3"><a href="#h-1-1-Q0-质检">1.1 Q0 质检</a></li>
+<li class="l3"><a href="#h-1-2-替代降级披露">1.2 替代降级披露</a></li>
+<li class="l2"><a href="#sec-2">§2 总体评估（优势 / 不足）</a></li>
+<li class="l3"><a href="#h-优势-Strengths">优势（Strengths）</a></li>
+<li class="l3"><a href="#h-不足-Weaknesses">不足（Weaknesses）</a></li>
+<li class="l2"><a href="#sec-3">§3 结构、章节与论证链（C1）</a></li>
+<li class="l2"><a href="#sec-4">§4 跨章一致性与连贯性（C2）</a></li>
+<li class="l2"><a href="#sec-5">§5 分章评审</a></li>
+<li class="l3"><a href="#h-第-1-章-第一章-绪论-地方文献整理的时代命题">第 1 章 第一章 绪论：地方文献整理的时代命题（2 条）</a></li>
+<li class="l3"><a href="#h-第-2-章-第二章-地方文献的范围-类型与价值">第 2 章 第二章 地方文献的范围、类型与价值（3 条）</a></li>
+<li class="l3"><a href="#h-第-3-章-第三章-数字化整理的理论基础与规范依">第 3 章 第三章 数字化整理的理论基础与规范依据（2 条）</a></li>
+<li class="l3"><a href="#h-第-4-章-第四章-文献普查与著录规范-1-条">第 4 章 第四章 文献普查与著录规范（1 条）</a></li>
+<li class="l3"><a href="#h-第-5-章-第五章-文献扫描与图像处理-2-条">第 5 章 第五章 文献扫描与图像处理（2 条）</a></li>
+<li class="l3"><a href="#h-第-6-章-第六章-文本识别与质量校验-3-条">第 6 章 第六章 文本识别与质量校验（3 条）</a></li>
+<li class="l3"><a href="#h-第-7-章-第七章-元数据体系与分类组织-1-条">第 7 章 第七章 元数据体系与分类组织（1 条）</a></li>
+<li class="l3"><a href="#h-第-8-章-第八章-知识抽取与实体识别-4-条">第 8 章 第八章 知识抽取与实体识别（4 条）</a></li>
+<li class="l3"><a href="#h-第-9-章-第九章-知识图谱构建与关联数据-2">第 9 章 第九章 知识图谱构建与关联数据（2 条）</a></li>
+<li class="l3"><a href="#h-第-10-章-第十章-检索系统与知识服务设计-4">第 10 章 第十章 检索系统与知识服务设计（4 条）</a></li>
+<li class="l3"><a href="#h-第-11-章-第十一章-数据安全与长期保存-2">第 11 章 第十一章 数据安全与长期保存（2 条）</a></li>
+<li class="l3"><a href="#h-第-12-章-第十二章-结语与参考文献-8-条">第 12 章 第十二章 结语与参考文献（8 条）</a></li>
+<li class="l2"><a href="#sec-6">§6 内容正确性与事实核查（离线待核）</a></li>
+<li class="l3"><a href="#sec-7a">§7A 合规与知识核校（§7 的加挂子节，不单独计节）</a></li>
+<li class="l2"><a href="#sec-7">§7 引文与文献表审计</a></li>
+<li class="l3"><a href="#h-7-1-引文与文献类条目">7.1 引文与文献类条目</a></li>
+<li class="l2"><a href="#sec-8">§8 图表、公式与数据（C9）</a></li>
+<li class="l2"><a href="#sec-9">§9 写作与体例（含编校层汇总）</a></li>
+<li class="l3"><a href="#h-9-1-编校层汇总-确定性层">9.1 编校层汇总（确定性层）</a></li>
+<li class="l3"><a href="#h-9-2-etype-对照覆盖">9.2 `etype` 对照覆盖</a></li>
+<li class="l3"><a href="#h-9-3-写作与体例类条目-审读层">9.3 写作与体例类条目（审读层）</a></li>
+<li class="l2"><a href="#sec-10">§10 作者问题清单（≤15 条）</a></li>
+<li class="l2"><a href="#sec-11">§11 修改路线图</a></li>
+<li class="l3"><a href="#h-A-阻断-必须改-阻断-0-条">A 阻断（必须改 · 阻断）（0 条）</a></li>
+<li class="l3"><a href="#h-B-必改-必须改-重大-应改-0-条">B 必改（必须改 · 重大 / 应改）（0 条）</a></li>
+<li class="l3"><a href="#h-C-建议-建议改-可选优化-提示-34">C 建议（建议改 / 可选优化 / 提示）（34 条）</a></li>
+<li class="l2"><a href="#sec-12">§12 附录</a></li>
+<li class="l3"><a href="#h-12-1-覆盖账本">12.1 覆盖账本</a></li>
+<li class="l4"><a href="#h-未充分评审区块">未充分评审区块</a></li>
+<li class="l3"><a href="#h-12-2-编校层覆盖-机械层">12.2 编校层覆盖（机械层）</a></li>
+<li class="l3"><a href="#h-12-3-未锚定-被否决-未完成通道">12.3 未锚定 / 被否决 / 未完成通道</a></li>
+<li class="l3"><a href="#h-12-4-待核清单">12.4 待核清单</a></li>
+<li class="l3"><a href="#h-12-5-知识包版本与日期">12.5 知识包版本与日期</a></li>
+<li class="l3"><a href="#h-12-6-disagreement-摘要">12.6 disagreement 摘要</a></li>
+<li class="l3"><a href="#h-12-7-其他披露">12.7 其他披露</a></li>
+<li class="l3"><a href="#h-12-8-内部审计字段-内部">12.8 内部审计字段（内部）</a></li></ul></nav>
+<main>
+<h1 id="h-图书审读报告-地方文献的数字化整理与知识组织">图书审读报告：地方文献的数字化整理与知识组织</h1>
+<ul>
+<li>书稿编号：f60e5750a6</li>
+<li>基准日：2026-12-18</li>
+<li>报告版本：编辑版（bookreview 1.7）</li>
+<li>问题条目：37 条</li>
+</ul>
+<blockquote>阅读提示：本报告由程序按统一口径机械拼装；每条判断都带问题条目编号（形如 c-001-…），可在有效裁决视图里逐条回溯。</blockquote>
+<hr>
+<h2 id="sec-0">§0 编辑判定</h2>
+<p><strong>编辑判定：可进入编校</strong>　置信：低</p>
+<p>判定依据：未处理的「错误」级条目中，必须改 · 阻断 0 条、必须改 · 重大 0 条（已采纳 / 已判不修改 / 人工改的条目视为已处理；手改条目另行标「人工改（未确认）」）。</p>
+<p><strong>关键依据</strong>：</p>
+<ol>
+<li><code>c-008-81979feb</code> — 直引号应改为中文弯引号（开引号）</li>
+<li><code>c-008-ef863a58</code> — 直引号应改为中文弯引号（开引号）</li>
+</ol>
+<p><strong>依据不足</strong>：仅 2 条（不足 3 条），已如实列出全部关键条目。</p>
+<blockquote>四档口径：需重构（必须改 · 阻断 ≥4 条，或 必须改 · 重大 ≥10 条）→ 大修（必须改 · 阻断 1–3 条，或 必须改 · 重大 6–9 条）→ 小修（必须改 · 重大 1–5 条）→ 可进入编校（均为 0 条）。</blockquote>
+<h2 id="sec-1">§1 书稿画像与 Q0 质检</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>项目</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>书名</td><td>地方文献的数字化整理与知识组织</td></tr>
+<tr><td>书稿编号</td><td>f60e5750a6</td></tr>
+<tr><td>基准日（asOf）</td><td>2026-12-18</td></tr>
+<tr><td>时政资料基准日（dataAsOf）</td><td>2026-01-15</td></tr>
+<tr><td>基准日状态</td><td>基准日在有效期内</td></tr>
+<tr><td>审读时数据状态</td><td>审读时数据已过期（stale）</td></tr>
+<tr><td>章数</td><td>12</td></tr>
+<tr><td>块数</td><td>未提供</td></tr>
+<tr><td>字数</td><td>未提供</td></tr>
+<tr><td>体裁</td><td>学术专著（默认）</td></tr>
+<tr><td>问题条目总数</td><td>37</td></tr>
+</tbody></table></div>
+<h3 id="h-1-1-Q0-质检">1.1 Q0 质检</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>指标</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>乱码率</td><td>0.00%（上限 2%）</td></tr>
+<tr><td>扫描页占比</td><td>0.00%（上限 10%）</td></tr>
+<tr><td>空块数</td><td>0</td></tr>
+<tr><td>字体损坏</td><td>无</td></tr>
+<tr><td>质检结论</td><td>可接受</td></tr>
+</tbody></table></div>
+<h3 id="h-1-2-替代降级披露">1.2 替代降级披露</h3>
+<ul>
+<li>待核清单：3 条（只列待核清单，不下结论）</li>
+<li>任职链缺口：1</li>
+<li>职务声明未抽取：2</li>
+<li>未确认候选（长尾）：23 条</li>
+<li>未锚定候选：0 条</li>
+<li>知识包：未提供</li>
+</ul>
+<h2 id="sec-2">§2 总体评估（优势 / 不足）</h2>
+<h3 id="h-优势-Strengths">优势（Strengths）</h3>
+<ul>
+<li>评审覆盖面完整：应评审区块 117 块，充分评审 117 块（100.0%）。</li>
+<li>未发现必须改·阻断级问题（未修阻断 0 条，可通过）。</li>
+<li>未发现必须改·重大级问题。</li>
+<li>文献表与正文引用编号基本配对，未见重复题录。</li>
+</ul>
+<h3 id="h-不足-Weaknesses">不足（Weaknesses）</h3>
+<ul>
+<li>问题条目合计 37 条：必须改 · 阻断 0 条，必须改 · 重大 0 条，应改 0 条，建议改 28 条，可选优化 6 条。</li>
+<li>按判定：错误 2 条，疑似 3 条，提示 29 条，待核 3 条。</li>
+<li>主要问题类别：合规与规范 23 条；引文与文献 6 条；重复 3 条；标点 2 条。</li>
+<li>最需优先处理：<code>c-001-802925e7</code> 规范词表命中（慎用）：总而言之；陈词滥调，慎用；<code>c-001-c3ae2d84</code> 规范词表命中（慎用）：总而言之；陈词滥调，慎用；<code>c-002-59d65eee</code> 规范词表命中（慎用）：总而言之；陈词滥调，慎用。</li>
+</ul>
+<h2 id="sec-3">§3 结构、章节与论证链（C1）</h2>
+<p>本节目的是回答「结构要不要动」：结构类、论证链类条目按章序列出。</p>
+<p>（无）</p>
+<h2 id="sec-4">§4 跨章一致性与连贯性（C2）</h2>
+<p>跨章一致性条目（术语 / 数字 / 人名 / 日期）与连贯性条目；台账机械项按 <code>claimId</code> 列出，并给出两处原文锚点。</p>
+<p>（无）</p>
+<h2 id="sec-5">§5 分章评审</h2>
+<p>按章切段，每章一段，可直接贴进退改信。</p>
+<blockquote>「待核」条目只列 §12 待核清单，不在分章评审核下发结论。</blockquote>
+<h3 id="h-第-1-章-第一章-绪论-地方文献整理的时代命题">第 1 章 第一章 绪论：地方文献整理的时代命题（2 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-802925e7</code></td><td>第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-001-c3ae2d84</code></td><td>第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-2-章-第二章-地方文献的范围-类型与价值">第 2 章 第二章 地方文献的范围、类型与价值（3 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-002-e21a6117</code></td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 5 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-002-59d65eee</code></td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-002-ee4c1039</code></td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>疑似</td><td>重复</td><td>重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）</td></tr>
+</tbody></table></div>
+<h3 id="h-第-3-章-第三章-数字化整理的理论基础与规范依">第 3 章 第三章 数字化整理的理论基础与规范依据（2 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-003-ad4d2da8</code></td><td>第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-003-234d3d7c</code></td><td>第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-4-章-第四章-文献普查与著录规范-1-条">第 4 章 第四章 文献普查与著录规范（1 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-004-acbca890</code></td><td>第 4 章 第四章 文献普查与著录规范 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-5-章-第五章-文献扫描与图像处理-2-条">第 5 章 第五章 文献扫描与图像处理（2 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-005-5c12cd19</code></td><td>第 5 章 第五章 文献扫描与图像处理 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-005-2275f719</code></td><td>第 5 章 第五章 文献扫描与图像处理 · 第 7 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）</td></tr>
+</tbody></table></div>
+<h3 id="h-第-6-章-第六章-文本识别与质量校验-3-条">第 6 章 第六章 文本识别与质量校验（3 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-006-f3f4d522</code></td><td>第 6 章 第六章 文本识别与质量校验 · 第 5 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-006-554e047e</code></td><td>第 6 章 第六章 文本识别与质量校验 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-006-fada7256</code></td><td>第 6 章 第六章 文本识别与质量校验 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>疑似</td><td>重复</td><td>重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）</td></tr>
+</tbody></table></div>
+<h3 id="h-第-7-章-第七章-元数据体系与分类组织-1-条">第 7 章 第七章 元数据体系与分类组织（1 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-007-554dab3e</code></td><td>第 7 章 第七章 元数据体系与分类组织 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-8-章-第八章-知识抽取与实体识别-4-条">第 8 章 第八章 知识抽取与实体识别（4 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-008-6f73af72</code></td><td>第 8 章 第八章 知识抽取与实体识别 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-008-81979feb</code></td><td>第 8 章 第八章 知识抽取与实体识别 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>错误</td><td>标点</td><td>直引号应改为中文弯引号（开引号）</td></tr>
+<tr><td><code>c-008-ef863a58</code></td><td>第 8 章 第八章 知识抽取与实体识别 · 第 10 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>错误</td><td>标点</td><td>直引号应改为中文弯引号（开引号）</td></tr>
+<tr><td><code>c-008-a1d29ad0</code></td><td>第 8 章 第八章 知识抽取与实体识别 · 第 13 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-9-章-第九章-知识图谱构建与关联数据-2">第 9 章 第九章 知识图谱构建与关联数据（2 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-009-6a7bddc2</code></td><td>第 9 章 第九章 知识图谱构建与关联数据 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-009-c58c745f</code></td><td>第 9 章 第九章 知识图谱构建与关联数据 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-10-章-第十章-检索系统与知识服务设计-4">第 10 章 第十章 检索系统与知识服务设计（4 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-010-e4125d94</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-010-32aab8d3</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 5 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-010-c8dfc56f</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-010-b4678940</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>疑似</td><td>重复</td><td>重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）</td></tr>
+</tbody></table></div>
+<h3 id="h-第-11-章-第十一章-数据安全与长期保存-2">第 11 章 第十一章 数据安全与长期保存（2 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-011-be77cece</code></td><td>第 11 章 第十一章 数据安全与长期保存 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-011-43d9f897</code></td><td>第 11 章 第十一章 数据安全与长期保存 · 第 7 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h3 id="h-第-12-章-第十二章-结语与参考文献-8-条">第 12 章 第十二章 结语与参考文献（8 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-012-493772ba</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-012-423410a2</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 6 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-012-30b99406</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 8 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）</td></tr>
+<tr><td><code>c-012-3172e87f</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 9 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）</td></tr>
+<tr><td><code>c-012-46f4334e</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 10 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）</td></tr>
+<tr><td><code>c-012-b4a0a8cb</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 11 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）</td></tr>
+<tr><td><code>c-012-8d2746f2</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 12 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）</td></tr>
+<tr><td><code>c-012-7b4d2c1d</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 13 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）</td></tr>
+</tbody></table></div>
+<h2 id="sec-6">§6 内容正确性与事实核查（离线待核）</h2>
+<p>本工具离线运行，<strong>只列待核</strong>（不下结论、不联网核实）。编辑可自行决定是否联网核对；下列条目均需人工复核。</p>
+<p>（无待核条目）</p>
+<h3 id="sec-7a">§7A 合规与知识核校（§7 的加挂子节，不单独计节）</h3>
+<p>覆盖：涉政 / 重要讲话 / 法规 / 时政 / 纪年与地名规范。<strong>未确认的核校条目只是候选，不进结论、不进路线图</strong>；待核项只列待核清单。</p>
+<p>另有 3 条合规类「待核」只列 §12 待核清单，不在本子节下结论。 按知识包分组：知识包 23 条。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>知识包</th><th>级别</th><th>判定</th><th>处理状态</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-802925e7</code></td><td>第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 4 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-001-c3ae2d84</code></td><td>第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 8 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-002-e21a6117</code></td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 5 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-002-59d65eee</code></td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 8 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-003-ad4d2da8</code></td><td>第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 3 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-003-234d3d7c</code></td><td>第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 8 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-004-acbca890</code></td><td>第 4 章 第四章 文献普查与著录规范 · 第 9 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-005-5c12cd19</code></td><td>第 5 章 第五章 文献扫描与图像处理 · 第 4 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-005-2275f719</code></td><td>第 5 章 第五章 文献扫描与图像处理 · 第 7 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）</td></tr>
+<tr><td><code>c-006-f3f4d522</code></td><td>第 6 章 第六章 文本识别与质量校验 · 第 5 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-006-554e047e</code></td><td>第 6 章 第六章 文本识别与质量校验 · 第 8 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-007-554dab3e</code></td><td>第 7 章 第七章 元数据体系与分类组织 · 第 3 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-008-6f73af72</code></td><td>第 8 章 第八章 知识抽取与实体识别 · 第 4 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-008-a1d29ad0</code></td><td>第 8 章 第八章 知识抽取与实体识别 · 第 13 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-009-6a7bddc2</code></td><td>第 9 章 第九章 知识图谱构建与关联数据 · 第 4 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-009-c58c745f</code></td><td>第 9 章 第九章 知识图谱构建与关联数据 · 第 8 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-010-e4125d94</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 3 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-010-32aab8d3</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 5 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-010-c8dfc56f</code></td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 8 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-011-be77cece</code></td><td>第 11 章 第十一章 数据安全与长期保存 · 第 3 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-011-43d9f897</code></td><td>第 11 章 第十一章 数据安全与长期保存 · 第 7 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-012-493772ba</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 4 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+<tr><td><code>c-012-423410a2</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 6 块</td><td>—</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>提示</td><td>待确认（未进结论）</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td></tr>
+</tbody></table></div>
+<h2 id="sec-7">§7 引文与文献表审计</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>审计项</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>题录条数</td><td>6</td></tr>
+<tr><td>正文引用编号数</td><td>0</td></tr>
+<tr><td>正文引用了但文献表找不到的编号</td><td>无</td></tr>
+<tr><td>文献表条目但正文未引用</td><td>1、2、3、4、5、6</td></tr>
+<tr><td>重复题录</td><td>无</td></tr>
+<tr><td>自引集中度</td><td>16.7%（正常）</td></tr>
+<tr><td>题录字段完整率</td><td>100.0%（6/6）</td></tr>
+</tbody></table></div>
+<h3 id="h-7-1-引文与文献类条目">7.1 引文与文献类条目</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th><th>来源</th></tr></thead>
+<tbody>
+<tr><td><code>c-012-30b99406</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 8 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）</td><td>确定性检查</td></tr>
+<tr><td><code>c-012-3172e87f</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 9 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）</td><td>确定性检查</td></tr>
+<tr><td><code>c-012-46f4334e</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 10 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）</td><td>确定性检查</td></tr>
+<tr><td><code>c-012-b4a0a8cb</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 11 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）</td><td>确定性检查</td></tr>
+<tr><td><code>c-012-8d2746f2</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 12 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）</td><td>确定性检查</td></tr>
+<tr><td><code>c-012-7b4d2c1d</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 13 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）</td><td>确定性检查</td></tr>
+</tbody></table></div>
+<h2 id="sec-8">§8 图表、公式与数据（C9）</h2>
+<p>图表编号、公式与数据类条目；表内数字语义的修改交编辑人工判断。</p>
+<p>（无）</p>
+<h2 id="sec-9">§9 写作与体例（含编校层汇总）</h2>
+<h3 id="h-9-1-编校层汇总-确定性层">9.1 编校层汇总（确定性层）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>分组</th><th>条数</th><th>其中「错误」级</th></tr></thead>
+<tbody>
+<tr><td>字词（错别字 / 混淆对 / 异形词）</td><td>0</td><td>0</td></tr>
+<tr><td>标点</td><td>2</td><td>2</td></tr>
+<tr><td>单位与量</td><td>0</td><td>0</td></tr>
+<tr><td>编号与序号</td><td>0</td><td>0</td></tr>
+<tr><td>重复</td><td>3</td><td>0</td></tr>
+<tr><td>文献格式</td><td>6</td><td>0</td></tr>
+<tr><td>写作与体例（其他）</td><td>0</td><td>0</td></tr>
+<tr><td>其他编校项</td><td>23</td><td>0</td></tr>
+</tbody></table></div>
+<p>编校层条目合计：34 条（按类别分组；同一条目只归一个组）。</p>
+<h3 id="h-9-2-etype-对照覆盖">9.2 <code>etype</code> 对照覆盖</h3>
+<p>方正 etype 对照覆盖：11 / 13（84.6%）。 待补项：译文检查、不规范名词。</p>
+<h3 id="h-9-3-写作与体例类条目-审读层">9.3 写作与体例类条目（审读层）</h3>
+<p>（无）</p>
+<h2 id="sec-10">§10 作者问题清单（≤15 条）</h2>
+<p>按级别高低与章序排列，可直接贴进退改函第一屏；每条带条目编号（可回溯）与原文位置。</p>
+<ol>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-001-802925e7</code>）</li>
+<li>位置：第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 4 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-001-c3ae2d84</code>）</li>
+<li>位置：第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 8 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-002-e21a6117</code>）</li>
+<li>位置：第 2 章 第二章 地方文献的范围、类型与价值 · 第 5 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-002-59d65eee</code>）</li>
+<li>位置：第 2 章 第二章 地方文献的范围、类型与价值 · 第 8 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 疑似（请核对）</strong> — 重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）请按意见核对修改。（条目 <code>c-002-ee4c1039</code>）</li>
+<li>位置：第 2 章 第二章 地方文献的范围、类型与价值 · 第 9 块；原文：「。无论是地方年鉴还是地方报刊，都应当放在史料价值的整体框架中加以审视。另一方面，乡邦文献对文献载体提出了新的要求，促使…」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-003-ad4d2da8</code>）</li>
+<li>位置：第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 3 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-003-234d3d7c</code>）</li>
+<li>位置：第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 8 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-004-acbca890</code>）</li>
+<li>位置：第 4 章 第四章 文献普查与著录规范 · 第 9 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-005-5c12cd19</code>）</li>
+<li>位置：第 5 章 第五章 文献扫描与图像处理 · 第 4 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）请按意见核对修改。（条目 <code>c-005-2275f719</code>）</li>
+<li>位置：第 5 章 第五章 文献扫描与图像处理 · 第 7 块；原文：「进行」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-006-f3f4d522</code>）</li>
+<li>位置：第 6 章 第六章 文本识别与质量校验 · 第 5 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-006-554e047e</code>）</li>
+<li>位置：第 6 章 第六章 文本识别与质量校验 · 第 8 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 疑似（请核对）</strong> — 重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）请按意见核对修改。（条目 <code>c-006-fada7256</code>）</li>
+<li>位置：第 6 章 第六章 文本识别与质量校验 · 第 9 块；原文：「。这并不意味着人工校对可以脱离异体字处理而单独存在；相反，二者需要在校勘工作中统筹考虑。为了说明这一点，可以回到质量抽…」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-007-554dab3e</code>）</li>
+<li>位置：第 7 章 第七章 元数据体系与分类组织 · 第 3 块；原文：「总而言之」</li>
+<li><strong>可改可不改 · 提示</strong> — 规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。（条目 <code>c-008-6f73af72</code>）</li>
+<li>位置：第 8 章 第八章 知识抽取与实体识别 · 第 4 块；原文：「总而言之」</li>
+</ol>
+<blockquote>另有 19 条见完整报告（共 34 条，本清单按级别高低与章序列出前 15 条）。</blockquote>
+<h2 id="sec-11">§11 修改路线图</h2>
+<blockquote>工作量口径：S = 1–2 条同锚点字句级；M = 3–5 条或段落级；L = ≥6 条或结构级，或需补写。默认按章序排列；「待核」条目只进待核清单，不列入路线图。</blockquote>
+<h3 id="h-A-阻断-必须改-阻断-0-条">A 阻断（必须改 · 阻断）（0 条）</h3>
+<p>（无）</p>
+<h3 id="h-B-必改-必须改-重大-应改-0-条">B 必改（必须改 · 重大 / 应改）（0 条）</h3>
+<p>（无）</p>
+<h3 id="h-C-建议-建议改-可选优化-提示-34">C 建议（建议改 / 可选优化 / 提示）（34 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>条目编号</th><th>位置</th><th>级别 / 判定</th><th>类别</th><th>事项</th><th>工作量</th><th>处理状态</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>c-001-802925e7</td><td>第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>2</td><td>c-001-c3ae2d84</td><td>第 1 章 第一章 绪论：地方文献整理的时代命题 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>3</td><td>c-002-e21a6117</td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 5 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>4</td><td>c-002-59d65eee</td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>5</td><td>c-002-ee4c1039</td><td>第 2 章 第二章 地方文献的范围、类型与价值 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 疑似</td><td>重复</td><td>重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）</td><td>M</td><td>未处理</td></tr>
+<tr><td>6</td><td>c-003-ad4d2da8</td><td>第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>7</td><td>c-003-234d3d7c</td><td>第 3 章 第三章 数字化整理的理论基础与规范依据 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>8</td><td>c-004-acbca890</td><td>第 4 章 第四章 文献普查与著录规范 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>9</td><td>c-005-5c12cd19</td><td>第 5 章 第五章 文献扫描与图像处理 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>10</td><td>c-005-2275f719</td><td>第 5 章 第五章 文献扫描与图像处理 · 第 7 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）</td><td>S</td><td>未处理</td></tr>
+<tr><td>11</td><td>c-006-f3f4d522</td><td>第 6 章 第六章 文本识别与质量校验 · 第 5 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>12</td><td>c-006-554e047e</td><td>第 6 章 第六章 文本识别与质量校验 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>13</td><td>c-006-fada7256</td><td>第 6 章 第六章 文本识别与质量校验 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 疑似</td><td>重复</td><td>重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）</td><td>M</td><td>未处理</td></tr>
+<tr><td>14</td><td>c-007-554dab3e</td><td>第 7 章 第七章 元数据体系与分类组织 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>15</td><td>c-008-6f73af72</td><td>第 8 章 第八章 知识抽取与实体识别 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>16</td><td>c-008-81979feb</td><td>第 8 章 第八章 知识抽取与实体识别 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 错误</td><td>标点</td><td>直引号应改为中文弯引号（开引号）</td><td>S</td><td>未处理</td></tr>
+<tr><td>17</td><td>c-008-ef863a58</td><td>第 8 章 第八章 知识抽取与实体识别 · 第 10 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 错误</td><td>标点</td><td>直引号应改为中文弯引号（开引号）</td><td>S</td><td>未处理</td></tr>
+<tr><td>18</td><td>c-008-a1d29ad0</td><td>第 8 章 第八章 知识抽取与实体识别 · 第 13 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>19</td><td>c-009-6a7bddc2</td><td>第 9 章 第九章 知识图谱构建与关联数据 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>20</td><td>c-009-c58c745f</td><td>第 9 章 第九章 知识图谱构建与关联数据 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>21</td><td>c-010-e4125d94</td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>22</td><td>c-010-32aab8d3</td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 5 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>23</td><td>c-010-c8dfc56f</td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 8 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>24</td><td>c-010-b4678940</td><td>第 10 章 第十章 检索系统与知识服务设计 · 第 9 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 疑似</td><td>重复</td><td>重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）</td><td>M</td><td>未处理</td></tr>
+<tr><td>25</td><td>c-011-be77cece</td><td>第 11 章 第十一章 数据安全与长期保存 · 第 3 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>26</td><td>c-011-43d9f897</td><td>第 11 章 第十一章 数据安全与长期保存 · 第 7 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>27</td><td>c-012-493772ba</td><td>第 12 章 第十二章 结语与参考文献 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>28</td><td>c-012-423410a2</td><td>第 12 章 第十二章 结语与参考文献 · 第 6 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 提示</td><td>合规与规范</td><td>规范词表命中（慎用）：总而言之；陈词滥调，慎用</td><td>S</td><td>未处理</td></tr>
+<tr><td>29</td><td>c-012-30b99406</td><td>第 12 章 第十二章 结语与参考文献 · 第 8 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）</td><td>M</td><td>未处理</td></tr>
+<tr><td>30</td><td>c-012-3172e87f</td><td>第 12 章 第十二章 结语与参考文献 · 第 9 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）</td><td>M</td><td>未处理</td></tr>
+<tr><td>31</td><td>c-012-46f4334e</td><td>第 12 章 第十二章 结语与参考文献 · 第 10 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）</td><td>M</td><td>未处理</td></tr>
+<tr><td>32</td><td>c-012-b4a0a8cb</td><td>第 12 章 第十二章 结语与参考文献 · 第 11 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）</td><td>M</td><td>未处理</td></tr>
+<tr><td>33</td><td>c-012-8d2746f2</td><td>第 12 章 第十二章 结语与参考文献 · 第 12 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）</td><td>M</td><td>未处理</td></tr>
+<tr><td>34</td><td>c-012-7b4d2c1d</td><td>第 12 章 第十二章 结语与参考文献 · 第 13 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）</td><td>M</td><td>未处理</td></tr>
+</tbody></table></div>
+<h2 id="sec-12">§12 附录</h2>
+<h3 id="h-12-1-覆盖账本">12.1 覆盖账本</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>项目</th><th>数值</th></tr></thead>
+<tbody>
+<tr><td>总块数</td><td>117</td></tr>
+<tr><td>默认排除块数（引文 / 古籍 / 代码 / 文本框 / 域代码 / 修订区）</td><td>0</td></tr>
+<tr><td>应评审块数</td><td>117</td></tr>
+<tr><td>充分评审块数（覆盖达标）</td><td>117</td></tr>
+<tr><td>未覆盖块数</td><td>0</td></tr>
+<tr><td>评审不充分块数</td><td>0</td></tr>
+<tr><td>评审覆盖率</td><td>100.0%</td></tr>
+<tr><td>覆盖目标（每块被覆盖次数 / 每窗路数）</td><td>4 次 / 4 路</td></tr>
+</tbody></table></div>
+<h4 id="h-未充分评审区块">未充分评审区块</h4>
+<p>（无）</p>
+<h3 id="h-12-2-编校层覆盖-机械层">12.2 编校层覆盖（机械层）</h3>
+<p>扫描块数 117 / 总块数 117（100.0%）；检查器异常 0 条。</p>
+<h3 id="h-12-3-未锚定-被否决-未完成通道">12.3 未锚定 / 被否决 / 未完成通道</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>披露项</th><th>数值</th></tr></thead>
+<tbody>
+<tr><td>未锚定候选</td><td>0</td></tr>
+<tr><td>被否决（编辑判不修改）</td><td>0</td></tr>
+<tr><td>未完成通道</td><td>无</td></tr>
+<tr><td>未完成窗口</td><td>无</td></tr>
+<tr><td>未完成章级归并（S5）</td><td>无</td></tr>
+<tr><td>已评审窗口 / 切片窗口</td><td>12 / 12</td></tr>
+<tr><td>未确认候选（长尾）</td><td>23</td></tr>
+</tbody></table></div>
+<h3 id="h-12-4-待核清单">12.4 待核清单</h3>
+<p>待核 3 条（占全部条目 8.1%）；只列清单，不进入结论与路线图。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>事项</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>c-012-44f79354</code></td><td>第 12 章 第十二章 结语与参考文献 · 第 8 块</td><td>领导干部姓名命中 涉政资料 名录「陈思远」（生效 2020-01-01）；涉政表述须编辑确认后才可定级。</td><td>时政包 stale（dataAsOf 2026-01-15 距评审日 337 天）→ 涉政类强制降为 risk 待核</td></tr>
+<tr><td><code>c-000-00f793bb</code></td><td>全书 · 第 — 块</td><td>职务声明未抽取：时政资料 包内 position「某大学·校长」有 appointments（asOf 2026-12-18 记 王明）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。</td><td>claimsNotExtracted；position=某大学·校长；无锚点</td></tr>
+<tr><td><code>c-000-72c30668</code></td><td>全书 · 第 — 块</td><td>职务声明未抽取：时政资料 包内 position「某研究院·院长」有 appointments（asOf 2026-12-18 记 李海燕）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。</td><td>claimsNotExtracted；position=某研究院·院长；无锚点</td></tr>
+</tbody></table></div>
+<h3 id="h-12-5-知识包版本与日期">12.5 知识包版本与日期</h3>
+<p>知识包：未提供。</p>
+<h3 id="h-12-6-disagreement-摘要">12.6 disagreement 摘要</h3>
+<p>（无 disagreement 记录）</p>
+<h3 id="h-12-7-其他披露">12.7 其他披露</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>披露项</th><th>数值</th></tr></thead>
+<tbody>
+<tr><td>任职链缺口</td><td>1</td></tr>
+<tr><td>职务声明未抽取</td><td>2</td></tr>
+<tr><td>基准日（asOf）</td><td>2026-12-18</td></tr>
+<tr><td>时政资料基准日（dataAsOf）</td><td>2026-01-15</td></tr>
+<tr><td>基准日超期</td><td>否</td></tr>
+<tr><td>审读时数据过期</td><td>是</td></tr>
+<tr><td>编辑判定（重算）</td><td>可进入编校</td></tr>
+</tbody></table></div>
+<h3 id="h-12-8-内部审计字段-内部">12.8 内部审计字段（内部）</h3>
+<p>（本小节仅编辑可见，标注「内部」；报告正文与作者版不含任何内部枚举。）</p>
+<div class="table-wrap"><table>
+<thead><tr><th>内部字段</th><th>值</th></tr></thead>
+<tbody>
+<tr><td>report.schema</td><td>bookreview/1.7</td></tr>
+<tr><td>comments.total</td><td>37</td></tr>
+<tr><td>comments.byTriage</td><td>{&quot;error&quot;:2,&quot;suspected&quot;:3,&quot;hint&quot;:29,&quot;risk&quot;:3}</td></tr>
+<tr><td>comments.bySeverity</td><td>{&quot;BLOCKER&quot;:0,&quot;CRITICAL&quot;:0,&quot;MAJOR&quot;:0,&quot;MINOR&quot;:28,&quot;SUGGESTION&quot;:9}</td></tr>
+<tr><td>comments.byPolicy</td><td>{&quot;auto&quot;:2,&quot;confirm&quot;:23,&quot;advice&quot;:9,&quot;risk&quot;:3}</td></tr>
+<tr><td>verdict.level</td><td>可进入编校</td></tr>
+<tr><td>verdict.confidence</td><td>低</td></tr>
+<tr><td>unprocessed.blockers</td><td>0</td></tr>
+<tr><td>unprocessed.criticals</td><td>0</td></tr>
+<tr><td>unprocessed.total</td><td>2</td></tr>
+</tbody></table></div>
+</main>
+</div>
+</body>
+</html>

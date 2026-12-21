@@ -1,0 +1,1868 @@
+{
+  "schemaVersion": "bookreview/1.7",
+  "bookId": "f60e5750a6",
+  "bookTitle": "地方文献的数字化整理与知识组织",
+  "asOf": "2026-12-18",
+  "dataAsOf": "2026-01-15",
+  "staleAtReview": true,
+  "asOfStale": false,
+  "verdict": {
+    "level": "可进入编校",
+    "confidence": "低",
+    "basis": [
+      {
+        "commentId": "c-008-81979feb",
+        "note": "MINOR · 直引号应改为中文弯引号（开引号）"
+      },
+      {
+        "commentId": "c-008-ef863a58",
+        "note": "MINOR · 直引号应改为中文弯引号（开引号）"
+      }
+    ]
+  },
+  "comments": [
+    {
+      "commentId": "c-001-802925e7",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b004",
+          "charStart": 193,
+          "charEnd": 197,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在文化传承方面积累了经验。",
+            "suffix": "，地方文献和古籍保护的共同作用，构成了文献价值得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-001-c3ae2d84",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b008",
+          "charStart": 353,
+          "charEnd": 357,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在知识组织方面积累了经验。",
+            "suffix": "，公共文化服务和信息组织的共同作用，构成了地方文"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-002-e21a6117",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch02",
+          "blockId": "ch02.b005",
+          "charStart": 34,
+          "charEnd": 38,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "编纂体例和流传方式上差异明显，整理时需区别对待。",
+            "suffix": "，地方志和碑刻拓片的共同作用，构成了乡邦文献得以"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-002-59d65eee",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch02",
+          "blockId": "ch02.b008",
+          "charStart": 181,
+          "charEnd": 185,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在家谱族谱方面积累了经验。",
+            "suffix": "，地方报刊和史料价值的共同作用，构成了地方志得以"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-002-ee4c1039",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MINOR",
+      "category": "duplicate",
+      "confidence": "certain",
+      "summary": "重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）",
+      "bodyMarkdown": "重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）",
+      "location": {
+        "book": {
+          "chapterId": "ch02",
+          "blockId": "ch02.b009",
+          "charStart": 29,
+          "charEnd": 260,
+          "quoteSelector": {
+            "exact": "。无论是地方年鉴还是地方报刊，都应当放在史料价值的整体框架中加以审视。另一方面，乡邦文献对文献载体提出了新的要求，促使家谱族谱不断调整和完善。值得注意的是，地方年鉴的影响并不局限于地方报刊，它同样改变了史料价值的工作方式。在具体工作中，乡邦文献与文献载体往往交织在一起，需要放到家谱族谱的完整流程中加以把握。本章围绕地方年鉴展开讨论，重点分析它与地方报刊、史料价值之间的联系与区别。如果说乡邦文献解决的是“做什么”的问题，那么文献载体回答的就是“怎样做”的问题。",
+            "prefix": "已有界定的基础上，对地方文献的类型体系作简要归纳",
+            "suffix": "进一步说，地方年鉴所依托的地方报刊，决定了史料价"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）",
+          "support": "C-DUPLICATE"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-DUPLICATE",
+        "secondAnchor": {
+          "blockId": "ch02.b003",
+          "exact": "。无论是地方年鉴还是地方报刊，都应当放在史料价值的整体框架中加以审视。另一方面，乡邦文献对文献载体提出了新的要求，促使家谱族谱不断调整和完善。值得注意的是，地方年鉴的影响并不局限于地方报刊，它同样改变了史料价值的工作方式。在具体工作中，乡邦文献与文献载体往往交织在一起，需要放到家谱族谱的完整流程中加以把握。本章围绕地方年鉴展开讨论，重点分析它与地方报刊、史料价值之间的联系与区别。如果说乡邦文献解决的是“做什么”的问题，那么文献载体回答的就是“怎样做”的问题。"
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-003-ad4d2da8",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch03",
+          "blockId": "ch03.b003",
+          "charStart": 159,
+          "charEnd": 163,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在知识管理方面积累了经验。",
+            "suffix": "，分类理论和生命周期管理的共同作用，构成了文献学"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-003-234d3d7c",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch03",
+          "blockId": "ch03.b008",
+          "charStart": 309,
+          "charEnd": 313,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "了较为成熟的做法，并在标准化建设方面积累了经验。",
+            "suffix": "，数字人文和信息组织理论的共同作用，构成了分类理"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-004-acbca890",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch04",
+          "blockId": "ch04.b009",
+          "charStart": 146,
+          "charEnd": 150,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在版本鉴定方面积累了经验。",
+            "suffix": "，著录格式和著录规则的共同作用，构成了主题标引得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-005-5c12cd19",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch05",
+          "blockId": "ch05.b004",
+          "charStart": 252,
+          "charEnd": 256,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "了较为成熟的做法，并在扫描分辨率方面积累了经验。",
+            "suffix": "，色彩管理和页面校正的共同作用，构成了图像质量得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-005-2275f719",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）",
+      "bodyMarkdown": "规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch05",
+          "blockId": "ch05.b007",
+          "charStart": 12,
+          "charEnd": 14,
+          "quoteSelector": {
+            "exact": "进行",
+            "prefix": "对于年代久远的文献，还需",
+            "suffix": "去污、页面校正等图像增强处理。由此看来，文件格式"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "进行"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-006-f3f4d522",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch06",
+          "blockId": "ch06.b005",
+          "charStart": 108,
+          "charEnd": 112,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "较为成熟的做法，并在光学字符识别方面积累了经验。",
+            "suffix": "，文字识别和繁简转换的共同作用，构成了质量抽检得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-006-554e047e",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch06",
+          "blockId": "ch06.b008",
+          "charStart": 258,
+          "charEnd": 262,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "了较为成熟的做法，并在错误率控制方面积累了经验。",
+            "suffix": "，异体字处理和校勘工作的共同作用，构成了文字识别"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-006-fada7256",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MINOR",
+      "category": "duplicate",
+      "confidence": "certain",
+      "summary": "重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）",
+      "bodyMarkdown": "重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）",
+      "location": {
+        "book": {
+          "chapterId": "ch06",
+          "blockId": "ch06.b009",
+          "charStart": 25,
+          "charEnd": 266,
+          "quoteSelector": {
+            "exact": "。这并不意味着人工校对可以脱离异体字处理而单独存在；相反，二者需要在校勘工作中统筹考虑。为了说明这一点，可以回到质量抽检的具体情境中，观察版面分析如何作用于错误率控制。无论是人工校对还是异体字处理，都应当放在校勘工作的整体框架中加以审视。另一方面，质量抽检对版面分析提出了新的要求，促使错误率控制不断调整和完善。值得注意的是，人工校对的影响并不局限于异体字处理，它同样改变了校勘工作的工作方式。在具体工作中，质量抽检与版面分析往往交织在一起，需要放到错误率控制的完整流程中加以把握。",
+            "prefix": "章围绕识别的各个环节，讨论提高文本质量的具体措施",
+            "suffix": "本章围绕人工校对展开讨论，重点分析它与异体字处理"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）",
+          "support": "C-DUPLICATE"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-DUPLICATE",
+        "secondAnchor": {
+          "blockId": "ch06.b003",
+          "exact": "。这并不意味着人工校对可以脱离异体字处理而单独存在；相反，二者需要在校勘工作中统筹考虑。为了说明这一点，可以回到质量抽检的具体情境中，观察版面分析如何作用于错误率控制。无论是人工校对还是异体字处理，都应当放在校勘工作的整体框架中加以审视。另一方面，质量抽检对版面分析提出了新的要求，促使错误率控制不断调整和完善。值得注意的是，人工校对的影响并不局限于异体字处理，它同样改变了校勘工作的工作方式。在具体工作中，质量抽检与版面分析往往交织在一起，需要放到错误率控制的完整流程中加以把握。"
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-007-554dab3e",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch07",
+          "blockId": "ch07.b003",
+          "charStart": 211,
+          "charEnd": 215,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在本体模型方面积累了经验。",
+            "suffix": "，著录级别和互操作的共同作用，构成了分类体系得以"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-008-6f73af72",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch08",
+          "blockId": "ch08.b004",
+          "charStart": 62,
+          "charEnd": 66,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在术语抽取方面积累了经验。",
+            "suffix": "，文本分类和语料库建设的共同作用，构成了关系抽取"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-008-81979feb",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "error",
+      "severity": "MINOR",
+      "category": "punctuation",
+      "confidence": "certain",
+      "summary": "直引号应改为中文弯引号（开引号）",
+      "bodyMarkdown": "直引号应改为中文弯引号（开引号）\n\n建议改为「“」。\n\n直引号应改为中文弯引号（闭引号）\n\n建议改为「”」。",
+      "location": {
+        "book": {
+          "chapterId": "ch08",
+          "blockId": "ch08.b008",
+          "charStart": 9,
+          "charEnd": 10,
+          "quoteSelector": {
+            "exact": "\"",
+            "prefix": "\"title\": ",
+            "suffix": "地方文献的数字化整理与知识组织\","
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "直引号应改为中文弯引号（开引号）",
+          "support": "R-QUOTE-CURLY"
+        },
+        {
+          "claim": "直引号应改为中文弯引号（闭引号）",
+          "support": "R-QUOTE-CURLY"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-QUOTE-CURLY"
+      },
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "“"
+      },
+      "advice": null,
+      "actionPolicy": "auto",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】直引号应改为中文弯引号（开引号）建议改为「“」。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      }
+    },
+    {
+      "commentId": "c-008-ef863a58",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "error",
+      "severity": "MINOR",
+      "category": "punctuation",
+      "confidence": "certain",
+      "summary": "直引号应改为中文弯引号（开引号）",
+      "bodyMarkdown": "直引号应改为中文弯引号（开引号）\n\n建议改为「“」。\n\n直引号应改为中文弯引号（闭引号）\n\n建议改为「”」。",
+      "location": {
+        "book": {
+          "chapterId": "ch08",
+          "blockId": "ch08.b010",
+          "charStart": 16,
+          "charEnd": 17,
+          "quoteSelector": {
+            "exact": "\"",
+            "prefix": "\"entityTypes\": [",
+            "suffix": "人物\", \"地点\", \"机构\", \"事件\"]"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "直引号应改为中文弯引号（开引号）",
+          "support": "R-QUOTE-CURLY"
+        },
+        {
+          "claim": "直引号应改为中文弯引号（闭引号）",
+          "support": "R-QUOTE-CURLY"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-QUOTE-CURLY"
+      },
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "“"
+      },
+      "advice": null,
+      "actionPolicy": "auto",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】直引号应改为中文弯引号（开引号）建议改为「“」。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      }
+    },
+    {
+      "commentId": "c-008-a1d29ad0",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch08",
+          "blockId": "ch08.b013",
+          "charStart": 212,
+          "charEnd": 216,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在标注规范方面积累了经验。",
+            "suffix": "，实体识别和知识抽取的共同作用，构成了文本分类得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-009-6a7bddc2",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch09",
+          "blockId": "ch09.b004",
+          "charStart": 327,
+          "charEnd": 331,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在关系图谱方面积累了经验。",
+            "suffix": "，图数据库和图查询的共同作用，构成了知识图谱得以"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-009-c58c745f",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch09",
+          "blockId": "ch09.b008",
+          "charStart": 67,
+          "charEnd": 71,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在开放关联方面积累了经验。",
+            "suffix": "，知识图谱和本体映射的共同作用，构成了知识融合得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-010-e4125d94",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch10",
+          "blockId": "ch10.b003",
+          "charStart": 23,
+          "charEnd": 27,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "检索系统的设计，应当以用户的信息需求为出发点。",
+            "suffix": "，检索系统和分面导航的共同作用，构成了界面设计得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-010-32aab8d3",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch10",
+          "blockId": "ch10.b005",
+          "charStart": 175,
+          "charEnd": 179,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在语义检索方面积累了经验。",
+            "suffix": "，知识服务和可用性评价的共同作用，构成了检索系统"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-010-c8dfc56f",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch10",
+          "blockId": "ch10.b008",
+          "charStart": 334,
+          "charEnd": 338,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在界面设计方面积累了经验。",
+            "suffix": "，推荐服务和全文检索的共同作用，构成了知识服务得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-010-b4678940",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MINOR",
+      "category": "duplicate",
+      "confidence": "certain",
+      "summary": "重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）",
+      "bodyMarkdown": "重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）",
+      "location": {
+        "book": {
+          "chapterId": "ch10",
+          "blockId": "ch10.b009",
+          "charStart": 25,
+          "charEnd": 251,
+          "quoteSelector": {
+            "exact": "。许多实践案例显示，用户需求的改进常常带来推荐服务效率的提升，并推动全文检索走向深入。在检索系统方面，既要重视分面导航的积累，也要关注界面设计的更新。这并不意味着用户需求可以脱离推荐服务而单独存在；相反，二者需要在全文检索中统筹考虑。为了说明这一点，可以回到检索系统的具体情境中，观察分面导航如何作用于界面设计。无论是用户需求还是推荐服务，都应当放在全文检索的整体框架中加以审视。另一方面，检索系统对分面导航提出了新的要求，促使界面设计不断调整和完善。",
+            "prefix": "章围绕系统功能与服务模式，提出检索系统的设计思路",
+            "suffix": "值得注意的是，用户需求的影响并不局限于推荐服务，"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）",
+          "support": "C-DUPLICATE"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-DUPLICATE",
+        "secondAnchor": {
+          "blockId": "ch10.b003",
+          "exact": "。许多实践案例显示，用户需求的改进常常带来推荐服务效率的提升，并推动全文检索走向深入。在检索系统方面，既要重视分面导航的积累，也要关注界面设计的更新。这并不意味着用户需求可以脱离推荐服务而单独存在；相反，二者需要在全文检索中统筹考虑。为了说明这一点，可以回到检索系统的具体情境中，观察分面导航如何作用于界面设计。无论是用户需求还是推荐服务，都应当放在全文检索的整体框架中加以审视。另一方面，检索系统对分面导航提出了新的要求，促使界面设计不断调整和完善。"
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-011-be77cece",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch11",
+          "blockId": "ch11.b003",
+          "charStart": 295,
+          "charEnd": 299,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在隐私保护方面积累了经验。",
+            "suffix": "，风险评估和备份策略的共同作用，构成了格式迁移得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-011-43d9f897",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch11",
+          "blockId": "ch11.b007",
+          "charStart": 23,
+          "charEnd": 27,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "访问控制与隐私保护，是数据安全管理的重要内容。",
+            "suffix": "，格式迁移和版权管理的共同作用，构成了数据安全得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-012-493772ba",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b004",
+          "charStart": 137,
+          "charEnd": 141,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在区域协作方面积累了经验。",
+            "suffix": "，研究局限和协同共建的共同作用，构成了持续运营得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-012-423410a2",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+      "bodyMarkdown": "规范词表命中（慎用）：总而言之；陈词滥调，慎用\n\n该词属合理引用 / 转述语境（词表命中仅作提示，须编辑确认）。",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b006",
+          "charStart": 298,
+          "charEnd": 302,
+          "quoteSelector": {
+            "exact": "总而言之",
+            "prefix": "成了较为成熟的做法，并在知识服务方面积累了经验。",
+            "suffix": "，标准体系和开放共享的共同作用，构成了研究局限得"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+          "support": "R-LEXICON-BANNED"
+        }
+      ],
+      "basis": {
+        "ruleId": "R-LEXICON-BANNED",
+        "lexiconEntry": "总而言之"
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "rule"
+      },
+      "confirmState": "pending",
+      "ruleTag": "banned_word_legit_quote"
+    },
+    {
+      "commentId": "c-012-30b99406",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "certain",
+      "summary": "文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）",
+      "bodyMarkdown": "文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b008",
+          "charStart": 0,
+          "charEnd": 43,
+          "quoteSelector": {
+            "exact": "[1] 陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）",
+          "support": "C-REF-UNCITED"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-REF-UNCITED"
+      },
+      "suggestedEdit": null,
+      "advice": "文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-012-44f79354",
+      "origin": "model",
+      "lane": "review",
+      "triage": "risk",
+      "severity": "SUGGESTION",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "领导干部姓名命中 M-K2 名录「陈思远」（生效 2020-01-01）；涉政表述须编辑确认后才可定级。",
+      "bodyMarkdown": "领导干部姓名命中 M-K2 名录「陈思远」（生效 2020-01-01）；涉政表述须编辑确认后才可定级。\n\n时政包 stale（dataAsOf 2026-01-15 距评审日 337 天）→ 涉政类强制降为 risk 待核",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b008",
+          "charStart": 0,
+          "charEnd": 43,
+          "quoteSelector": {
+            "exact": "[1] 陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "领导干部姓名命中 M-K2 名录「陈思远」（生效 2020-01-01）；涉政表述须编辑确认后才可定级。",
+          "support": "陈思远"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K2",
+          "packVersion": "1.0.0",
+          "entryId": "mk2:person:004",
+          "refText": "陈思远",
+          "effectiveFrom": "2020-01-01",
+          "packBuiltAt": "2026-01-15T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "时政包 stale（dataAsOf 2026-01-15 距评审日 337 天）→ 涉政类强制降为 risk 待核",
+      "actionPolicy": "risk",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】领导干部姓名命中 名录「陈思远」（生效 2020-01-01）；涉政表述须编辑确认后才可定级。时政包 stale（dataAsOf 2026-01-15 距评审日 337 …",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 0,
+        "agreed": 0,
+        "channel": "kb"
+      }
+    },
+    {
+      "commentId": "c-012-3172e87f",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "certain",
+      "summary": "文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）",
+      "bodyMarkdown": "文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b009",
+          "charStart": 0,
+          "charEnd": 55,
+          "quoteSelector": {
+            "exact": "[2] 林若谷. 地方文献的类型体系与史料价值[J]. 图书情报工作, 2022, 66(3): 45-53.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）",
+          "support": "C-REF-UNCITED"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-REF-UNCITED"
+      },
+      "suggestedEdit": null,
+      "advice": "文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-012-46f4334e",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "certain",
+      "summary": "文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）",
+      "bodyMarkdown": "文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b010",
+          "charStart": 0,
+          "charEnd": 58,
+          "quoteSelector": {
+            "exact": "[3] 周明德, 何晓岚. 地方文献数字化著录规范初探[J]. 图书馆杂志, 2023, 42(2): 18-25.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）",
+          "support": "C-REF-UNCITED"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-REF-UNCITED"
+      },
+      "suggestedEdit": null,
+      "advice": "文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-012-b4a0a8cb",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "certain",
+      "summary": "文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）",
+      "bodyMarkdown": "文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b011",
+          "charStart": 0,
+          "charEnd": 53,
+          "quoteSelector": {
+            "exact": "[4] 苏文清. 知识组织视角下的地方文献元数据研究[M]. 上海: 上海科学技术文献出版社, 2020.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）",
+          "support": "C-REF-UNCITED"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-REF-UNCITED"
+      },
+      "suggestedEdit": null,
+      "advice": "文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-012-8d2746f2",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "certain",
+      "summary": "文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）",
+      "bodyMarkdown": "文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b012",
+          "charStart": 0,
+          "charEnd": 43,
+          "quoteSelector": {
+            "exact": "[5] 赵一鸣. 地方文献知识图谱构建方法研究[D]. 武汉: 武汉大学, 2024.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）",
+          "support": "C-REF-UNCITED"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-REF-UNCITED"
+      },
+      "suggestedEdit": null,
+      "advice": "文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-012-7b4d2c1d",
+      "origin": "mechanical",
+      "lane": "proofreading",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "certain",
+      "summary": "文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）",
+      "bodyMarkdown": "文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）",
+      "location": {
+        "book": {
+          "chapterId": "ch12",
+          "blockId": "ch12.b013",
+          "charStart": 0,
+          "charEnd": 45,
+          "quoteSelector": {
+            "exact": "[6] 国家图书馆. 地方文献著录规则: 试行稿[S]. 北京: 国家图书馆, 2019.",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）",
+          "support": "C-REF-UNCITED"
+        }
+      ],
+      "basis": {
+        "ruleId": "C-REF-UNCITED"
+      },
+      "suggestedEdit": null,
+      "advice": "文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "mechanical"
+      }
+    },
+    {
+      "commentId": "c-000-00f793bb",
+      "origin": "model",
+      "lane": "review",
+      "triage": "risk",
+      "severity": "SUGGESTION",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "职务声明未抽取：M-K2N 包内 position「某大学·校长」有 appointments（asOf 2026-12-18 记 王明）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。",
+      "bodyMarkdown": "职务声明未抽取：M-K2N 包内 position「某大学·校长」有 appointments（asOf 2026-12-18 记 王明）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。\n\nclaimsNotExtracted；position=某大学·校长；无锚点",
+      "location": {
+        "book": {
+          "chapterId": "",
+          "blockId": "",
+          "charStart": 0,
+          "charEnd": 0,
+          "quoteSelector": {
+            "exact": "",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "职务声明未抽取：M-K2N 包内 position「某大学·校长」有 appointments（asOf 2026-12-18 记 王明）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。",
+          "support": "2026年1月15日，某大学召开干部大会，宣布王明任某大学校长。"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K2N",
+          "packVersion": "1.0.0",
+          "entryId": "mk2n:ev-2026-0115-001",
+          "refText": "2026年1月15日，某大学召开干部大会，宣布王明任某大学校长。",
+          "effectiveFrom": "2020-01-01",
+          "packBuiltAt": "2026-01-15T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "claimsNotExtracted；position=某大学·校长；无锚点",
+      "actionPolicy": "risk",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】职务声明未抽取：N 包内 position「某大学·校长」有 appointments（asOf 2026-12-18…claimsNotExtracted；position=某大学·校长；无锚点",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 0,
+        "agreed": 0,
+        "channel": "kb"
+      }
+    },
+    {
+      "commentId": "c-000-72c30668",
+      "origin": "model",
+      "lane": "review",
+      "triage": "risk",
+      "severity": "SUGGESTION",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "职务声明未抽取：M-K2N 包内 position「某研究院·院长」有 appointments（asOf 2026-12-18 记 李海燕）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。",
+      "bodyMarkdown": "职务声明未抽取：M-K2N 包内 position「某研究院·院长」有 appointments（asOf 2026-12-18 记 李海燕）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。\n\nclaimsNotExtracted；position=某研究院·院长；无锚点",
+      "location": {
+        "book": {
+          "chapterId": "",
+          "blockId": "",
+          "charStart": 0,
+          "charEnd": 0,
+          "quoteSelector": {
+            "exact": "",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "职务声明未抽取：M-K2N 包内 position「某研究院·院长」有 appointments（asOf 2026-12-18 记 李海燕）但 claims 中无对应职务声明 → 不判 P1，强制入待核清单，请人工核对稿件。",
+          "support": "某研究院2026年工作会议强调，坚持「高质量发展」的总体基调。"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K2N",
+          "packVersion": "1.0.0",
+          "entryId": "mk2n:ev-2026-0115-002",
+          "refText": "某研究院2026年工作会议强调，坚持「高质量发展」的总体基调。",
+          "effectiveFrom": "2026-01-15",
+          "packBuiltAt": "2026-01-15T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "claimsNotExtracted；position=某研究院·院长；无锚点",
+      "actionPolicy": "risk",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】职务声明未抽取：N 包内 position「某研究院·院长」有 appointments（asOf 2026-12-1…claimsNotExtracted；position=某研究院·院长；无锚点",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 0,
+        "agreed": 0,
+        "channel": "kb"
+      }
+    }
+  ],
+  "stats": {
+    "total": 37,
+    "byTriage": {
+      "error": 2,
+      "suspected": 3,
+      "hint": 29,
+      "risk": 3
+    },
+    "bySeverity": {
+      "BLOCKER": 0,
+      "CRITICAL": 0,
+      "MAJOR": 0,
+      "MINOR": 28,
+      "SUGGESTION": 9
+    },
+    "byPolicy": {
+      "auto": 2,
+      "confirm": 23,
+      "advice": 9,
+      "risk": 3
+    }
+  }
+}

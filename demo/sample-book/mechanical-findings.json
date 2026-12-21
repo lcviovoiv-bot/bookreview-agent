@@ -1,0 +1,773 @@
+[
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch01.b004",
+    "charStart": 193,
+    "charEnd": 197,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch01.b008",
+    "charStart": 353,
+    "charEnd": 357,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch02.b005",
+    "charStart": 34,
+    "charEnd": 38,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch02.b008",
+    "charStart": 181,
+    "charEnd": 185,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "duplicate",
+    "blockId": "ch02.b009",
+    "charStart": 29,
+    "charEnd": 260,
+    "old": "。无论是地方年鉴还是地方报刊，都应当放在史料价值的整体框架中加以审视。另一方面，乡邦文献对文献载体提出了新的要求，促使家谱族谱不断调整和完善。值得注意的是，地方年鉴的影响并不局限于地方报刊，它同样改变了史料价值的工作方式。在具体工作中，乡邦文献与文献载体往往交织在一起，需要放到家谱族谱的完整流程中加以把握。本章围绕地方年鉴展开讨论，重点分析它与地方报刊、史料价值之间的联系与区别。如果说乡邦文献解决的是“做什么”的问题，那么文献载体回答的就是“怎样做”的问题。",
+    "message": "重复段落：与 ch02.b003 有 231 字完全相同（≥50 字）",
+    "category": "duplicate",
+    "severity": "MINOR",
+    "triage": "suspected",
+    "confidence": "certain",
+    "ruleId": "C-DUPLICATE",
+    "secondAnchor": {
+      "blockId": "ch02.b003",
+      "exact": "。无论是地方年鉴还是地方报刊，都应当放在史料价值的整体框架中加以审视。另一方面，乡邦文献对文献载体提出了新的要求，促使家谱族谱不断调整和完善。值得注意的是，地方年鉴的影响并不局限于地方报刊，它同样改变了史料价值的工作方式。在具体工作中，乡邦文献与文献载体往往交织在一起，需要放到家谱族谱的完整流程中加以把握。本章围绕地方年鉴展开讨论，重点分析它与地方报刊、史料价值之间的联系与区别。如果说乡邦文献解决的是“做什么”的问题，那么文献载体回答的就是“怎样做”的问题。"
+    },
+    "detail": {
+      "kind": "exact",
+      "matchLength": 231,
+      "firstBlockId": "ch02.b003",
+      "firstCharStart": 130,
+      "firstCharEnd": 361,
+      "rawEquals": true
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch03.b003",
+    "charStart": 159,
+    "charEnd": 163,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch03.b008",
+    "charStart": 309,
+    "charEnd": 313,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch04.b009",
+    "charStart": 146,
+    "charEnd": 150,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch05.b004",
+    "charStart": 252,
+    "charEnd": 256,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch05.b007",
+    "charStart": 12,
+    "charEnd": 14,
+    "old": "进行",
+    "newText": "进行",
+    "message": "规范词表命中（慎用）：进行；空动词，能省则省（「进行讨论」→「讨论」）",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "进行",
+      "kind": "caution",
+      "reason": "空动词，能省则省（「进行讨论」→「讨论」）"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch06.b005",
+    "charStart": 108,
+    "charEnd": 112,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch06.b008",
+    "charStart": 258,
+    "charEnd": 262,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "duplicate",
+    "blockId": "ch06.b009",
+    "charStart": 25,
+    "charEnd": 266,
+    "old": "。这并不意味着人工校对可以脱离异体字处理而单独存在；相反，二者需要在校勘工作中统筹考虑。为了说明这一点，可以回到质量抽检的具体情境中，观察版面分析如何作用于错误率控制。无论是人工校对还是异体字处理，都应当放在校勘工作的整体框架中加以审视。另一方面，质量抽检对版面分析提出了新的要求，促使错误率控制不断调整和完善。值得注意的是，人工校对的影响并不局限于异体字处理，它同样改变了校勘工作的工作方式。在具体工作中，质量抽检与版面分析往往交织在一起，需要放到错误率控制的完整流程中加以把握。",
+    "message": "重复段落：与 ch06.b003 有 241 字完全相同（≥50 字）",
+    "category": "duplicate",
+    "severity": "MINOR",
+    "triage": "suspected",
+    "confidence": "certain",
+    "ruleId": "C-DUPLICATE",
+    "secondAnchor": {
+      "blockId": "ch06.b003",
+      "exact": "。这并不意味着人工校对可以脱离异体字处理而单独存在；相反，二者需要在校勘工作中统筹考虑。为了说明这一点，可以回到质量抽检的具体情境中，观察版面分析如何作用于错误率控制。无论是人工校对还是异体字处理，都应当放在校勘工作的整体框架中加以审视。另一方面，质量抽检对版面分析提出了新的要求，促使错误率控制不断调整和完善。值得注意的是，人工校对的影响并不局限于异体字处理，它同样改变了校勘工作的工作方式。在具体工作中，质量抽检与版面分析往往交织在一起，需要放到错误率控制的完整流程中加以把握。"
+    },
+    "detail": {
+      "kind": "exact",
+      "matchLength": 241,
+      "firstBlockId": "ch06.b003",
+      "firstCharStart": 152,
+      "firstCharEnd": 393,
+      "rawEquals": true
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch07.b003",
+    "charStart": 211,
+    "charEnd": 215,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch08.b004",
+    "charStart": 62,
+    "charEnd": 66,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b008",
+    "charStart": 9,
+    "charEnd": 10,
+    "old": "\"",
+    "newText": "“",
+    "message": "直引号应改为中文弯引号（开引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b008",
+    "charStart": 25,
+    "charEnd": 26,
+    "old": "\"",
+    "newText": "”",
+    "message": "直引号应改为中文弯引号（闭引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 16,
+    "charEnd": 17,
+    "old": "\"",
+    "newText": "“",
+    "message": "直引号应改为中文弯引号（开引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 19,
+    "charEnd": 20,
+    "old": "\"",
+    "newText": "”",
+    "message": "直引号应改为中文弯引号（闭引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 22,
+    "charEnd": 23,
+    "old": "\"",
+    "newText": "“",
+    "message": "直引号应改为中文弯引号（开引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 25,
+    "charEnd": 26,
+    "old": "\"",
+    "newText": "”",
+    "message": "直引号应改为中文弯引号（闭引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 28,
+    "charEnd": 29,
+    "old": "\"",
+    "newText": "“",
+    "message": "直引号应改为中文弯引号（开引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 31,
+    "charEnd": 32,
+    "old": "\"",
+    "newText": "”",
+    "message": "直引号应改为中文弯引号（闭引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 34,
+    "charEnd": 35,
+    "old": "\"",
+    "newText": "“",
+    "message": "直引号应改为中文弯引号（开引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-QUOTE-CURLY",
+    "blockId": "ch08.b010",
+    "charStart": 37,
+    "charEnd": 38,
+    "old": "\"",
+    "newText": "”",
+    "message": "直引号应改为中文弯引号（闭引号）",
+    "category": "punctuation",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain"
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch08.b013",
+    "charStart": 212,
+    "charEnd": 216,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch09.b004",
+    "charStart": 327,
+    "charEnd": 331,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch09.b008",
+    "charStart": 67,
+    "charEnd": 71,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch10.b003",
+    "charStart": 23,
+    "charEnd": 27,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch10.b005",
+    "charStart": 175,
+    "charEnd": 179,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch10.b008",
+    "charStart": 334,
+    "charEnd": 338,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "duplicate",
+    "blockId": "ch10.b009",
+    "charStart": 25,
+    "charEnd": 251,
+    "old": "。许多实践案例显示，用户需求的改进常常带来推荐服务效率的提升，并推动全文检索走向深入。在检索系统方面，既要重视分面导航的积累，也要关注界面设计的更新。这并不意味着用户需求可以脱离推荐服务而单独存在；相反，二者需要在全文检索中统筹考虑。为了说明这一点，可以回到检索系统的具体情境中，观察分面导航如何作用于界面设计。无论是用户需求还是推荐服务，都应当放在全文检索的整体框架中加以审视。另一方面，检索系统对分面导航提出了新的要求，促使界面设计不断调整和完善。",
+    "message": "重复段落：与 ch10.b003 有 226 字完全相同（≥50 字）",
+    "category": "duplicate",
+    "severity": "MINOR",
+    "triage": "suspected",
+    "confidence": "certain",
+    "ruleId": "C-DUPLICATE",
+    "secondAnchor": {
+      "blockId": "ch10.b003",
+      "exact": "。许多实践案例显示，用户需求的改进常常带来推荐服务效率的提升，并推动全文检索走向深入。在检索系统方面，既要重视分面导航的积累，也要关注界面设计的更新。这并不意味着用户需求可以脱离推荐服务而单独存在；相反，二者需要在全文检索中统筹考虑。为了说明这一点，可以回到检索系统的具体情境中，观察分面导航如何作用于界面设计。无论是用户需求还是推荐服务，都应当放在全文检索的整体框架中加以审视。另一方面，检索系统对分面导航提出了新的要求，促使界面设计不断调整和完善。"
+    },
+    "detail": {
+      "kind": "exact",
+      "matchLength": 226,
+      "firstBlockId": "ch10.b003",
+      "firstCharStart": 141,
+      "firstCharEnd": 367,
+      "rawEquals": true
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch11.b003",
+    "charStart": 295,
+    "charEnd": 299,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch11.b007",
+    "charStart": 23,
+    "charEnd": 27,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch12.b004",
+    "charStart": 137,
+    "charEnd": 141,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-LEXICON-BANNED",
+    "blockId": "ch12.b006",
+    "charStart": 298,
+    "charEnd": 302,
+    "old": "总而言之",
+    "newText": "总而言之",
+    "message": "规范词表命中（慎用）：总而言之；陈词滥调，慎用",
+    "category": "compliance",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleTag": "banned_word_legit_quote",
+    "detail": {
+      "word": "总而言之",
+      "kind": "caution",
+      "reason": "陈词滥调，慎用"
+    }
+  },
+  {
+    "checkerId": "refs",
+    "blockId": "ch12.b008",
+    "charStart": 0,
+    "charEnd": 43,
+    "old": "[1] 陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.",
+    "message": "文献表条目 [1] 在全书中未被正文引用（地方文献资源建设研究）",
+    "category": "citation",
+    "severity": "SUGGESTION",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleId": "C-REF-UNCITED",
+    "detail": {
+      "refId": 1
+    }
+  },
+  {
+    "checkerId": "refs",
+    "blockId": "ch12.b009",
+    "charStart": 0,
+    "charEnd": 55,
+    "old": "[2] 林若谷. 地方文献的类型体系与史料价值[J]. 图书情报工作, 2022, 66(3): 45-53.",
+    "message": "文献表条目 [2] 在全书中未被正文引用（地方文献的类型体系与史料价值）",
+    "category": "citation",
+    "severity": "SUGGESTION",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleId": "C-REF-UNCITED",
+    "detail": {
+      "refId": 2
+    }
+  },
+  {
+    "checkerId": "refs",
+    "blockId": "ch12.b010",
+    "charStart": 0,
+    "charEnd": 58,
+    "old": "[3] 周明德, 何晓岚. 地方文献数字化著录规范初探[J]. 图书馆杂志, 2023, 42(2): 18-25.",
+    "message": "文献表条目 [3] 在全书中未被正文引用（地方文献数字化著录规范初探）",
+    "category": "citation",
+    "severity": "SUGGESTION",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleId": "C-REF-UNCITED",
+    "detail": {
+      "refId": 3
+    }
+  },
+  {
+    "checkerId": "refs",
+    "blockId": "ch12.b011",
+    "charStart": 0,
+    "charEnd": 53,
+    "old": "[4] 苏文清. 知识组织视角下的地方文献元数据研究[M]. 上海: 上海科学技术文献出版社, 2020.",
+    "message": "文献表条目 [4] 在全书中未被正文引用（知识组织视角下的地方文献元数据研究）",
+    "category": "citation",
+    "severity": "SUGGESTION",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleId": "C-REF-UNCITED",
+    "detail": {
+      "refId": 4
+    }
+  },
+  {
+    "checkerId": "refs",
+    "blockId": "ch12.b012",
+    "charStart": 0,
+    "charEnd": 43,
+    "old": "[5] 赵一鸣. 地方文献知识图谱构建方法研究[D]. 武汉: 武汉大学, 2024.",
+    "message": "文献表条目 [5] 在全书中未被正文引用（地方文献知识图谱构建方法研究）",
+    "category": "citation",
+    "severity": "SUGGESTION",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleId": "C-REF-UNCITED",
+    "detail": {
+      "refId": 5
+    }
+  },
+  {
+    "checkerId": "refs",
+    "blockId": "ch12.b013",
+    "charStart": 0,
+    "charEnd": 45,
+    "old": "[6] 国家图书馆. 地方文献著录规则: 试行稿[S]. 北京: 国家图书馆, 2019.",
+    "message": "文献表条目 [6] 在全书中未被正文引用（地方文献著录规则: 试行稿）",
+    "category": "citation",
+    "severity": "SUGGESTION",
+    "triage": "hint",
+    "confidence": "certain",
+    "ruleId": "C-REF-UNCITED",
+    "detail": {
+      "refId": 6
+    }
+  }
+]

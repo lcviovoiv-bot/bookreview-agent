@@ -1,0 +1,188 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "raw": "[1] 陈思远. 地方文献资源建设研究[M]. 北京: 国家图书馆出版社, 2021.",
+      "authors": [
+        "陈思远"
+      ],
+      "title": "地方文献资源建设研究",
+      "provenance": "regex",
+      "fieldsProvenance": {
+        "id": "regex",
+        "authors": "regex",
+        "title": "regex",
+        "docType": "regex",
+        "place": "regex",
+        "publisher": "regex",
+        "year": "regex"
+      },
+      "blockId": "ch12.b008",
+      "charStart": 0,
+      "charEnd": 43,
+      "docType": "M",
+      "place": "北京",
+      "publisher": "国家图书馆出版社",
+      "year": "2021",
+      "authorKey": "陈思远",
+      "selfCitation": false
+    },
+    {
+      "id": 2,
+      "raw": "[2] 林若谷. 地方文献的类型体系与史料价值[J]. 图书情报工作, 2022, 66(3): 45-53.",
+      "authors": [
+        "林若谷"
+      ],
+      "title": "地方文献的类型体系与史料价值",
+      "provenance": "regex",
+      "fieldsProvenance": {
+        "id": "regex",
+        "authors": "regex",
+        "title": "regex",
+        "docType": "regex",
+        "year": "regex",
+        "journal": "regex",
+        "volume": "regex",
+        "issue": "regex",
+        "pages": "regex"
+      },
+      "blockId": "ch12.b009",
+      "charStart": 0,
+      "charEnd": 55,
+      "docType": "J",
+      "journal": "图书情报工作",
+      "year": "2022",
+      "volume": "66",
+      "issue": "3",
+      "pages": "45-53",
+      "authorKey": "林若谷",
+      "selfCitation": false
+    },
+    {
+      "id": 3,
+      "raw": "[3] 周明德, 何晓岚. 地方文献数字化著录规范初探[J]. 图书馆杂志, 2023, 42(2): 18-25.",
+      "authors": [
+        "周明德",
+        "何晓岚"
+      ],
+      "title": "地方文献数字化著录规范初探",
+      "provenance": "regex",
+      "fieldsProvenance": {
+        "id": "regex",
+        "authors": "regex",
+        "title": "regex",
+        "docType": "regex",
+        "year": "regex",
+        "journal": "regex",
+        "volume": "regex",
+        "issue": "regex",
+        "pages": "regex"
+      },
+      "blockId": "ch12.b010",
+      "charStart": 0,
+      "charEnd": 58,
+      "docType": "J",
+      "journal": "图书馆杂志",
+      "year": "2023",
+      "volume": "42",
+      "issue": "2",
+      "pages": "18-25",
+      "authorKey": "周明德",
+      "selfCitation": false
+    },
+    {
+      "id": 4,
+      "raw": "[4] 苏文清. 知识组织视角下的地方文献元数据研究[M]. 上海: 上海科学技术文献出版社, 2020.",
+      "authors": [
+        "苏文清"
+      ],
+      "title": "知识组织视角下的地方文献元数据研究",
+      "provenance": "regex",
+      "fieldsProvenance": {
+        "id": "regex",
+        "authors": "regex",
+        "title": "regex",
+        "docType": "regex",
+        "place": "regex",
+        "publisher": "regex",
+        "year": "regex"
+      },
+      "blockId": "ch12.b011",
+      "charStart": 0,
+      "charEnd": 53,
+      "docType": "M",
+      "place": "上海",
+      "publisher": "上海科学技术文献出版社",
+      "year": "2020",
+      "authorKey": "苏文清",
+      "selfCitation": false
+    },
+    {
+      "id": 5,
+      "raw": "[5] 赵一鸣. 地方文献知识图谱构建方法研究[D]. 武汉: 武汉大学, 2024.",
+      "authors": [
+        "赵一鸣"
+      ],
+      "title": "地方文献知识图谱构建方法研究",
+      "provenance": "regex",
+      "fieldsProvenance": {
+        "id": "regex",
+        "authors": "regex",
+        "title": "regex",
+        "docType": "regex",
+        "place": "regex",
+        "publisher": "regex",
+        "year": "regex"
+      },
+      "blockId": "ch12.b012",
+      "charStart": 0,
+      "charEnd": 43,
+      "docType": "D",
+      "place": "武汉",
+      "publisher": "武汉大学",
+      "year": "2024",
+      "authorKey": "赵一鸣",
+      "selfCitation": false
+    },
+    {
+      "id": 6,
+      "raw": "[6] 国家图书馆. 地方文献著录规则: 试行稿[S]. 北京: 国家图书馆, 2019.",
+      "authors": [
+        "国家图书馆"
+      ],
+      "title": "地方文献著录规则: 试行稿",
+      "provenance": "regex",
+      "fieldsProvenance": {
+        "id": "regex",
+        "authors": "regex",
+        "title": "regex",
+        "docType": "regex",
+        "place": "regex",
+        "publisher": "regex",
+        "year": "regex"
+      },
+      "blockId": "ch12.b013",
+      "charStart": 0,
+      "charEnd": 45,
+      "docType": "S",
+      "place": "北京",
+      "publisher": "国家图书馆",
+      "year": "2019",
+      "authorKey": "国家图书馆",
+      "selfCitation": false
+    }
+  ],
+  "citedIds": [],
+  "missingRefs": [],
+  "uncited": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "duplicates": [],
+  "selfCitationRatio": 0.16666666666666666,
+  "selfCitationFlag": false
+}

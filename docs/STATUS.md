@@ -29,7 +29,7 @@
 | 步骤 | 结果 |
 | --- | --- |
 | typecheck | PASS（`tsc -p tsconfig.json --noEmit` 0 错） |
-| unit-tests | PASS（`tests 819 / pass 819 / fail 0 / skipped 0`，32 个测试文件） |
+| unit-tests | PASS（`tests 823 / pass 823 / fail 0 / skipped 0`，32 个测试文件） |
 | ci-assert | PASS（10 项静态断言全 ok） |
 | fixtures | PASS（fixtures + mock packs 重建一致） |
 | e2e-smoke | PASS（doctor → review → audit-review → replay-check → export×4 → learn） |
