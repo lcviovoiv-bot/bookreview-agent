@@ -9,7 +9,7 @@
 
 **门禁证据（2026-12-21）**：`tsc --noEmit` 0 错；`node --test tests/*.test.ts` **881/881 pass / 0 fail**；`node eval/ci-assert.ts` ok=true **12 项全绿**（新增 artifact-no-orphan，累计 etype-coverage）；`node eval/gate.ts` **exit 0，6 步全 PASS**；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true，14 阈值项全 PASS。
 
-**v2.0 已启动（Phase 0 DONE，2026-12-21）**：方案「全面升级版 v2.0」已落盘 `docs/plan/bookreview建设方案_全面升级版_v2.0.md`（**323 行升级补充版**，含模块六出版国标合规 + 模块七理工科扩展 + 四阶段路线图 Phase 0–3）。8 大源码炸弹诊断（/tmp/bomb-status.json）：7 颗完整存活 + 1 颗部分（otherChapterHits）。Phase 0 已完成：
+**v2.0 已启动（Phase 0 DONE，2026-12-21）**：方案「全面升级版 v2.0」已落盘 `docs/plan/bookreview建设方案_全面升级版_v2.0.md`（GitHub 官方版，含模块六出版国标合规 + 模块七理工科扩展 + 四阶段路线图 Phase 0–3；Notion 页面 43dbfeee 为同步来源）。8 大源码炸弹诊断（/tmp/bomb-status.json）：7 颗完整存活 + 1 颗部分（otherChapterHits）。Phase 0 已完成：
 - 炸弹#8：清洗 25 条 wrong===right 毒样本 + Tier-0 门禁（findPoisonSamples 源侧硬拒），eval 仍 14 项全 PASS（task-50）；
 - 炸弹#1：otherChapterHits 接线 + affairsTopK 量纲修复（AFFAIRS_TOP_ENTRIES=8 条目/字符预算解耦），0 LLM（task-51）；
 - 炸弹#7 Phase0 部分：OMML 公式整段隔离 + fldChar 嵌套栈保护，杜绝 `<m:r>...</w:r>` 畸形（task-52）；
