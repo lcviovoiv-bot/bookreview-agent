@@ -21,13 +21,16 @@
  *   replay-check-independent  eval/replay-check.ts（有效视图的独立第二实现）去注释后不得 import src/store/* 或 src/fuse/*
  *                        ——否则「独立复核」退化为与被复核方共享实现，§9.3「独立第二实现」不成立。
  *   etype-coverage        src/mechanical/etype-map.ts 13 项对照表覆盖率 ≥11/13，gap 恰为「译文检查/不规范名词」（方案 §4 P2 / §9.3）。
+ *   artifact-no-orphan    src/spec/out-layout.spec.ts 登记的每个产物，其 consumer 模块源码中必须出现该产物键的消费
+ *                        ——防 B-1 类「落盘但下游从未消费」静默漏传（v2.0 §3.5）。
  *
  * 用法：`node eval/ci-assert.ts`（打印 JSON 到 stdout；exit 0/1）。
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkEtypeCoverage } from '../src/mechanical/etype-map.ts'
+import { ARTIFACT_CONTRACTS } from '../src/spec/out-layout.spec.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SRC = join(ROOT, 'src')
@@ -270,6 +273,22 @@ export function runCiAssert(): CiCheck[] {
       hits.push(`读取失败：${e instanceof Error ? e.message : String(e)}`)
     }
     checks.push({ id: 'replay-check-independent', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处` : undefined })
+  }
+
+  // ---- artifact-no-orphan：v2.0 §3.5「AST 产物孤儿断言」——每个登记产物的 consumer 必须真实消费它（永久杜绝 B-1）
+  {
+    const hits: string[] = []
+    for (const c of ARTIFACT_CONTRACTS) {
+      for (const consumer of [c.consumer, ...(c.extraConsumers ?? [])]) {
+        const full = join(ROOT, consumer)
+        if (!existsSync(full)) { hits.push(`${c.key}: consumer 文件不存在 ${consumer}`); continue }
+        const code = stripComments(readFileSync(full, 'utf8'))
+        if (!code.includes(c.key) && !code.includes(c.key.replace(/([A-Z])/g, '_$1').toLowerCase())) {
+          hits.push(`${c.key}: ${consumer} 未消费该产物键`)
+        }
+      }
+    }
+    checks.push({ id: 'artifact-no-orphan', ok: hits.length === 0, hits, detail: hits.length ? `${hits.length} 处孤儿` : `${ARTIFACT_CONTRACTS.length} 产物均有消费者` })
   }
 
   // ---- etype-coverage：方案 §4 P2 / §9.3 要求 13 项对照表覆盖率 ≥11/13、gap 固定为两项

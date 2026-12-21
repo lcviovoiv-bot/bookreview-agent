@@ -49,6 +49,9 @@ export const WINDOW = { targetChars: 6500, minChars: 6000, maxChars: 8000, orpha
 /** Affairs (M-K2N) injection limits (v1.7 §5.1). */
 export const AFFAIRS = { chapterTopK: 16, windowTopK: 8, entryMaxChars: 400, warnDays: 7, staleDays: 14, asOfWarnDays: 90, dailyEntryLimit: 40 } as const
 
+/** 单窗上下文条目数上限（与 WINDOW_BUDGET.affairsTopK 的字符预算区分）。 */
+export const AFFAIRS_TOP_ENTRIES = 8
+
 /** Allowed risk categories for comments (整合 v1.0 §4.1). Unknown categories are kept as-is by the fuse layer. */
 export const CATEGORIES = ['typo', 'punctuation', 'unit', 'numbering', 'arithmetic', 'citation', 'duplicate', 'consistency', 'logic', 'structure', 'evidence', 'coherence', 'style', 'data', 'compliance'] as const
 

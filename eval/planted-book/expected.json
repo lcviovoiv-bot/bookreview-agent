@@ -172,82 +172,82 @@
     "id": "pb-longtail-02",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "整理者为本卷撰写了详细的校勘记。",
-    "wrong": "校勘记",
+    "quote": "整理者为本卷撰写了详细的校堪记。",
+    "wrong": "校堪记",
     "right": "校勘记",
-    "reason": "异体写法（存疑项，人工判断）"
+    "reason": "形近字误用：校堪记→校勘记"
   },
   {
     "id": "pb-longtail-03",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "元数据著录是数字化工作的基础环节。",
-    "wrong": "著录",
+    "quote": "元数据着录是数字化工作的基础环节。",
+    "wrong": "着录",
     "right": "著录",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：着录→著录"
   },
   {
     "id": "pb-longtail-04",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "该抄本卷末有前人题跋三则。",
-    "wrong": "题跋",
+    "quote": "该抄本卷末有前人题拔三则。",
+    "wrong": "题拔",
     "right": "题跋",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：题拔→题跋"
   },
   {
     "id": "pb-longtail-05",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "碑文由当地工匠镌刻而成。",
-    "wrong": "镌刻",
+    "quote": "碑文由当地工匠镌克而成。",
+    "wrong": "镌克",
     "right": "镌刻",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：镌克→镌刻"
   },
   {
     "id": "pb-longtail-06",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "该书由书坊梓行于清代中期。",
-    "wrong": "梓行",
+    "quote": "该书由书坊梓衍于清代中期。",
+    "wrong": "梓衍",
     "right": "梓行",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：梓衍→梓行"
   },
   {
     "id": "pb-longtail-07",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "底本此处有阙文，据别本补。",
-    "wrong": "阙文",
+    "quote": "底本此处有阕文，据别本补。",
+    "wrong": "阕文",
     "right": "阙文",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：阕文→阙文（校勘学术语）"
   },
   {
     "id": "pb-longtail-08",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "校勘记指出此处为衍文，应删。",
-    "wrong": "衍文",
+    "quote": "校勘记指出此处为演文，应删。",
+    "wrong": "演文",
     "right": "衍文",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：演文→衍文"
   },
   {
     "id": "pb-longtail-09",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "该处讹字系刊刻疏误。",
-    "wrong": "讹字",
+    "quote": "该处讹宇系刊刻疏误。",
+    "wrong": "讹宇",
     "right": "讹字",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：讹宇→讹字"
   },
   {
     "id": "pb-longtail-10",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "对照别本可知此处有脱文。",
-    "wrong": "脱文",
+    "quote": "对照别本可知此处有脱丈。",
+    "wrong": "脱丈",
     "right": "脱文",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：脱丈→脱文（校勘学术语）"
   },
   {
     "id": "pb-longtail-11",
@@ -523,28 +523,28 @@
     "id": "pb-longtail-41",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "别本此处有阑入之文。",
-    "wrong": "阑入",
+    "quote": "别本此处有拦入之文。",
+    "wrong": "拦入",
     "right": "阑入",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：拦入→阑入"
   },
   {
     "id": "pb-longtail-42",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "整理者不应臆补缺字。",
-    "wrong": "臆补",
+    "quote": "整理者不应意补缺字。",
+    "wrong": "意补",
     "right": "臆补",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：意补→臆补"
   },
   {
     "id": "pb-longtail-43",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "校勘当避免妄改底本。",
-    "wrong": "妄改",
+    "quote": "校勘当避免忘改底本。",
+    "wrong": "忘改",
     "right": "妄改",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：忘改→妄改"
   },
   {
     "id": "pb-longtail-44",
@@ -577,118 +577,118 @@
     "id": "pb-longtail-47",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "著录项包括题名与责任者。",
-    "wrong": "题名",
+    "quote": "著录项包括提名与责任者。",
+    "wrong": "提名",
     "right": "题名",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：提名→题名（著录术语）"
   },
   {
     "id": "pb-longtail-48",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "该条目缺少责任者信息。",
-    "wrong": "责任者",
+    "quote": "该条目缺少责任着信息。",
+    "wrong": "责任着",
     "right": "责任者",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：责任着→责任者"
   },
   {
     "id": "pb-longtail-49",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "题录中出版地缺失。",
-    "wrong": "出版地",
+    "quote": "题录中出板地缺失。",
+    "wrong": "出板地",
     "right": "出版地",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：出板地→出版地"
   },
   {
     "id": "pb-longtail-50",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "期刊条目需补卷期。",
-    "wrong": "卷期",
+    "quote": "期刊条目需补卷其。",
+    "wrong": "卷其",
     "right": "卷期",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：卷其→卷期"
   },
   {
     "id": "pb-longtail-51",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "引文缺少起止页码。",
-    "wrong": "页码",
+    "quote": "引文缺少起止页玛。",
+    "wrong": "页玛",
     "right": "页码",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：页玛→页码"
   },
   {
     "id": "pb-longtail-52",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "平台为每条记录分配唯一标识符。",
-    "wrong": "标识符",
+    "quote": "平台为每条记录分配唯一标织符。",
+    "wrong": "标织符",
     "right": "标识符",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：标织符→标识符"
   },
   {
     "id": "pb-longtail-53",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "主题标引使用受控词表。",
-    "wrong": "受控词",
+    "quote": "主题标引使用受空词表。",
+    "wrong": "受空词",
     "right": "受控词",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：受空词→受控词"
   },
   {
     "id": "pb-longtail-54",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "词表需标注上位词关系。",
-    "wrong": "上位词",
+    "quote": "词表需标注上位辞关系。",
+    "wrong": "上位辞",
     "right": "上位词",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：上位辞→上位词"
   },
   {
     "id": "pb-longtail-55",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "词表需标注下位词关系。",
-    "wrong": "下位词",
+    "quote": "词表需标注下位辞关系。",
+    "wrong": "下位辞",
     "right": "下位词",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：下位辞→下位词"
   },
   {
     "id": "pb-longtail-56",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "同义词在词表中记为等同词。",
-    "wrong": "等同词",
+    "quote": "同义词在词表中记为等用词。",
+    "wrong": "等用词",
     "right": "等同词",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：等用词→等同词"
   },
   {
     "id": "pb-longtail-57",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "索引条目包含参照项。",
-    "wrong": "参照项",
+    "quote": "索引条目包含参照相。",
+    "wrong": "参照相",
     "right": "参照项",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：参照相→参照项"
   },
   {
     "id": "pb-longtail-58",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "目录由若干款目组成。",
-    "wrong": "款目",
+    "quote": "目录由若干款日组成。",
+    "wrong": "款日",
     "right": "款目",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：款日→款目"
   },
   {
     "id": "pb-longtail-59",
     "group": "longtail",
     "ruleId": "PROOF_BOOK:typo",
-    "quote": "卡片目录使用导片分隔。",
-    "wrong": "导片",
+    "quote": "卡片目录使用导川分隔。",
+    "wrong": "导川",
     "right": "导片",
-    "reason": "术语写法（存疑项）"
+    "reason": "形近字误用：导川→导片"
   },
   {
     "id": "pb-longtail-60",

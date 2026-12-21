@@ -36,7 +36,7 @@ import {
 } from '../src/agents/windows.ts'
 import type { Window } from '../src/agents/windows.ts'
 import {
-  buildWindowContext, cpLen, mergeContextBudget, zeroContextBudget,
+  buildWindowContext, buildOtherChapterHits, cpLen, mergeContextBudget, zeroContextBudget,
 } from '../src/agents/context.ts'
 import type { AffairsItem } from '../src/agents/context.ts'
 import { runCards } from '../src/agents/cards.ts'
@@ -349,6 +349,10 @@ function winOf(chars: number, chapterId = 'ch02', index = 1): Window {
   }
 }
 
+function hitFixture(n = 5) {
+  return Array.from({ length: n }, (_, i) => ({ blockId: `ch0${i + 2}.b001`, text: `命中${i}` + '文'.repeat(900) }))
+}
+
 function fullInput(chars: number) {
   const affairs: AffairsItem[] = Array.from({ length: 8 }, (_, i) => ({
     eventId: `ev-${i + 1}`,
@@ -363,7 +367,7 @@ function fullInput(chars: number) {
     ledgerText: '台账'.repeat(700),
     mechanicalKnown: '机械'.repeat(400),
     affairs,
-    otherChapterHits: Array.from({ length: 5 }, (_, i) => ({ blockId: `ch0${i + 2}.b001`, text: `命中${i}` + '文'.repeat(900) })),
+    otherChapterHits: hitFixture(5),
   }
 }
 
@@ -401,6 +405,41 @@ test('buildWindowContext：默认档位全量 → 0 裁剪，合计 ≤19,600，
   }
   assert.equal(ctx.affairsUsed.length, 8)
   assert.deepEqual(ctx.chapterCardsUsed, ['ch01', 'ch03'])
+})
+
+test('buildOtherChapterHits：排除本章、top5、每条≤600字、带 blockId、确定性、0 LLM', () => {
+  const bm = mkBm([
+    { title: '第一章', blocks: [b('第一章 标题', 'heading', { headingLevel: 1 }), b('本窗关键词 甲 Alpha 乙 Beta 丙 Gamma 丁 Delta 戊 Epsilon 己 Zeta 庚 Eta 辛 Theta 壬 Iota 癸 Kappa 子 Lambda', 'paragraph')] },
+    { title: '第二章', blocks: Array.from({ length: 6 }, (_, i) => b(`他章匹配${i}：甲 Alpha 乙 Beta 丙 Gamma 丁 Delta 戊 Epsilon 己 Zeta 庚 Eta 辛 Theta 壬 Iota 癸 Kappa 子 Lambda ` + '文'.repeat(1000), 'paragraph')) },
+    { title: '第三章', blocks: [b('不相关段落', 'paragraph'), b('排除块里的甲 Alpha 乙 Beta 丙 Gamma 丁 Delta 戊 Epsilon 己 Zeta 庚 Eta 辛 Theta 壬 Iota 癸 Kappa 子 Lambda', 'paragraph', { excluded: 'quote' })] },
+  ])
+  const win: Window = {
+    windowId: 'ch01-w01', chapterId: 'ch01', index: 1, blockIds: [], charCount: 100,
+    text: bm.blocks[1]!.text, startOffsetInChapter: 0, segments: [],
+  }
+  const hits = buildOtherChapterHits(bm, win)
+  assert.equal(hits.length, 5)
+  assert.deepEqual(hits, buildOtherChapterHits(bm, win))
+  for (const h of hits) {
+    assert.ok(h.blockId.startsWith('ch02.'), `blockId=${h.blockId}`)
+    assert.ok(cpLen(h.text) <= 600, `长度=${cpLen(h.text)}`)
+    assert.ok(h.text.includes('甲 Alpha'))
+  }
+  assert.deepEqual(hits.map((h) => h.blockId), buildOtherChapterHits(bm, win, { topK: 5 }).map((h) => h.blockId))
+  assert.deepEqual(buildOtherChapterHits(bm, win, { topK: 3 }).map((h) => h.blockId), hits.slice(0, 3).map((h) => h.blockId))
+  assert.deepEqual(buildOtherChapterHits(bm, win, { topK: 0 }), [])
+})
+
+test('buildWindowContext：8 条长时政不再被 3,200 字符预算误截为 3 条', () => {
+  const input = fullInput(7500)
+  const ctx = buildWindowContext(midBm(), winOf(7500), input)
+  assert.deepEqual(ctx.cuts, [])
+  assert.equal(ctx.affairsUsed.length, 8)
+  assert.deepEqual(ctx.affairsUsed, Array.from({ length: 8 }, (_, i) => `ev-${i + 1}`))
+  assert.equal(ctx.used.affairs, WINDOW_BUDGET.affairsTopK)
+  const lines = ctx.text.slice(ctx.text.indexOf('【本窗时政】'), ctx.text.indexOf('【窗口正文】')).split('\n').filter((l) => l.startsWith('['))
+  assert.equal(lines.length, 8)
+  for (const line of lines) assert.ok(cpLen(line) <= 400, `单条时政过长: ${cpLen(line)}`)
 })
 
 test('buildWindowContext：窗口 8,000（段=8,000）超总预算 → 第 1 顺位裁时政（8→3，单条 400→200）', () => {

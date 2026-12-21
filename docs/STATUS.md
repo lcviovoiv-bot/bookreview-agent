@@ -7,9 +7,14 @@
 
 **v1.7 偏离修复全部 DONE**：`docs/AUDIT-SPEC-v1.7.md` 17 项偏离（1 BLOCKER + 8 MAJOR + 6 MINOR + 2 INFO，D-055）全部修复并经独立复核（16 ✅ + M-2 复核后接通 reportCtx）；决策见 D-054（知识包底线优先于包体）/ D-055（全量修复）。
 
-**门禁证据（2026-12-21）**：`tsc --noEmit` 0 错；`node --test tests/*.test.ts` **867/867 pass / 0 fail**；`node eval/ci-assert.ts` ok=true **11 项全绿**（新增 etype-coverage）；`node eval/gate.ts` **exit 0，6 步全 PASS**（typecheck/unit-tests/ci-assert/fixtures/e2e-smoke/eval）；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true，14 阈值项全 PASS。
+**门禁证据（2026-12-21）**：`tsc --noEmit` 0 错；`node --test tests/*.test.ts` **881/881 pass / 0 fail**；`node eval/ci-assert.ts` ok=true **12 项全绿**（新增 artifact-no-orphan，累计 etype-coverage）；`node eval/gate.ts` **exit 0，6 步全 PASS**；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true，14 阈值项全 PASS。
 
-**v2.0 已启动**：方案「全面升级版 v2.0」已落盘 `docs/plan/bookreview建设方案_全面升级版_v2.0.md`（257 行，来源 Notion 页面 + GitHub commit 79c1bd1）。8 大源码炸弹诊断（/tmp/bomb-status.json）：7 颗完整存活 + 1 颗部分（otherChapterHits），按 Phase 0→1→2 推进。
+**v2.0 已启动（Phase 0 DONE，2026-12-21）**：方案「全面升级版 v2.0」已落盘 `docs/plan/bookreview建设方案_全面升级版_v2.0.md`（**323 行升级补充版**，含模块六出版国标合规 + 模块七理工科扩展 + 四阶段路线图 Phase 0–3）。8 大源码炸弹诊断（/tmp/bomb-status.json）：7 颗完整存活 + 1 颗部分（otherChapterHits）。Phase 0 已完成：
+- 炸弹#8：清洗 25 条 wrong===right 毒样本 + Tier-0 门禁（findPoisonSamples 源侧硬拒），eval 仍 14 项全 PASS（task-50）；
+- 炸弹#1：otherChapterHits 接线 + affairsTopK 量纲修复（AFFAIRS_TOP_ENTRIES=8 条目/字符预算解耦），0 LLM（task-51）；
+- 炸弹#7 Phase0 部分：OMML 公式整段隔离 + fldChar 嵌套栈保护，杜绝 `<m:r>...</w:r>` 畸形（task-52）；
+- Spec-as-Code 起步：`src/spec/out-layout.spec.ts` 产物契约 + ci `artifact-no-orphan` 断言、`src/spec/disclosures.spec.ts` 强必填 RequiredDisclosures + `tests/spec-contracts.test.ts`。
+Phase 1（引擎跃迁）/ Phase 2（生产闭环+国标合规）/ Phase 3（v2.1-STEM）待续。
 
 ---
 

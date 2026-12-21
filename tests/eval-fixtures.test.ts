@@ -25,7 +25,7 @@ import { buildBookmap } from '../src/structure/bookmap.ts'
 import { runMechanical } from '../src/mechanical/index.ts'
 import { RULES, getRule } from '../src/mechanical/rules/index.ts'
 import type { BookMap } from '../src/contracts.ts'
-import { generateEvalFixtures } from '../tools/make-eval-fixtures.ts'
+import { findPoisonSamples, generateEvalFixtures } from '../tools/make-eval-fixtures.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const PLANTED = join(ROOT, 'eval', 'planted-book', 'planted-book.md')
@@ -76,6 +76,19 @@ describe('eval fixtures · 组成与唯一性', () => {
       if (e.wrong !== undefined && !e.quote.includes(e.wrong)) bad.push(`${e.id} wrong∉quote`)
     }
     assert.deepEqual(bad, [])
+  })
+
+  it('Tier-0：longtail 集 0 条 wrong===right 毒样本（产物侧）', () => {
+    const poison = findPoisonSamples(expected as Parameters<typeof findPoisonSamples>[0]).filter((e) => e.group === 'longtail')
+    assert.deepEqual(poison, [], `毒样本：${poison.map((e) => `${e.id}:${e.wrong}`).join(', ')}`)
+  })
+
+  it('Tier-0：生成器拒绝 wrong===right（源侧门禁生效）', () => {
+    const fake = [
+      { id: 'poison-1', group: 'longtail' as const, ruleId: 'PROOF_BOOK:typo', quote: '测试毒样本', wrong: '样本', right: '样本', reason: '毒样本' },
+    ] as Parameters<typeof findPoisonSamples>[0]
+    assert.deepEqual(findPoisonSamples(fake).map((e) => e.id), ['poison-1'])
+    assert.deepEqual(findPoisonSamples(expected as Parameters<typeof findPoisonSamples>[0]), [])
   })
 
   it('审读 40 项全部为 BLOCKER / CRITICAL（对应 v1.7 §9.3 BC 子集 n=40）', () => {

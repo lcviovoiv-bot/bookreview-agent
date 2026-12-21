@@ -30,229 +30,229 @@
       "authorNote": "建议将「编篡」改为「编纂」。"
     },
     {
-      "quote": "整理者为本卷撰写了详细的校勘记。",
+      "quote": "整理者为本卷撰写了详细的校堪记。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "校勘记",
+      "wrong": "校堪记",
       "right": "校勘记",
-      "reason": "异体写法（存疑项，人工判断）",
+      "reason": "形近字误用：校堪记→校勘记",
       "confidence": 0.9,
-      "summary": "长尾候选：异体写法（存疑项，人工判断）",
-      "bodyMarkdown": "异体写法（存疑项，人工判断）。建议改为「校勘记」。",
+      "summary": "长尾候选：形近字误用：校堪记→校勘记",
+      "bodyMarkdown": "形近字误用：校堪记→校勘记。建议改为「校勘记」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "异体写法（存疑项，人工判断）",
-          "support": "整理者为本卷撰写了详细的校勘记。"
+          "claim": "形近字误用：校堪记→校勘记",
+          "support": "整理者为本卷撰写了详细的校堪记。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "校勘记"
       },
-      "authorNote": "建议将「校勘记」改为「校勘记」。"
+      "authorNote": "建议将「校堪记」改为「校勘记」。"
     },
     {
-      "quote": "元数据著录是数字化工作的基础环节。",
+      "quote": "元数据着录是数字化工作的基础环节。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "著录",
+      "wrong": "着录",
       "right": "著录",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：着录→著录",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「著录」。",
+      "summary": "长尾候选：形近字误用：着录→著录",
+      "bodyMarkdown": "形近字误用：着录→著录。建议改为「著录」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "元数据著录是数字化工作的基础环节。"
+          "claim": "形近字误用：着录→著录",
+          "support": "元数据着录是数字化工作的基础环节。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "著录"
       },
-      "authorNote": "建议将「著录」改为「著录」。"
+      "authorNote": "建议将「着录」改为「著录」。"
     },
     {
-      "quote": "该抄本卷末有前人题跋三则。",
+      "quote": "该抄本卷末有前人题拔三则。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "题跋",
+      "wrong": "题拔",
       "right": "题跋",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：题拔→题跋",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「题跋」。",
+      "summary": "长尾候选：形近字误用：题拔→题跋",
+      "bodyMarkdown": "形近字误用：题拔→题跋。建议改为「题跋」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "该抄本卷末有前人题跋三则。"
+          "claim": "形近字误用：题拔→题跋",
+          "support": "该抄本卷末有前人题拔三则。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "题跋"
       },
-      "authorNote": "建议将「题跋」改为「题跋」。"
+      "authorNote": "建议将「题拔」改为「题跋」。"
     },
     {
-      "quote": "碑文由当地工匠镌刻而成。",
+      "quote": "碑文由当地工匠镌克而成。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "镌刻",
+      "wrong": "镌克",
       "right": "镌刻",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：镌克→镌刻",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「镌刻」。",
+      "summary": "长尾候选：形近字误用：镌克→镌刻",
+      "bodyMarkdown": "形近字误用：镌克→镌刻。建议改为「镌刻」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "碑文由当地工匠镌刻而成。"
+          "claim": "形近字误用：镌克→镌刻",
+          "support": "碑文由当地工匠镌克而成。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "镌刻"
       },
-      "authorNote": "建议将「镌刻」改为「镌刻」。"
+      "authorNote": "建议将「镌克」改为「镌刻」。"
     },
     {
-      "quote": "该书由书坊梓行于清代中期。",
+      "quote": "该书由书坊梓衍于清代中期。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "梓行",
+      "wrong": "梓衍",
       "right": "梓行",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：梓衍→梓行",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「梓行」。",
+      "summary": "长尾候选：形近字误用：梓衍→梓行",
+      "bodyMarkdown": "形近字误用：梓衍→梓行。建议改为「梓行」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "该书由书坊梓行于清代中期。"
+          "claim": "形近字误用：梓衍→梓行",
+          "support": "该书由书坊梓衍于清代中期。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "梓行"
       },
-      "authorNote": "建议将「梓行」改为「梓行」。"
+      "authorNote": "建议将「梓衍」改为「梓行」。"
     },
     {
-      "quote": "底本此处有阙文，据别本补。",
+      "quote": "底本此处有阕文，据别本补。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "阙文",
+      "wrong": "阕文",
       "right": "阙文",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：阕文→阙文（校勘学术语）",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「阙文」。",
+      "summary": "长尾候选：形近字误用：阕文→阙文（校勘学术语）",
+      "bodyMarkdown": "形近字误用：阕文→阙文（校勘学术语）。建议改为「阙文」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "底本此处有阙文，据别本补。"
+          "claim": "形近字误用：阕文→阙文（校勘学术语）",
+          "support": "底本此处有阕文，据别本补。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "阙文"
       },
-      "authorNote": "建议将「阙文」改为「阙文」。"
+      "authorNote": "建议将「阕文」改为「阙文」。"
     },
     {
-      "quote": "校勘记指出此处为衍文，应删。",
+      "quote": "校勘记指出此处为演文，应删。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "衍文",
+      "wrong": "演文",
       "right": "衍文",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：演文→衍文",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「衍文」。",
+      "summary": "长尾候选：形近字误用：演文→衍文",
+      "bodyMarkdown": "形近字误用：演文→衍文。建议改为「衍文」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "校勘记指出此处为衍文，应删。"
+          "claim": "形近字误用：演文→衍文",
+          "support": "校勘记指出此处为演文，应删。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "衍文"
       },
-      "authorNote": "建议将「衍文」改为「衍文」。"
+      "authorNote": "建议将「演文」改为「衍文」。"
     },
     {
-      "quote": "该处讹字系刊刻疏误。",
+      "quote": "该处讹宇系刊刻疏误。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "讹字",
+      "wrong": "讹宇",
       "right": "讹字",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：讹宇→讹字",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「讹字」。",
+      "summary": "长尾候选：形近字误用：讹宇→讹字",
+      "bodyMarkdown": "形近字误用：讹宇→讹字。建议改为「讹字」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "该处讹字系刊刻疏误。"
+          "claim": "形近字误用：讹宇→讹字",
+          "support": "该处讹宇系刊刻疏误。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "讹字"
       },
-      "authorNote": "建议将「讹字」改为「讹字」。"
+      "authorNote": "建议将「讹宇」改为「讹字」。"
     },
     {
-      "quote": "对照别本可知此处有脱文。",
+      "quote": "对照别本可知此处有脱丈。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "脱文",
+      "wrong": "脱丈",
       "right": "脱文",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：脱丈→脱文（校勘学术语）",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「脱文」。",
+      "summary": "长尾候选：形近字误用：脱丈→脱文（校勘学术语）",
+      "bodyMarkdown": "形近字误用：脱丈→脱文（校勘学术语）。建议改为「脱文」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "对照别本可知此处有脱文。"
+          "claim": "形近字误用：脱丈→脱文（校勘学术语）",
+          "support": "对照别本可知此处有脱丈。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "脱文"
       },
-      "authorNote": "建议将「脱文」改为「脱文」。"
+      "authorNote": "建议将「脱丈」改为「脱文」。"
     },
     {
       "quote": "本轮数字化提高了文献的水平和规模。",
@@ -1005,79 +1005,79 @@
       "authorNote": "建议将「引文分析可以判断文献的学术价值」改为「引文分析描述文献被使用情况，不能直接判断学术价值」。"
     },
     {
-      "quote": "别本此处有阑入之文。",
+      "quote": "别本此处有拦入之文。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "阑入",
+      "wrong": "拦入",
       "right": "阑入",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：拦入→阑入",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「阑入」。",
+      "summary": "长尾候选：形近字误用：拦入→阑入",
+      "bodyMarkdown": "形近字误用：拦入→阑入。建议改为「阑入」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "别本此处有阑入之文。"
+          "claim": "形近字误用：拦入→阑入",
+          "support": "别本此处有拦入之文。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "阑入"
       },
-      "authorNote": "建议将「阑入」改为「阑入」。"
+      "authorNote": "建议将「拦入」改为「阑入」。"
     },
     {
-      "quote": "整理者不应臆补缺字。",
+      "quote": "整理者不应意补缺字。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "臆补",
+      "wrong": "意补",
       "right": "臆补",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：意补→臆补",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「臆补」。",
+      "summary": "长尾候选：形近字误用：意补→臆补",
+      "bodyMarkdown": "形近字误用：意补→臆补。建议改为「臆补」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "整理者不应臆补缺字。"
+          "claim": "形近字误用：意补→臆补",
+          "support": "整理者不应意补缺字。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "臆补"
       },
-      "authorNote": "建议将「臆补」改为「臆补」。"
+      "authorNote": "建议将「意补」改为「臆补」。"
     },
     {
-      "quote": "校勘当避免妄改底本。",
+      "quote": "校勘当避免忘改底本。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "妄改",
+      "wrong": "忘改",
       "right": "妄改",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：忘改→妄改",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「妄改」。",
+      "summary": "长尾候选：形近字误用：忘改→妄改",
+      "bodyMarkdown": "形近字误用：忘改→妄改。建议改为「妄改」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "校勘当避免妄改底本。"
+          "claim": "形近字误用：忘改→妄改",
+          "support": "校勘当避免忘改底本。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "妄改"
       },
-      "authorNote": "建议将「妄改」改为「妄改」。"
+      "authorNote": "建议将「忘改」改为「妄改」。"
     },
     {
       "quote": "该书后由书坊复刻流传。",
@@ -1155,329 +1155,329 @@
       "authorNote": "建议将「图象」改为「图像」。"
     },
     {
-      "quote": "著录项包括题名与责任者。",
+      "quote": "著录项包括提名与责任者。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "题名",
+      "wrong": "提名",
       "right": "题名",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：提名→题名（著录术语）",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「题名」。",
+      "summary": "长尾候选：形近字误用：提名→题名（著录术语）",
+      "bodyMarkdown": "形近字误用：提名→题名（著录术语）。建议改为「题名」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "著录项包括题名与责任者。"
+          "claim": "形近字误用：提名→题名（著录术语）",
+          "support": "著录项包括提名与责任者。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "题名"
       },
-      "authorNote": "建议将「题名」改为「题名」。"
+      "authorNote": "建议将「提名」改为「题名」。"
     },
     {
-      "quote": "该条目缺少责任者信息。",
+      "quote": "该条目缺少责任着信息。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "责任者",
+      "wrong": "责任着",
       "right": "责任者",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：责任着→责任者",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「责任者」。",
+      "summary": "长尾候选：形近字误用：责任着→责任者",
+      "bodyMarkdown": "形近字误用：责任着→责任者。建议改为「责任者」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "该条目缺少责任者信息。"
+          "claim": "形近字误用：责任着→责任者",
+          "support": "该条目缺少责任着信息。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "责任者"
       },
-      "authorNote": "建议将「责任者」改为「责任者」。"
+      "authorNote": "建议将「责任着」改为「责任者」。"
     },
     {
-      "quote": "题录中出版地缺失。",
+      "quote": "题录中出板地缺失。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "出版地",
+      "wrong": "出板地",
       "right": "出版地",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：出板地→出版地",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「出版地」。",
+      "summary": "长尾候选：形近字误用：出板地→出版地",
+      "bodyMarkdown": "形近字误用：出板地→出版地。建议改为「出版地」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "题录中出版地缺失。"
+          "claim": "形近字误用：出板地→出版地",
+          "support": "题录中出板地缺失。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "出版地"
       },
-      "authorNote": "建议将「出版地」改为「出版地」。"
+      "authorNote": "建议将「出板地」改为「出版地」。"
     },
     {
-      "quote": "期刊条目需补卷期。",
+      "quote": "期刊条目需补卷其。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "卷期",
+      "wrong": "卷其",
       "right": "卷期",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：卷其→卷期",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「卷期」。",
+      "summary": "长尾候选：形近字误用：卷其→卷期",
+      "bodyMarkdown": "形近字误用：卷其→卷期。建议改为「卷期」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "期刊条目需补卷期。"
+          "claim": "形近字误用：卷其→卷期",
+          "support": "期刊条目需补卷其。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "卷期"
       },
-      "authorNote": "建议将「卷期」改为「卷期」。"
+      "authorNote": "建议将「卷其」改为「卷期」。"
     },
     {
-      "quote": "引文缺少起止页码。",
+      "quote": "引文缺少起止页玛。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "页码",
+      "wrong": "页玛",
       "right": "页码",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：页玛→页码",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「页码」。",
+      "summary": "长尾候选：形近字误用：页玛→页码",
+      "bodyMarkdown": "形近字误用：页玛→页码。建议改为「页码」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "引文缺少起止页码。"
+          "claim": "形近字误用：页玛→页码",
+          "support": "引文缺少起止页玛。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "页码"
       },
-      "authorNote": "建议将「页码」改为「页码」。"
+      "authorNote": "建议将「页玛」改为「页码」。"
     },
     {
-      "quote": "平台为每条记录分配唯一标识符。",
+      "quote": "平台为每条记录分配唯一标织符。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "标识符",
+      "wrong": "标织符",
       "right": "标识符",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：标织符→标识符",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「标识符」。",
+      "summary": "长尾候选：形近字误用：标织符→标识符",
+      "bodyMarkdown": "形近字误用：标织符→标识符。建议改为「标识符」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "平台为每条记录分配唯一标识符。"
+          "claim": "形近字误用：标织符→标识符",
+          "support": "平台为每条记录分配唯一标织符。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "标识符"
       },
-      "authorNote": "建议将「标识符」改为「标识符」。"
+      "authorNote": "建议将「标织符」改为「标识符」。"
     },
     {
-      "quote": "主题标引使用受控词表。",
+      "quote": "主题标引使用受空词表。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "受控词",
+      "wrong": "受空词",
       "right": "受控词",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：受空词→受控词",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「受控词」。",
+      "summary": "长尾候选：形近字误用：受空词→受控词",
+      "bodyMarkdown": "形近字误用：受空词→受控词。建议改为「受控词」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "主题标引使用受控词表。"
+          "claim": "形近字误用：受空词→受控词",
+          "support": "主题标引使用受空词表。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "受控词"
       },
-      "authorNote": "建议将「受控词」改为「受控词」。"
+      "authorNote": "建议将「受空词」改为「受控词」。"
     },
     {
-      "quote": "词表需标注上位词关系。",
+      "quote": "词表需标注上位辞关系。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "上位词",
+      "wrong": "上位辞",
       "right": "上位词",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：上位辞→上位词",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「上位词」。",
+      "summary": "长尾候选：形近字误用：上位辞→上位词",
+      "bodyMarkdown": "形近字误用：上位辞→上位词。建议改为「上位词」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "词表需标注上位词关系。"
+          "claim": "形近字误用：上位辞→上位词",
+          "support": "词表需标注上位辞关系。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "上位词"
       },
-      "authorNote": "建议将「上位词」改为「上位词」。"
+      "authorNote": "建议将「上位辞」改为「上位词」。"
     },
     {
-      "quote": "词表需标注下位词关系。",
+      "quote": "词表需标注下位辞关系。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "下位词",
+      "wrong": "下位辞",
       "right": "下位词",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：下位辞→下位词",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「下位词」。",
+      "summary": "长尾候选：形近字误用：下位辞→下位词",
+      "bodyMarkdown": "形近字误用：下位辞→下位词。建议改为「下位词」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "词表需标注下位词关系。"
+          "claim": "形近字误用：下位辞→下位词",
+          "support": "词表需标注下位辞关系。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "下位词"
       },
-      "authorNote": "建议将「下位词」改为「下位词」。"
+      "authorNote": "建议将「下位辞」改为「下位词」。"
     },
     {
-      "quote": "同义词在词表中记为等同词。",
+      "quote": "同义词在词表中记为等用词。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "等同词",
+      "wrong": "等用词",
       "right": "等同词",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：等用词→等同词",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「等同词」。",
+      "summary": "长尾候选：形近字误用：等用词→等同词",
+      "bodyMarkdown": "形近字误用：等用词→等同词。建议改为「等同词」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "同义词在词表中记为等同词。"
+          "claim": "形近字误用：等用词→等同词",
+          "support": "同义词在词表中记为等用词。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "等同词"
       },
-      "authorNote": "建议将「等同词」改为「等同词」。"
+      "authorNote": "建议将「等用词」改为「等同词」。"
     },
     {
-      "quote": "索引条目包含参照项。",
+      "quote": "索引条目包含参照相。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "参照项",
+      "wrong": "参照相",
       "right": "参照项",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：参照相→参照项",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「参照项」。",
+      "summary": "长尾候选：形近字误用：参照相→参照项",
+      "bodyMarkdown": "形近字误用：参照相→参照项。建议改为「参照项」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "索引条目包含参照项。"
+          "claim": "形近字误用：参照相→参照项",
+          "support": "索引条目包含参照相。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "参照项"
       },
-      "authorNote": "建议将「参照项」改为「参照项」。"
+      "authorNote": "建议将「参照相」改为「参照项」。"
     },
     {
-      "quote": "目录由若干款目组成。",
+      "quote": "目录由若干款日组成。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "款目",
+      "wrong": "款日",
       "right": "款目",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：款日→款目",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「款目」。",
+      "summary": "长尾候选：形近字误用：款日→款目",
+      "bodyMarkdown": "形近字误用：款日→款目。建议改为「款目」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "目录由若干款目组成。"
+          "claim": "形近字误用：款日→款目",
+          "support": "目录由若干款日组成。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "款目"
       },
-      "authorNote": "建议将「款目」改为「款目」。"
+      "authorNote": "建议将「款日」改为「款目」。"
     },
     {
-      "quote": "卡片目录使用导片分隔。",
+      "quote": "卡片目录使用导川分隔。",
       "task": "PROOF",
       "candidateType": "typo",
-      "wrong": "导片",
+      "wrong": "导川",
       "right": "导片",
-      "reason": "术语写法（存疑项）",
+      "reason": "形近字误用：导川→导片",
       "confidence": 0.9,
-      "summary": "长尾候选：术语写法（存疑项）",
-      "bodyMarkdown": "术语写法（存疑项）。建议改为「导片」。",
+      "summary": "长尾候选：形近字误用：导川→导片",
+      "bodyMarkdown": "形近字误用：导川→导片。建议改为「导片」。",
       "category": "style",
       "suggestedTriage": "suspected",
       "suggestedSeverity": "MINOR",
       "evidence": [
         {
-          "claim": "术语写法（存疑项）",
-          "support": "卡片目录使用导片分隔。"
+          "claim": "形近字误用：导川→导片",
+          "support": "卡片目录使用导川分隔。"
         }
       ],
       "suggestedEdit": {
         "kind": "replace",
         "text": "导片"
       },
-      "authorNote": "建议将「导片」改为「导片」。"
+      "authorNote": "建议将「导川」改为「导片」。"
     },
     {
       "quote": "从定义上看，书目是文献的目录。",

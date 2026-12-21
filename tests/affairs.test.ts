@@ -18,6 +18,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { AFFAIRS, WINDOW_BUDGET } from '../src/config/constants.ts'
+import { buildWindowContext } from '../src/agents/context.ts'
 import { AFFAIRS_PRIORITY, buildChapterAffairs, buildWindowAffairs, buildAllWindowAffairs } from '../src/agents/affairs.ts'
 import type { ChapterAffairsContext, WindowAffairsContext } from '../src/agents/affairs.ts'
 import type { BookMap } from '../src/contracts.ts'
@@ -200,6 +202,22 @@ test('buildAllWindowAffairs 覆盖所有窗并汇总 noAffairs', () => {
 
 // ---------------------------------------------------------------- 端到端：runReview 产物
 
+test('量纲拆分：8 条长时政按字符预算组文，不被 3,200 误当条目数裁剪', () => {
+  const ctx = buildWindowContext(bm(2), win('ch01-w1', 'ch01', '任意正文'), {
+    affairs: Array.from({ length: 8 }, (_, i) => ({
+      eventId: `ev-${i + 1}`,
+      date: '2026-01-01',
+      effectiveFrom: '2026-01-01',
+      exactText: `时政原文${i + 1}：` + '政'.repeat(500),
+    })),
+  })
+  assert.deepEqual(ctx.cuts, [])
+  assert.equal(ctx.contextBudget.level, 0)
+  assert.equal(ctx.affairsUsed.length, AFFAIRS.windowTopK)
+  assert.equal(ctx.used.affairs, WINDOW_BUDGET.affairsTopK)
+  assert.ok(ctx.used.total <= WINDOW_BUDGET.total)
+})
+
 test('runReview 落盘两个时政上下文产物（0 次额外调用）', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'br-affairs-e2e-'))
   try {
@@ -207,7 +225,7 @@ test('runReview 落盘两个时政上下文产物（0 次额外调用）', async
     const srv = await startMockDsapi({ port: 0, quiet: true })
     try {
       const { runReview } = await import('../src/agents/run-review.ts')
-      await runReview({
+      const review = await runReview({
         docPath: join(process.cwd(), 'fixtures', 'sample-book.md'),
         outDir: dir,
         baseUrl: srv.baseUrl,
@@ -220,6 +238,7 @@ test('runReview 落盘两个时政上下文产物（0 次额外调用）', async
       const windows = JSON.parse(readFileSync(join(dir, 'window-affairs-context.json'), 'utf8')) as WindowAffairsContext
       assert.ok(Array.isArray(chapter.chapters), '章级产物应有 chapters')
       assert.ok(Array.isArray(windows.windows), '窗口产物应有 windows')
+      assert.equal(srv.calls, review.calls.baseCalls + review.calls.retryCalls, '上下文注入不得新增 LLM 调用')
     } finally {
       await srv.close()
     }

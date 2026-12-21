@@ -123,7 +123,7 @@ import { parseRefWithLlmDetailed } from './parse-ref.ts'
 import { PARSE_REF_LIMIT, buildRefLlmFindings, isDirtyRef, runRefLlmParse } from './ref-compare.ts'
 import { parseReferences } from '../mechanical/checkers/refs.ts'
 import type { BookCard, CardsResult, ChapterCard } from './cards.ts'
-import { mergeContextBudget } from './context.ts'
+import { buildOtherChapterHits, mergeContextBudget } from './context.ts'
 import type { WindowContextInput } from './context.ts'
 import { CHANNEL_TASKS } from './prompts.ts'
 import { runProof } from './proof.ts'
@@ -325,7 +325,8 @@ function windowCtxInput(
       ...(e.category ? { category: e.category } : {}),
     })
   }
-  if (!cards && affairs.length === 0) return {}
+  const otherChapterHits = buildOtherChapterHits(bm, win)
+  if (!cards && affairs.length === 0 && otherChapterHits.length === 0) return {}
   const chapterCards: Record<string, string> = {}
   for (const [cid, cc] of Object.entries(cards?.chapterCards ?? {})) chapterCards[cid] = chapterCardText(cc)
   return {
@@ -334,6 +335,7 @@ function windowCtxInput(
     ledgerText: ledger ? chapterLedgerText(ledger, win.chapterId) : '',
     mechanicalKnown: mechanicalKnownText(mech, win),
     ...(affairs.length > 0 ? { affairs } : {}),
+    ...(otherChapterHits.length > 0 ? { otherChapterHits } : {}),
   }
 }
 

@@ -232,15 +232,15 @@ const PROOFREADING: PlantSpec[] = [
 /** 长尾 60 项：仅 expected 声明（LLM 通道发现）。wrong/right 为语义或搭配层面的错例。 */
 const LONGTAIL: { type: 'typo' | 'collocation' | 'punct_ctx' | 'concept'; wrong: string; right: string; reason: string; template: string }[] = [
   { type: 'typo', wrong: '编篡', right: '编纂', reason: '形近字误用：编篡→编纂', template: '地方志的{WRONG}工作通常由地方志办公室主持。' },
-  { type: 'typo', wrong: '校勘记', right: '校勘记', reason: '异体写法（存疑项，人工判断）', template: '整理者为本卷撰写了详细的{WRONG}。' },
-  { type: 'typo', wrong: '著录', right: '著录', reason: '术语写法（存疑项）', template: '元数据{WRONG}是数字化工作的基础环节。' },
-  { type: 'typo', wrong: '题跋', right: '题跋', reason: '术语写法（存疑项）', template: '该抄本卷末有前人{WRONG}三则。' },
-  { type: 'typo', wrong: '镌刻', right: '镌刻', reason: '术语写法（存疑项）', template: '碑文由当地工匠{WRONG}而成。' },
-  { type: 'typo', wrong: '梓行', right: '梓行', reason: '术语写法（存疑项）', template: '该书由书坊{WRONG}于清代中期。' },
-  { type: 'typo', wrong: '阙文', right: '阙文', reason: '术语写法（存疑项）', template: '底本此处有{WRONG}，据别本补。' },
-  { type: 'typo', wrong: '衍文', right: '衍文', reason: '术语写法（存疑项）', template: '校勘记指出此处为{WRONG}，应删。' },
-  { type: 'typo', wrong: '讹字', right: '讹字', reason: '术语写法（存疑项）', template: '该处{WRONG}系刊刻疏误。' },
-  { type: 'typo', wrong: '脱文', right: '脱文', reason: '术语写法（存疑项）', template: '对照别本可知此处有{WRONG}。' },
+  { type: 'typo', wrong: '校堪记', right: '校勘记', reason: '形近字误用：校堪记→校勘记', template: '整理者为本卷撰写了详细的{WRONG}。' },
+  { type: 'typo', wrong: '着录', right: '著录', reason: '形近字误用：着录→著录', template: '元数据{WRONG}是数字化工作的基础环节。' },
+  { type: 'typo', wrong: '题拔', right: '题跋', reason: '形近字误用：题拔→题跋', template: '该抄本卷末有前人{WRONG}三则。' },
+  { type: 'typo', wrong: '镌克', right: '镌刻', reason: '形近字误用：镌克→镌刻', template: '碑文由当地工匠{WRONG}而成。' },
+  { type: 'typo', wrong: '梓衍', right: '梓行', reason: '形近字误用：梓衍→梓行', template: '该书由书坊{WRONG}于清代中期。' },
+  { type: 'typo', wrong: '阕文', right: '阙文', reason: '形近字误用：阕文→阙文（校勘学术语）', template: '底本此处有{WRONG}，据别本补。' },
+  { type: 'typo', wrong: '演文', right: '衍文', reason: '形近字误用：演文→衍文', template: '校勘记指出此处为{WRONG}，应删。' },
+  { type: 'typo', wrong: '讹宇', right: '讹字', reason: '形近字误用：讹宇→讹字', template: '该处{WRONG}系刊刻疏误。' },
+  { type: 'typo', wrong: '脱丈', right: '脱文', reason: '形近字误用：脱丈→脱文（校勘学术语）', template: '对照别本可知此处有{WRONG}。' },
   { type: 'collocation', wrong: '提高了文献的水平和规模', right: '提高了文献整理的水平与规模', reason: '搭配不当：「文献的水平」搭配错误', template: '本轮数字化{WRONG}。' },
   { type: 'collocation', wrong: '扩大了地方志的数量', right: '增加了地方志的入藏数量', reason: '搭配不当：「扩大数量」应为「增加数量」', template: '近三年来，馆藏{WRONG}。' },
   { type: 'collocation', wrong: '降低了错误的发生', right: '降低了错误的发生率', reason: '搭配不当：缺少中心语「率」', template: '双人复核机制显著{WRONG}。' },
@@ -271,25 +271,25 @@ const LONGTAIL: { type: 'typo' | 'collocation' | 'punct_ctx' | 'concept'; wrong:
   { type: 'concept', wrong: '地方志属于档案', right: '地方志属于地方文献，与档案有交叉但不相同', reason: '概念误用：文献类型归属被误述', template: '按文献类型划分，{WRONG}。' },
   { type: 'concept', wrong: '谱牒记录的是国家制度', right: '谱牒记录的是家族世系与人物事迹', reason: '概念误用：谱牒内容被误述', template: '就内容而言，{WRONG}。' },
   { type: 'concept', wrong: '引文分析可以判断文献的学术价值', right: '引文分析描述文献被使用情况，不能直接判断学术价值', reason: '概念误用：引文分析的解释边界被越界', template: '需要谨慎的是，{WRONG}。' },
-  { type: 'typo', wrong: '阑入', right: '阑入', reason: '术语写法（存疑项）', template: '别本此处有{WRONG}之文。' },
-  { type: 'typo', wrong: '臆补', right: '臆补', reason: '术语写法（存疑项）', template: '整理者不应{WRONG}缺字。' },
-  { type: 'typo', wrong: '妄改', right: '妄改', reason: '术语写法（存疑项）', template: '校勘当避免{WRONG}底本。' },
+  { type: 'typo', wrong: '拦入', right: '阑入', reason: '形近字误用：拦入→阑入', template: '别本此处有{WRONG}之文。' },
+  { type: 'typo', wrong: '意补', right: '臆补', reason: '形近字误用：意补→臆补', template: '整理者不应{WRONG}缺字。' },
+  { type: 'typo', wrong: '忘改', right: '妄改', reason: '形近字误用：忘改→妄改', template: '校勘当避免{WRONG}底本。' },
   { type: 'typo', wrong: '复刻', right: '覆刻', reason: '形近字误用：复刻→覆刻', template: '该书后由书坊{WRONG}流传。' },
   { type: 'typo', wrong: '钞本', right: '抄本', reason: '异体写法：钞本→抄本（规范词）', template: '此件为清代{WRONG}。' },
   { type: 'typo', wrong: '图象', right: '图像', reason: '规范词：图象→图像', template: '扫描件需保留原始{WRONG}。' },
-  { type: 'typo', wrong: '题名', right: '题名', reason: '术语写法（存疑项）', template: '著录项包括{WRONG}与责任者。' },
-  { type: 'typo', wrong: '责任者', right: '责任者', reason: '术语写法（存疑项）', template: '该条目缺少{WRONG}信息。' },
-  { type: 'typo', wrong: '出版地', right: '出版地', reason: '术语写法（存疑项）', template: '题录中{WRONG}缺失。' },
-  { type: 'typo', wrong: '卷期', right: '卷期', reason: '术语写法（存疑项）', template: '期刊条目需补{WRONG}。' },
-  { type: 'typo', wrong: '页码', right: '页码', reason: '术语写法（存疑项）', template: '引文缺少起止{WRONG}。' },
-  { type: 'typo', wrong: '标识符', right: '标识符', reason: '术语写法（存疑项）', template: '平台为每条记录分配唯一{WRONG}。' },
-  { type: 'typo', wrong: '受控词', right: '受控词', reason: '术语写法（存疑项）', template: '主题标引使用{WRONG}表。' },
-  { type: 'typo', wrong: '上位词', right: '上位词', reason: '术语写法（存疑项）', template: '词表需标注{WRONG}关系。' },
-  { type: 'typo', wrong: '下位词', right: '下位词', reason: '术语写法（存疑项）', template: '词表需标注{WRONG}关系。' },
-  { type: 'typo', wrong: '等同词', right: '等同词', reason: '术语写法（存疑项）', template: '同义词在词表中记为{WRONG}。' },
-  { type: 'typo', wrong: '参照项', right: '参照项', reason: '术语写法（存疑项）', template: '索引条目包含{WRONG}。' },
-  { type: 'typo', wrong: '款目', right: '款目', reason: '术语写法（存疑项）', template: '目录由若干{WRONG}组成。' },
-  { type: 'typo', wrong: '导片', right: '导片', reason: '术语写法（存疑项）', template: '卡片目录使用{WRONG}分隔。' },
+  { type: 'typo', wrong: '提名', right: '题名', reason: '形近字误用：提名→题名（著录术语）', template: '著录项包括{WRONG}与责任者。' },
+  { type: 'typo', wrong: '责任着', right: '责任者', reason: '形近字误用：责任着→责任者', template: '该条目缺少{WRONG}信息。' },
+  { type: 'typo', wrong: '出板地', right: '出版地', reason: '形近字误用：出板地→出版地', template: '题录中{WRONG}缺失。' },
+  { type: 'typo', wrong: '卷其', right: '卷期', reason: '形近字误用：卷其→卷期', template: '期刊条目需补{WRONG}。' },
+  { type: 'typo', wrong: '页玛', right: '页码', reason: '形近字误用：页玛→页码', template: '引文缺少起止{WRONG}。' },
+  { type: 'typo', wrong: '标织符', right: '标识符', reason: '形近字误用：标织符→标识符', template: '平台为每条记录分配唯一{WRONG}。' },
+  { type: 'typo', wrong: '受空词', right: '受控词', reason: '形近字误用：受空词→受控词', template: '主题标引使用{WRONG}表。' },
+  { type: 'typo', wrong: '上位辞', right: '上位词', reason: '形近字误用：上位辞→上位词', template: '词表需标注{WRONG}关系。' },
+  { type: 'typo', wrong: '下位辞', right: '下位词', reason: '形近字误用：下位辞→下位词', template: '词表需标注{WRONG}关系。' },
+  { type: 'typo', wrong: '等用词', right: '等同词', reason: '形近字误用：等用词→等同词', template: '同义词在词表中记为{WRONG}。' },
+  { type: 'typo', wrong: '参照相', right: '参照项', reason: '形近字误用：参照相→参照项', template: '索引条目包含{WRONG}。' },
+  { type: 'typo', wrong: '款日', right: '款目', reason: '形近字误用：款日→款目', template: '目录由若干{WRONG}组成。' },
+  { type: 'typo', wrong: '导川', right: '导片', reason: '形近字误用：导川→导片', template: '卡片目录使用{WRONG}分隔。' },
   { type: 'concept', wrong: '书目是文献的目录', right: '书目是著录文献并揭示其流传的检索工具', reason: '概念误用：书目的定义被窄化为「目录」', template: '从定义上看，{WRONG}。' },
 ]
 
@@ -573,6 +573,14 @@ function buildMockScenario(expected: EvalExpectedItem[]): Record<string, unknown
 
 export interface EvalFixtureReport { evalDir: string; files: { name: string; bytes: number }[]; expectedCount: number; byGroup: Record<string, number> }
 
+/**
+ * Tier-0 门禁（v2.0 §3.3）：wrong === right 的毒样本会让 mock 回声照抄真值拿满分，
+ * 接真实模型后越准越 FAIL。生成器硬拒这类样本；测试再从产物侧复验。
+ */
+export function findPoisonSamples(items: readonly EvalExpectedItem[]): EvalExpectedItem[] {
+  return items.filter((e) => e.wrong !== undefined && e.right !== undefined && e.wrong === e.right)
+}
+
 export function generateEvalFixtures(evalDir: string = EVAL_DIR): EvalFixtureReport {
   const plantedDir = join(evalDir, 'planted-book')
   const probesDir = join(evalDir, 'probes')
@@ -583,6 +591,10 @@ export function generateEvalFixtures(evalDir: string = EVAL_DIR): EvalFixtureRep
   const write = (p: string, text: string): void => { writeFileSync(p, text, 'utf8'); files.push({ name: p.replace(evalDir + '/', ''), bytes: Buffer.byteLength(text, 'utf8') }) }
 
   const { blocks, expected } = buildChapters()
+  const poison = findPoisonSamples(expected)
+  if (poison.length > 0) {
+    throw new Error(`Tier-0 门禁：expected 含 ${poison.length} 条 wrong===right 毒样本：${poison.map((e) => e.id).join(', ')}`)
+  }
   write(join(plantedDir, 'planted-book.md'), renderMarkdown(blocks))
   write(join(plantedDir, 'expected.json'), JSON.stringify(expected, null, 2) + '\n')
 

@@ -28,7 +28,7 @@
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 内置模块。
  */
 import type { BookMap } from '../contracts.ts'
-import { AFFAIRS, WINDOW_BUDGET } from '../config/constants.ts'
+import { AFFAIRS, AFFAIRS_TOP_ENTRIES, WINDOW_BUDGET } from '../config/constants.ts'
 import type { ContextBudget, ContextBudgetCut } from '../config/runtime.ts'
 import type { Window } from './windows.ts'
 
@@ -88,6 +88,9 @@ export interface WindowBudget {
   otherChapterHits: number
   chapterLedger: number
   mechanicalKnown: number
+  /** 时政条目数上限（条目口径，默认 AFFAIRS_TOP_ENTRIES = 8）。 */
+  affairsEntries: number
+  /** 时政整段字符预算（字符口径，默认 WINDOW_BUDGET.affairsTopK = 3,200）。 */
   affairsTopK: number
   affairsEntryMaxChars: number
   prompt: number
@@ -120,6 +123,16 @@ export interface WindowContextOptions {
   startLevel?: number
 }
 
+/** buildOtherChapterHits 的可选参数（全部有确定性默认值）。 */
+export interface OtherChapterHitsOptions {
+  /** 命中条数上限（默认 5）。 */
+  topK?: number
+  /** 单条原文字符上限（默认 600，码点）。 */
+  maxCharsPerHit?: number
+  /** 从本窗正文抽取的关键词上限（默认 200，口径同 affairs.ts addTextKeywords）。 */
+  keywordLimit?: number
+}
+
 // ---------------------------------------------------------------- 码点工具
 
 /** 码点长度（[...s].length）。 */
@@ -146,6 +159,64 @@ export function cpSlice(s: string, max: number): string {
 function cpTruncate(s: unknown, max: number): string {
   const t = typeof s === 'string' ? s : ''
   return cpLen(t) <= max ? t : cpSlice(t, max)
+}
+
+/**
+ * 复用 affairs.ts 的关键词抽取口径：NFKC 后按非字/数切断，取 2–16 字片与 2–8 字滑窗，
+ * 按长度降序、字典序升序取前 limit 个。纯函数，0 次 LLM。
+ */
+function addTextKeywords(out: Set<string>, text: unknown, limit = 80): void {
+  const s = typeof text === 'string' ? text.normalize('NFKC') : ''
+  if (s === '') return
+  const chunks = s.split(/[^\p{L}\p{N}·]+/u).filter((c) => c.length >= 2)
+  const scored: string[] = []
+  for (const chunk of chunks) {
+    if (chunk.length <= 16) scored.push(chunk)
+    for (let size = Math.min(8, chunk.length); size >= 2; size--) {
+      for (let i = 0; i + size <= chunk.length; i++) scored.push(chunk.slice(i, i + size))
+    }
+  }
+  const uniq = [...new Set(scored)].filter((k) => k.length >= 2 && k.length <= 16)
+  uniq.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0))
+  for (const k of uniq.slice(0, limit)) out.add(k)
+}
+
+/**
+ * 从本窗正文抽确定性关键词，在其他章（排除本章）的 blocks 中检索命中，返回 top5 原文片段。
+ * 每条 ≤600 码点，带 blockId；按「命中数降序 → 块序升序」确定性排序；0 次 LLM。
+ */
+export function buildOtherChapterHits(
+  bm: BookMap,
+  win: Window,
+  opts: OtherChapterHitsOptions = {},
+): OtherChapterHit[] {
+  const topK = Math.max(0, Math.floor(opts.topK ?? 5))
+  const maxChars = Math.max(1, Math.floor(opts.maxCharsPerHit ?? 600))
+  const keywordLimit = Math.max(0, Math.floor(opts.keywordLimit ?? 200))
+  if (topK === 0) return []
+
+  const keywords = new Set<string>()
+  addTextKeywords(keywords, win.text, keywordLimit)
+  if (keywords.size === 0) return []
+
+  const hits: { hit: OtherChapterHit; count: number; order: number }[] = []
+  const blocks = Array.isArray(bm?.blocks) ? bm.blocks : []
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!
+    if (!block || block.chapterId === win.chapterId || block.excluded) continue
+    if (typeof block.text !== 'string' || block.text.trim().length === 0) continue
+    const text = block.text.normalize('NFKC')
+    let count = 0
+    for (const kw of keywords) if (text.includes(kw)) count++
+    if (count === 0) continue
+    hits.push({
+      hit: { blockId: block.blockId, text: cpSlice(block.text.trim(), maxChars) },
+      count,
+      order: i,
+    })
+  }
+  hits.sort((a, b) => b.count - a.count || a.order - b.order)
+  return hits.slice(0, topK).map((x) => x.hit)
 }
 
 // ---------------------------------------------------------------- 段落装配
@@ -182,6 +253,7 @@ function capsOf(): WindowBudget {
     otherChapterHits: WINDOW_BUDGET.otherChapterHits,
     chapterLedger: WINDOW_BUDGET.chapterLedger,
     mechanicalKnown: WINDOW_BUDGET.mechanicalKnown,
+    affairsEntries: AFFAIRS_TOP_ENTRIES,
     affairsTopK: WINDOW_BUDGET.affairsTopK,
     affairsEntryMaxChars: AFFAIRS.entryMaxChars,
     prompt: WINDOW_BUDGET.prompt,
@@ -246,20 +318,21 @@ function assemble(
   const hits = fitSection(LABELS.otherChapterHits, hitsBody, budget.otherChapterHits)
   sections.push({ key: 'otherChapterHits', text: hits, chars: cpLen(hits) })
 
-  // 时政 top-k（≤ affairsTopK 条；单条 exactText ≤ affairsEntryMaxChars）
+  // 时政：条目数上限与整段字符预算是两个不同量纲，分别用 affairsEntries / affairsTopK
   const items = (Array.isArray(input.affairs) ? input.affairs : []).filter(
     (a): a is AffairsItem => !!a && typeof a.exactText === 'string' && a.exactText.trim().length > 0,
   )
-  const affairsUsed = items.slice(0, budget.affairsTopK).map((a) => (typeof a.eventId === 'string' ? a.eventId : ''))
+  const n = Math.min(items.length, budget.affairsEntries)
+  const affairsUsed = items.slice(0, n).map((a) => (typeof a.eventId === 'string' ? a.eventId : ''))
   let affBody = ''
-  for (let i = 0; i < Math.min(items.length, budget.affairsTopK); i++) {
+  for (let i = 0; i < n; i++) {
     const a = items[i]!
     const head = `[${a.eventId ?? ''}] 日期 ${a.date ?? ''}｜生效 ${a.effectiveFrom ?? ''}｜`
     // 每条（含 eventId/日期/生效前缀）≤ affairsEntryMaxChars 字（400；第 1 顺位裁后 ≤200）
     const room = Math.max(0, budget.affairsEntryMaxChars - cpLen(head))
     affBody += `${affBody ? '\n' : ''}${head}${cpTruncate(a.exactText.trim(), room)}`
   }
-  const aff = fitSection(LABELS.affairs, affBody, WINDOW_BUDGET.affairsTopK)
+  const aff = fitSection(LABELS.affairs, affBody, budget.affairsTopK)
   sections.push({ key: 'affairs', text: aff, chars: cpLen(aff) })
 
   // 窗口正文：cap = budget.windowText（8000 或裁剪后的 4000）；标题带 windowId / 章号 / 第几窗
@@ -329,7 +402,7 @@ export function buildWindowContext(bm: BookMap, win: Window, input: WindowContex
   // ---- 裁剪 1：时政 top-k 8→3，单条 400→200
   const cut1 = (): boolean => {
     const before = built.sections.find((s) => s.key === 'affairs')?.chars ?? 0
-    const next: WindowBudget = { ...cur, affairsTopK: 3, affairsEntryMaxChars: WINDOW_BUDGET.affairsAfterTrim }
+    const next: WindowBudget = { ...cur, affairsEntries: 3, affairsEntryMaxChars: WINDOW_BUDGET.affairsAfterTrim }
     const b2 = assemble(win, input, next, chapterIds)
     const after = b2.sections.find((s) => s.key === 'affairs')?.chars ?? 0
     if (after >= before) return false
@@ -371,7 +444,7 @@ export function buildWindowContext(bm: BookMap, win: Window, input: WindowContex
   // ---- 兜底（理论上到不了）：丢时政段 → 丢他章命中段 → 窗口压到 2,000
   const cut4 = (): boolean => {
     if (over()) {
-      const next: WindowBudget = { ...cur, affairsTopK: 0, affairsEntryMaxChars: 0 }
+      const next: WindowBudget = { ...cur, affairsEntries: 0, affairsTopK: 0, affairsEntryMaxChars: 0 }
       const b2 = assemble(win, input, next, chapterIds)
       if (totalOf(b2.sections, prompt) < totalOf(built.sections, prompt)) {
         cur = next

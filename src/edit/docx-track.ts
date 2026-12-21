@@ -138,18 +138,30 @@ function hasAncestorLocal(els: El[], j: number, stop: number, locals: string[]):
 // ------------------------------------------------------------------ 段落 / 文本 run
 
 interface Seg { tIdx: number; rIdx: number; text: string; pStart: number; pEnd: number; protected: boolean; why: string }
-interface Para { start: number; end: number; text: string; segs: Seg[]; hasField: boolean; inTextbox: boolean; hasDeletion: boolean }
+interface Para {
+  start: number
+  end: number
+  text: string
+  segs: Seg[]
+  hasField: boolean
+  hasFldChar: boolean
+  inTextbox: boolean
+  hasDeletion: boolean
+  hasFormula: boolean
+}
 
 /** 已有修订容器 / 域代码容器：落在其中的文本**不得再写**（会产出嵌套 w:ins / w:del）。 */
-const PROTECTED_ANCESTORS = ['ins', 'del', 'moveFrom', 'moveTo', 'fldSimple']
+const PROTECTED_ANCESTORS = ['ins', 'del', 'moveFrom', 'moveTo', 'fldSimple', 'oMath', 'oMathPara']
 
 /**
  * 文档序的 w:p（深度优先，含表内与文本框内的 w:p —— 与 src/doc/docx.ts 的 docxParagraph 口径一致）。
  *
  * 文本口径不变（w:t 拼接），但每个 seg 记 `protected`：
- *   · 祖先链上有 w:ins / w:del / w:moveFrom / w:moveTo / w:fldSimple → 已有修订区 / 域代码容器；
- *   · 段落内出现 w:instrText / w:fldChar（复杂域）→ 整段 `hasField`（与 docx.ts 的 excluded:'field' 同口径）。
- * 方案 §8「写回约束」：文本框 / 域代码 / 已有修订区**默认跳过并列入「未处理区」清单**。
+ *   · 祖先链上有 w:ins / w:del / w:moveFrom / w:moveTo / w:fldSimple / m:oMath / m:oMathPara
+ *     → 已有修订区 / 域代码容器 / OMML 公式（公式整体隔离，绝不切分）；
+ *   · 段落内出现 w:instrText / w:fldChar（复杂域）→ `hasField`，具体受保护文本由嵌套栈判定；
+ *   · 段落内出现 m:oMath / m:oMathPara → `hasFormula`，整段跳过并列入未处理区。
+ * 方案 §8「写回约束」：文本框 / 公式 / 域代码 / 已有修订区**默认跳过并列入「未处理区」清单**。
  */
 function collectParagraphs(xml: string, els: El[]): Para[] {
   const out: Para[] = []
@@ -159,6 +171,8 @@ function collectParagraphs(xml: string, els: El[]): Para[] {
     const segs: Seg[] = []
     let text = ''
     let hasField = false
+    let hasFldChar = false
+    let hasFormula = false
     // 该 w:p 自身是否位于文本框内（祖先链含 w:txbxContent）。
     // 方案 §8「文本框默认跳过并列入未处理区」：文本框**内层段落**有自己的 w:t，
     // 「宿主段文本为空」这条判据挡不住它（rev-b4-recheck3 缺陷 2）——
@@ -173,26 +187,78 @@ function collectParagraphs(xml: string, els: El[]): Para[] {
       const t = els[j]!
       if (t.local === 'delText' || (t.local === 'del' && t.parent === i)) { hasDeletion = true; break }
     }
+    const fieldT = fieldCharProtectedTexts(xml, els, i)
     for (let j = i + 1; j < els.length && els[j]!.start < p.end; j++) {
       const t = els[j]!
       if (t.local === 'instrText' || t.local === 'fldChar') hasField = true
+      if (t.local === 'fldChar') hasFldChar = true
+      if (t.local === 'oMath' || t.local === 'oMathPara') hasFormula = true
       if (t.local !== 't' || t.parent < 0) continue
       const par = els[t.parent]!
       if (par.local !== 'r' || par.prefix !== t.prefix) continue
       if (hasAncestorLocal(els, j, i, ['txbxContent', 'p', 'tbl'])) continue
       const s = decodeXmlEntities(xml.slice(t.innerStart, t.innerEnd))
-      const isProtected = hasAncestorLocal(els, j, i, PROTECTED_ANCESTORS)
-      // 区分未处理原因：域代码（fldSimple）与已有修订区（ins / del / moveFrom / moveTo）
-      const why = !isProtected ? '' : hasAncestorLocal(els, j, i, ['fldSimple']) ? 'w:fldSimple' : 'w:ins / w:del / w:moveFrom / w:moveTo'
+      const isProtected = hasAncestorLocal(els, j, i, PROTECTED_ANCESTORS) || fieldT.has(j)
+      // OMML 公式内的 <m:t> 虽局部名也是 t，但外层是 <m:r>；若按普通 run 切分会拼出
+      // <m:r>...</w:r> 交叉嵌套，Word/WPS 报「文件已损坏」。公式整体列入未处理区。
+      const inFormula = hasAncestorLocal(els, j, i, ['oMath', 'oMathPara'])
+      // 区分未处理原因：OMML 公式 / 域代码（fldSimple、fldChar）/ 已有修订区
+      const why = inFormula ? 'OMML 公式（m:oMath / m:oMathPara）'
+        : fieldT.has(j) ? '复杂域（w:fldChar begin…end）'
+          : !isProtected ? ''
+            : hasAncestorLocal(els, j, i, ['fldSimple']) ? 'w:fldSimple'
+              : 'w:ins / w:del / w:moveFrom / w:moveTo'
       segs.push({ tIdx: j, rIdx: t.parent, text: s, pStart: text.length, pEnd: text.length + s.length, protected: isProtected, why })
       text += s
     }
-    out.push({ start: p.start, end: p.end, text, segs, hasField, inTextbox, hasDeletion })
+    out.push({ start: p.start, end: p.end, text, segs, hasField, hasFldChar, inTextbox, hasDeletion, hasFormula })
   }
   return out
 }
 
-// ------------------------------------------------------------------ 单条改动的切分
+/**
+ * 复杂域（w:fldChar）嵌套栈：域结果文本只有落在 begin…end 之间才算域内。
+ * 仅按段落出现 fldChar 就把整段列入未处理区会误伤 begin 前 / end 后的普通文字；
+ * 这里按 begin/end 维护深度，返回受保护的 w:t 索引；未闭合的 begin 保护到段尾。
+ */
+function fieldCharProtectedTexts(xml: string, els: El[], pIdx: number): Set<number> {
+  const p = els[pIdx]!
+  const protectedT = new Set<number>()
+  let depth = 0
+  for (let j = pIdx + 1; j < els.length && els[j]!.start < p.end; j++) {
+    const el = els[j]!
+    // 公式子树内的 w:t 由 hasFormula 整段保护；这里只处理复杂域，不能把公式里的局部 t 当域文本。
+    if (el.local === 'oMath' || el.local === 'oMathPara') {
+      const formulaEnd = el.end
+      for (; j < els.length && els[j]!.start < formulaEnd; j++) { /* 整棵公式子树跳过 */ }
+      j--
+      continue
+    }
+    if (el.local === 'fldChar') {
+      const raw = xml.slice(el.start, el.innerStart)
+      const m = /\bw:fldCharType\s*=\s*(['"])(.*?)\1/.exec(raw)
+      const type = m?.[2] ?? ''
+      if (type === 'begin') depth++
+      else if (type === 'end' && depth > 0) depth--
+      // separate 只划分指令/结果，不改变域深度。
+      continue
+    }
+    if (depth > 0 && el.local === 't' && el.parent >= 0) {
+      const par = els[el.parent]!
+      if (par.local === 'r' && par.prefix === el.prefix) protectedT.add(j)
+    }
+  }
+  return protectedT
+}
+
+/** 段落是否完全落在未处理域里（instrText 整段，或 fldChar 栈覆盖全部文本）。 */
+function fieldCoversParagraph(para: Para): boolean {
+  if (!para.hasField) return false
+  if (!para.hasFldChar) return para.segs.every(s => s.protected || s.text.length === 0)
+  // 复杂域：仅当所有非空文本段都在 begin…end 栈内（或未闭合 begin 到段尾）才整段跳过。
+  if (!para.segs.some(s => s.text.length > 0)) return true
+  return para.segs.every(s => s.text.length === 0 || s.why.includes('fldChar'))
+}
 
 interface Span { start: number; end: number; xml: string }
 interface Plan { spans: Span[]; runs: number[]; ins: number; del: number; error?: string }
@@ -239,6 +305,11 @@ function planChange(
     const firstT = els[first.seg.tIdx]!
     const lastT = els[last.seg.tIdx]!
     const rPrIdx = run.children.find(c => els[c]!.local === 'rPr')
+    // tEl() 固定生成 w:t，因此只能切分普通 w:r；m:r 等公式 run 必须整段保留，
+    // 否则会拼出交叉嵌套 <m:r>...</w:r>（炸弹7）。run 内出现 fldChar 同样不可切分。
+    if (run.prefix !== 'w' || run.children.some((c) => els[c]!.local === 'fldChar')) {
+      return fail('不可切分 run（OMML 公式 / 域字符）')
+    }
     const rPr = rPrIdx === undefined ? '' : xml.slice(els[rPrIdx]!.start, els[rPrIdx]!.end)
     if (gi === 0) firstRPr = rPr
     const openTag = xml.slice(run.start, run.innerStart)
@@ -411,13 +482,21 @@ export function exportTrackedDocx(input: {
           else defer()
           continue
         }
-        // 未处理区（方案 §8）：已有修订区 / 域代码 / 文本框里的文本不得再写（会产出嵌套 w:ins / w:del）。
+        // 未处理区（方案 §8）：已有修订区 / 域代码 / 公式 / 文本框里的文本不得再写。
+        // 含 OMML 公式的整段一律跳过（即使改动落在普通 w:t 上），杜绝公式内部交叉嵌套；
+        // 复杂域按 w:fldChar 嵌套栈逐段判定，begin 前 / end 后的普通文字仍可正常改。
         // 跳过并列入 unprocessed，账本不记。
         const protHit = para.segs.find((s) => s.protected && (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a))
-        if (para.hasField || protHit !== undefined) {
+        const fieldTouched = para.segs.some((s) => s.why.includes('fldChar') && (a === b ? s.pStart <= a && a <= s.pEnd : s.pStart < b && s.pEnd > a))
+        const fieldAll = fieldCoversParagraph(para)
+        if (para.hasFormula || fieldAll || fieldTouched || protHit !== undefined) {
           // **默认跳过不算失败**：只进 unprocessed 清单（调用方按未处理区披露、计入 skipped），不进 problems，
           // 否则一份含他人修订或域代码的原稿会让整批导出 ok:false。
-          const reason = para.hasField ? '域代码（w:instrText / w:fldChar）' : `已有修订区 / 域代码容器（${protHit!.why}）`
+          const reason = para.hasFormula ? 'OMML 公式（m:oMath / m:oMathPara）'
+            : fieldAll ? '域代码（w:instrText / w:fldChar）'
+              : protHit!.why.includes('fldSimple') ? '域代码（w:fldSimple）'
+                : protHit!.why.includes('fldChar') ? '复杂域（w:fldChar begin…end）'
+                  : protHit ? `已有修订区 / 域代码容器（${protHit.why}）` : '域代码（w:instrText / w:fldChar）'
           unprocessed.push({ index: w.i, blockId: c.blockId, reason })
           continue
         }
@@ -510,6 +589,8 @@ export function docxTextStats(xml: string): { paragraphs: number; chars: number 
     const e = els[j]!
     if (e.local === 'p') { paragraphs++; continue }
     if (e.local !== 't' || hasAncestorLocal(els, j, -1, ['txbxContent'])) continue
+    // OMML 公式里的 <m:t> 不是普通正文 run；字数统计与写回口径保持一致。
+    if (e.prefix === 'm' || hasAncestorLocal(els, j, -1, ['oMath', 'oMathPara'])) continue
     chars += decodeXmlEntities(xml.slice(e.innerStart, e.innerEnd)).length
   }
   return { paragraphs, chars }
