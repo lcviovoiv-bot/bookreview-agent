@@ -14,7 +14,8 @@
 - 炸弹#1：otherChapterHits 接线 + affairsTopK 量纲修复（AFFAIRS_TOP_ENTRIES=8 条目/字符预算解耦），0 LLM（task-51）；
 - 炸弹#7 Phase0 部分：OMML 公式整段隔离 + fldChar 嵌套栈保护，杜绝 `<m:r>...</w:r>` 畸形（task-52）；
 - Spec-as-Code 起步：`src/spec/out-layout.spec.ts` 产物契约 + ci `artifact-no-orphan` 断言、`src/spec/disclosures.spec.ts` 强必填 RequiredDisclosures + `tests/spec-contracts.test.ts`。
-Phase 1（引擎跃迁）/ Phase 2（生产闭环+国标合规）/ Phase 3（v2.1-STEM）待续。
+**Phase 1（v2.0-alpha）DONE（2026-12-21）**：五角色 ModelRouter + Prefix-First + 四路正交透镜 + 有界并发/空辩论短路；封堵 REPRODUCIBLE_RE 正则后门（只认程序证据）；index.sqlite 运行期激活 + 20,992 字 CJK 表 + Myers Diff；S6 去 60,000 硬截断（微摘要+四本台账+FTS）+ ±600 光环；程序证据闭环（D-056）。门禁：tsc 0、ci 12 项、907 测试全绿、eval ok（review-blocker-critical 40/40）。
+Phase 2（生产闭环+国标合规）/ Phase 3（v2.1-STEM）待续。
 
 ---
 

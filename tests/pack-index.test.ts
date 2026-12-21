@@ -17,10 +17,12 @@ import { sha256 } from '../src/util/hash.ts'
 import { buildPack } from '../src/tools/build-pack.ts'
 import { generateKeyPair, createTrust } from '../src/pack/trust.ts'
 import { verifyPack, PACK_MEMBERS, MEMBER_INDEX } from '../src/pack/verify.ts'
+import { loadPack, lookupEntry } from '../src/pack/load.ts'
 import {
   buildIndexSqlite, openIndexSqlite, ftsMatch, lookupIndex,
   pinyinInitial, strokeCount, entryAliases, INDEX_SCHEMA_VERSION,
 } from '../src/pack/index-sqlite.ts'
+import { CJK_BASE, CJK_COUNT, cjkPinyinInitial, cjkStrokeCount } from '../src/pack/cjk-tables.generated.ts'
 import type { PackEntry, TrustFile } from '../src/pack/types.ts'
 
 const KEY = generateKeyPair('idx-key')
@@ -53,6 +55,27 @@ test('index.sqlite：schema 版本 / 内置拼音/笔画映射 / 别名提取', 
   assert.deepEqual(entryAliases(ENTRIES[0]!), ['做', '做為'])
 })
 
+test('CJK 20,992 字静态表：全基本区拼音/笔画覆盖，常用字正确', () => {
+  assert.equal(CJK_BASE, 0x4e00)
+  assert.equal(CJK_COUNT, 20992)
+  // 边界与常见字（含异体字）
+  assert.equal(cjkPinyinInitial('一'), 'y')
+  assert.equal(cjkPinyinInitial('做'), 'z')
+  assert.equal(cjkPinyinInitial('為'), 'w')
+  assert.equal(cjkPinyinInitial('装'), 'z')
+  assert.equal(cjkStrokeCount('一'), '1')
+  assert.equal(cjkStrokeCount('做'), '11')
+  assert.equal(cjkStrokeCount('安'), '6')
+  assert.equal(cjkStrokeCount('𠀀'), '') // 扩展 B 区不在覆盖范围内
+  // 全量覆盖：20,992 字每个都有首字母和笔画
+  let covered = 0
+  for (let cp = CJK_BASE; cp < CJK_BASE + CJK_COUNT; cp++) {
+    const ch = String.fromCodePoint(cp)
+    if (cjkPinyinInitial(ch) !== '' && cjkStrokeCount(ch) !== '') covered++
+  }
+  assert.equal(covered, CJK_COUNT)
+})
+
 test('index.sqlite：表结构齐全 + FTS5 / 拼音 / 笔画 / 别名可查', () => {
   const bytes = buildIndexSqlite(ENTRIES)
   const db = openIndexSqlite(bytes)
@@ -67,14 +90,29 @@ test('index.sqlite：表结构齐全 + FTS5 / 拼音 / 笔画 / 别名可查', (
     assert.deepEqual(ftsMatch(db, '北京市'), ['M-K1:e3'])
     // 拼音 / 笔画 / 别名候选（精确等值）
     assert.deepEqual(lookupIndex(db, 'pinyin', 'zw'), ['M-K1:e2'])
-    assert.deepEqual(lookupIndex(db, 'pinyin', 'a?'), ['M-K1:e1'])
-    assert.deepEqual(lookupIndex(db, 'stroke', '6?'), ['M-K1:e1'])
+    assert.deepEqual(lookupIndex(db, 'pinyin', 'bz'), ['M-K1:e1'])
+    assert.deepEqual(lookupIndex(db, 'stroke', '612'), ['M-K1:e1'])
     assert.deepEqual(lookupIndex(db, 'alias', '做為'), ['M-K1:e2'])
     assert.deepEqual(lookupIndex(db, 'alias', '京城'), ['M-K1:e3'])
     // 行按 entryId 升序
     assert.deepEqual(db.prepare('SELECT entryId FROM entries ORDER BY entryId').all().map((r) => r['entryId']), ['M-K1:e1', 'M-K1:e2', 'M-K1:e3'])
   } finally {
     db.close()
+  }
+})
+
+test('loadPack：持有只读 index 句柄，lookupEntry 走 FTS / 拼音 / 笔画 / 别名 / 字面', async () => {
+  const r = await build()
+  const pack = loadPack(r.file, TRUST)
+  try {
+    assert.ok(pack.index, 'loadPack must keep a read-only DatabaseSync handle')
+    assert.deepEqual(lookupEntry(pack, '做为').map((e) => e.entryId), ['M-K1:e2'])
+    assert.deepEqual(lookupEntry(pack, 'zw').map((e) => e.entryId), ['M-K1:e2'])
+    assert.deepEqual(lookupEntry(pack, '京').map((e) => e.entryId), ['M-K1:e3'])
+    assert.deepEqual(lookupEntry(pack, '做為').map((e) => e.entryId), ['M-K1:e2'])
+    assert.deepEqual(lookupEntry(pack, '612').map((e) => e.entryId), ['M-K1:e1'])
+  } finally {
+    pack.index?.close()
   }
 })
 
@@ -102,11 +140,21 @@ test('buildPack：5 成员 + manifest.sha 绑定 index.sqlite + 验签通过 + �
   } finally { db.close() }
 })
 
-test('buildPack 字节确定性：重跑两次 .bpkg sha256 完全一致', async () => {
+test('buildPack 字节确定性：同输入重跑两次 .bpkg sha256 完全一致（拼音表扩容后仍成立）', async () => {
   const a = await build(ENTRIES, join(tmp(), 'a.bpkg'))
   const b = await build(ENTRIES, join(tmp(), 'b.bpkg'))
   assert.equal(a.sha256, b.sha256)
   assert.deepEqual(readFileSync(a.file), readFileSync(b.file))
+  // 扩容表下「zw」稳定命中，且确定性字节不因读音查询漂移。
+  const packA = loadPack(a.file, TRUST)
+  const packB = loadPack(b.file, TRUST)
+  try {
+    assert.deepEqual(lookupEntry(packA, 'zw').map((e) => e.entryId), ['M-K1:e2'])
+    assert.deepEqual(lookupEntry(packB, 'zw').map((e) => e.entryId), ['M-K1:e2'])
+  } finally {
+    packA.index?.close()
+    packB.index?.close()
+  }
 })
 
 test('旧 4 成员包（无 index.sqlite）必须被拒；缺 / 篡改 index.sqlite 必须被拒', async () => {

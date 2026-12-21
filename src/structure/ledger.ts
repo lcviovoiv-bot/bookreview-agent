@@ -27,10 +27,29 @@ export type LedgerKind = 'mechanical' | 'interpretive'
 /** 台账条目的产生阶段：S2 首版 / S4 窗口追加 / S5 章级归并回写。 */
 export type LedgerStage = 'S2' | 'S4' | 'S5'
 
-/** 三本台账的名字。 */
+/** 旧三本台账的名字（默认行为与落盘兼容）。 */
 export type LedgerBook = 'terms' | 'claims' | 'crossRefs'
 
+/** v2.0 §3.4 四本强类型台账：实体/年表、表格数值、公式符号、承诺交叉引用。 */
+export type TypedLedgerBook = 'entityTimeline' | 'metricTable' | 'symbolFormula' | 'promiseXref'
+
+/** 三本旧台账 + 四本 v2.0 台账；v2.0 台账为显式 opt-in，不改变旧 createLedger() 行为。 */
+export type LedgerBookV2 = LedgerBook | TypedLedgerBook
+
+/** 默认仍是旧三本；调用方需要四本时用 `createLedgerV2()` / `LEDGER_BOOKS_V2`。 */
 export const LEDGER_BOOKS: readonly LedgerBook[] = ['terms', 'claims', 'crossRefs']
+
+/** v2.0 四本强类型台账名（EntityTimelineLedger / MetricTableLedger / SymbolFormulaLedger / PromiseXrefLedger）。 */
+export const TYPED_LEDGER_BOOKS: readonly TypedLedgerBook[] = ['entityTimeline', 'metricTable', 'symbolFormula', 'promiseXref']
+export const LEDGER_BOOKS_V2: readonly LedgerBookV2[] = [...LEDGER_BOOKS, ...TYPED_LEDGER_BOOKS]
+
+/** 四本 v2.0 台账的中文标签与语义，供章卡回写 / C2 摘要使用。 */
+export const TYPED_LEDGER_LABELS: Readonly<Record<TypedLedgerBook, string>> = {
+  entityTimeline: '实体年表（人名/机构全简称+年代身份链）',
+  metricTable: '表格数值（行列数值/合计与正文引用）',
+  symbolFormula: '公式符号（变量/量纲/跨章查重与未定义）',
+  promiseXref: '承诺交叉引用（详见第 X 章兑现核查）',
+}
 export const LEDGER_KINDS: readonly LedgerKind[] = ['mechanical', 'interpretive']
 export const LEDGER_STAGES: readonly LedgerStage[] = ['S2', 'S4', 'S5']
 /** 台账子目录名（<runDir>/ledger/）。 */
@@ -77,18 +96,34 @@ export interface LedgerStore {
   terms: LedgerEntry[]
   claims: LedgerEntry[]
   crossRefs: LedgerEntry[]
+  /** v2.0 四本强类型台账（显式 opt-in；旧调用方不传仍按三本处理）。 */
+  entityTimeline?: LedgerEntry[]
+  metricTable?: LedgerEntry[]
+  symbolFormula?: LedgerEntry[]
+  promiseXref?: LedgerEntry[]
+}
+
+/** 带四本 v2.0 强类型台账的存储（供需要四本的调用方使用）。 */
+export interface LedgerStoreV2 extends LedgerStore {
+  entityTimeline: LedgerEntry[]
+  metricTable: LedgerEntry[]
+  symbolFormula: LedgerEntry[]
+  promiseXref: LedgerEntry[]
 }
 
 /** 追加输入：stage 由 appendEntries 的 stage 参数统一盖章（条目自带 stage 被忽略）。 */
 export type LedgerEntryInput = Omit<LedgerEntry, 'stage'> & { stage?: LedgerStage }
+/** 旧三本输入（保持既有调用方类型不变）。 */
 export type LedgerInput = Partial<{ [K in LedgerBook]: LedgerEntryInput[] }>
+/** v2.0 七本输入（旧三本 + 四本强类型）。 */
+export type LedgerInputV2 = Partial<{ [K in LedgerBookV2]: LedgerEntryInput[] }>
 
 export interface AppendResult {
-  /** 本次真正新增的条目数（三本合计）。 */
+  /** 本次真正新增的条目数（涉及的本合计）。 */
   added: number
   /** 因 claimId 已存在（或同批重复）而跳过的条目数。 */
   skipped: number
-  byBook: Record<LedgerBook, number>
+  byBook: Partial<Record<LedgerBookV2, number>>
 }
 
 /** 跨章机械比对的一处锚点。text 为 bm 中该区间的实际原文。 */
@@ -108,8 +143,8 @@ export interface CrossChapterMismatch {
   b: MismatchAnchor
   /** 取自台账条目的 kind：mechanical / interpretive（两组分开比对，不混组）。 */
   kind: LedgerKind
-  /** 来自哪本台账。 */
-  book: LedgerBook
+  /** 来自哪本台账（旧三本或 v2.0 四本）。 */
+  book: LedgerBookV2
 }
 
 export interface LedgerCompleteness {
@@ -117,10 +152,35 @@ export interface LedgerCompleteness {
   complete: number
   /** complete / total；total === 0 时记 1（空台账视为 100% 齐备）。 */
   rate: number
-  problems: { book: LedgerBook; index: number; claimId: string; missing: string[] }[]
+  problems: { book: LedgerBookV2; index: number; claimId: string; missing: string[] }[]
+}
+
+/** 四本强类型台账的字段齐备性报告（C2 / 章卡回写用）。 */
+export interface TypedLedgerCompleteness {
+  books: Record<TypedLedgerBook, { total: number; complete: number; rate: number }>
+  total: number
+  complete: number
+  rate: number
+  problems: LedgerCompleteness['problems']
+}
+
+/** 章卡回写载荷：v2.0 §3.4 四本台账异常簇（由调用方在章卡生成处合入）。 */
+export interface TypedLedgerCardExcerpt {
+  book: TypedLedgerBook
+  label: string
+  chapterId: string
+  entries: LedgerEntry[]
+  completenessRate: number
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** 本 ledger 实际启用的本（旧三本；有四本字段时含 v2.0 四本）。 */
+export function ledgerBooksOf(ledger: LedgerStore | null | undefined): readonly LedgerBookV2[] {
+  if (!ledger || typeof ledger !== 'object') return LEDGER_BOOKS
+  const has = (k: TypedLedgerBook): boolean => Array.isArray((ledger as Partial<LedgerStoreV2>)[k])
+  return [...LEDGER_BOOKS, ...TYPED_LEDGER_BOOKS.filter(has)]
+}
 
 function nonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0
@@ -223,13 +283,13 @@ export function missingLedgerFields(e: Partial<LedgerEntry> | null | undefined):
   return miss
 }
 
-/** 三本台账的字段齐备率（B1 验收：字段齐备率 100%）。 */
+/** 台账齐备率（字段齐备率 100%）；自动覆盖 ledger 实际启用的本（三本 / 七本）。 */
 export function ledgerCompleteness(ledger: LedgerStore): LedgerCompleteness {
   let total = 0
   let complete = 0
   const problems: LedgerCompleteness['problems'] = []
-  for (const book of LEDGER_BOOKS) {
-    const list = ledger?.[book] ?? []
+  for (const book of ledgerBooksOf(ledger)) {
+    const list = (ledger as Partial<LedgerStoreV2>)?.[book] ?? []
     for (let i = 0; i < list.length; i++) {
       total++
       const e = list[i] as LedgerEntry
@@ -241,40 +301,125 @@ export function ledgerCompleteness(ledger: LedgerStore): LedgerCompleteness {
   return { total, complete, rate: total === 0 ? 1 : complete / total, problems }
 }
 
+/** v2.0 四本强类型台账单独的齐备率（未启用的本按空=100%）。 */
+export function typedLedgerCompleteness(ledger: LedgerStore | null | undefined): TypedLedgerCompleteness {
+  const books = {} as TypedLedgerCompleteness['books']
+  let total = 0
+  let complete = 0
+  const problems: LedgerCompleteness['problems'] = []
+  for (const book of TYPED_LEDGER_BOOKS) {
+    const list = Array.isArray((ledger as Partial<LedgerStoreV2> | null | undefined)?.[book]) ? (ledger as LedgerStoreV2)[book] : []
+    let bookTotal = 0
+    let bookComplete = 0
+    for (let i = 0; i < list.length; i++) {
+      bookTotal++
+      total++
+      const e = list[i] as LedgerEntry
+      const missing = missingLedgerFields(e)
+      if (missing.length === 0) {
+        bookComplete++
+        complete++
+      } else {
+        problems.push({ book, index: i, claimId: typeof e?.claimId === 'string' ? e.claimId : '', missing })
+      }
+    }
+    books[book] = { total: bookTotal, complete: bookComplete, rate: bookTotal === 0 ? 1 : bookComplete / bookTotal }
+  }
+  return { books, total, complete, rate: total === 0 ? 1 : complete / total, problems }
+}
+
+/**
+ * 四本台账按章摘录（供章卡回写 / S6 C2 异常簇；确定性，不修改 ledger）。
+ * 只取指定 chapterId 的条目（无 chapterId 的裸文本条目也归入该章，便于 LLM 首版回写）。
+ */
+export function typedLedgerCardExcerpt(
+  ledger: LedgerStore | null | undefined,
+  chapterId: string,
+  opts: { maxEntriesPerBook?: number } = {},
+): TypedLedgerCardExcerpt[] {
+  const cap = Math.max(0, Math.floor(opts.maxEntriesPerBook ?? 20))
+  if (cap === 0 || !ledger) return []
+  const completeness = typedLedgerCompleteness(ledger)
+  const out: TypedLedgerCardExcerpt[] = []
+  for (const book of TYPED_LEDGER_BOOKS) {
+    const list = (ledger as Partial<LedgerStoreV2> | null | undefined)?.[book]
+    if (!Array.isArray(list)) continue
+    const entries = list
+      .filter((e) => !!e && typeof e === 'object' && (!e.chapterId || e.chapterId === chapterId))
+      .slice(0, cap)
+      .map(orderLedgerEntry)
+    out.push({ book, label: TYPED_LEDGER_LABELS[book], chapterId, entries, completenessRate: completeness.books[book].rate })
+  }
+  return out
+}
+
+/** 把四本台账摘录格式化成章卡可追加的只读文本（run-review 章卡生成处由 lead 接线）。 */
+export function typedLedgerCardText(
+  ledger: LedgerStore | null | undefined,
+  chapterId: string,
+  opts: { maxEntriesPerBook?: number } = {},
+): string {
+  const excerpts = typedLedgerCardExcerpt(ledger, chapterId, opts)
+  if (excerpts.length === 0) return ''
+  const lines: string[] = ['## 四本强类型台账（只读，回写章卡用）']
+  for (const x of excerpts) {
+    lines.push(`### ${x.book}｜${x.label}（${x.entries.length} 条，齐备率 ${Math.round(x.completenessRate * 100)}%）`)
+    for (const e of x.entries) {
+      const at = e.blockId ? ` @${e.blockId}${e.charStart !== undefined ? `:${e.charStart}-${e.charEnd ?? ''}` : ''}` : ''
+      lines.push(`- [${e.claimId}] ${e.kind}/${e.stage} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${e.note ? `（${e.note}）` : ''}${at}`)
+    }
+  }
+  return lines.join('\n')
+}
+
 // ------------------------------------------------------------------ create / clone / append / merge
 
-/** 空台账（三本各一个独立空数组）。 */
+/** 空台账（默认三本各一个独立空数组，保持旧行为）。 */
 export function createLedger(): LedgerStore {
   return { terms: [], claims: [], crossRefs: [] }
 }
 
-/** 深拷贝台账（条目与 occurrences 都是新对象）。 */
+/** 空台账（v2.0：三本旧台账 + 四本强类型台账，七个独立空数组）。 */
+export function createLedgerV2(): LedgerStoreV2 {
+  const out = createLedger() as LedgerStoreV2
+  for (const book of TYPED_LEDGER_BOOKS) out[book] = []
+  return out
+}
+
+/** 深拷贝台账（条目与 occurrences 都是新对象；ledger 实际含哪些本就拷贝哪些本）。 */
 export function cloneLedger(ledger: LedgerStore): LedgerStore {
-  const out = createLedger()
-  for (const book of LEDGER_BOOKS) out[book] = (ledger?.[book] ?? []).map(orderLedgerEntry)
+  const out = ledgerBooksOf(ledger).includes('entityTimeline') ? (createLedgerV2() as LedgerStore) : createLedger()
+  for (const book of ledgerBooksOf(ledger)) {
+    const list = (ledger as Partial<LedgerStoreV2>)?.[book] ?? []
+    ;(out as Partial<LedgerStoreV2>)[book] = list.map(orderLedgerEntry)
+  }
   return out
 }
 
 /** 追加输入校验阶段收集的条目（含 chapterId 补齐后）。 */
-interface PreparedEntry { book: LedgerBook; cand: LedgerEntry }
+interface PreparedEntry { book: LedgerBookV2; cand: LedgerEntry }
 
 /**
- * 增量追加（原地修改 ledger）：把 incoming 的三本条目依 stage 追加进台账。
+ * 增量追加（原地修改 ledger）：把 incoming 的条目依 stage 追加进台账。
+ *  - 默认三本（terms/claims/crossRefs）保持旧行为；ledger 已达六/七本形状时，v2.0 四本也参与。
  *  - 每条目的 stage 统一盖为参数 stage（S2 / S4 / S5）——同一条目首次进入时是哪个阶段，就以哪个阶段为准。
  *  - 按 claimId 去重（每本内）：同 claimId 只保留首次；已存在则跳过（不改写原条目）。
- *  - **三本一起先校验、后写入**：任何一本任一条目缺字段 / 锚点区间非法 → 整批拒绝，
- *    抛 BrError('LEDGER_ENTRY_INVALID')，三本长度都不变（不脏写）。未知字段原样保留。
+ *  - **先校验、后写入**：任何一本任一条目缺字段 / 锚点区间非法 → 整批拒绝，
+ *    抛 BrError('LEDGER_ENTRY_INVALID')，所有本长度都不变（不脏写）。未知字段原样保留。
  *  - blockId 形如 `ch01.b001` 且未给 chapterId 时自动补 chapterId。
- * 返回 { added, skipped, byBook }；只要新增数的调用方用 appendEntries()。
+ * 返回 { added, skipped, byBook }（byBook 含被处理的本）；只要新增数的调用方用 appendEntries()。
  */
-export function appendEntriesDetailed(ledger: LedgerStore, stage: LedgerStage, incoming: LedgerInput | null | undefined): AppendResult {
+export function appendEntriesDetailed(ledger: LedgerStore, stage: LedgerStage, incoming: LedgerInput | LedgerInputV2 | null | undefined): AppendResult {
   if (!isStage(stage)) throw new BrError('LEDGER_STAGE_INVALID', `unknown ledger stage: ${String(stage)}`)
   if (!ledger || typeof ledger !== 'object') throw new BrError('LEDGER_INVALID', 'ledger must be a LedgerStore')
 
-  // 阶段 1：校验（三本全部通过才进入写入阶段）
+  const books = ledgerBooksOf(ledger)
+  const incomingV2 = incoming as LedgerInputV2 | null | undefined
+
+  // 阶段 1：校验（全部通过才进入写入阶段）
   const prepared: PreparedEntry[] = []
-  for (const book of LEDGER_BOOKS) {
-    const list = incoming?.[book]
+  for (const book of books) {
+    const list = incomingV2?.[book]
     if (list === undefined || list === null) continue
     if (!Array.isArray(list)) throw new BrError('LEDGER_INPUT_INVALID', `ledger input.${book} must be an array`)
     for (let i = 0; i < list.length; i++) {
@@ -299,51 +444,53 @@ export function appendEntriesDetailed(ledger: LedgerStore, stage: LedgerStage, i
   }
 
   // 阶段 2：统一写入（先按每本现有 claimId 建 seen 集，再逐条去重 push）
-  const byBook: Record<LedgerBook, number> = { terms: 0, claims: 0, crossRefs: 0 }
+  const byBook: Partial<Record<LedgerBookV2, number>> = { terms: 0, claims: 0, crossRefs: 0 }
+  const seenByBook = new Map<LedgerBookV2, Set<string>>()
+  for (const book of books) {
+    if (!Array.isArray((ledger as Partial<LedgerStoreV2>)[book])) (ledger as Partial<LedgerStoreV2>)[book] = []
+    if (!(book in byBook)) byBook[book] = 0
+    const seen = new Set<string>()
+    for (const e of (ledger as Partial<LedgerStoreV2>)[book] ?? []) if (typeof e?.claimId === 'string') seen.add(e.claimId)
+    seenByBook.set(book, seen)
+  }
   let skipped = 0
-  const seenByBook: Record<LedgerBook, Set<string>> = {
-    terms: new Set<string>(),
-    claims: new Set<string>(),
-    crossRefs: new Set<string>(),
-  }
-  for (const book of LEDGER_BOOKS) {
-    if (!Array.isArray(ledger[book])) ledger[book] = []
-    for (const e of ledger[book]) if (typeof e?.claimId === 'string') seenByBook[book].add(e.claimId)
-  }
   for (const { book, cand } of prepared) {
-    const seen = seenByBook[book]
+    const seen = seenByBook.get(book)!
     if (seen.has(cand.claimId)) {
       skipped++
       continue
     }
-    ledger[book].push(orderLedgerEntry(cand))
+    ;((ledger as Partial<LedgerStoreV2>)[book] as LedgerEntry[]).push(orderLedgerEntry(cand))
     seen.add(cand.claimId)
-    byBook[book]++
+    byBook[book] = (byBook[book] ?? 0) + 1
   }
-  const added = byBook.terms + byBook.claims + byBook.crossRefs
+  const added = books.reduce((a, book) => a + (byBook[book] ?? 0), 0)
   return { added, skipped, byBook }
 }
 
 /** 增量追加，返回新增条目数（同 claimId 只保留首次；原地修改 ledger）。 */
-export function appendEntries(ledger: LedgerStore, stage: LedgerStage, incoming: LedgerInput | null | undefined): number {
+export function appendEntries(ledger: LedgerStore, stage: LedgerStage, incoming: LedgerInput | LedgerInputV2 | null | undefined): number {
   return appendEntriesDetailed(ledger, stage, incoming).added
 }
 
 /**
- * 合并两本台账（纯函数，不改入参）：按 LEDGER_BOOKS 顺序、先 a 后 b，逐本按 claimId 去重，同 claimId 保留首次（a 的版本）。
+ * 合并两本台账（纯函数，不改入参）：按本序、先 a 后 b，逐本按 claimId 去重，同 claimId 保留首次（a 的版本）。
  */
 export function mergeLedger(a: LedgerStore, b: LedgerStore): LedgerStore {
-  const out = createLedger()
-  for (const book of LEDGER_BOOKS) {
+  const books = [...new Set([...ledgerBooksOf(a), ...ledgerBooksOf(b)])]
+  const out = (books.some((x) => TYPED_LEDGER_BOOKS.includes(x as TypedLedgerBook)) ? createLedgerV2() : createLedger()) as LedgerStore
+  for (const book of books) {
     const seen = new Set<string>()
+    const dst: LedgerEntry[] = []
     for (const src of [a, b]) {
-      for (const e of src?.[book] ?? []) {
+      for (const e of ((src as Partial<LedgerStoreV2> | null | undefined)?.[book] ?? [])) {
         if (!e || typeof e !== 'object') continue
         if (seen.has(e.claimId)) continue
         seen.add(e.claimId)
-        out[book].push(orderLedgerEntry(e))
+        dst.push(orderLedgerEntry(e))
       }
     }
+    ;(out as Partial<LedgerStoreV2>)[book] = dst
   }
   return out
 }
@@ -355,29 +502,27 @@ export function ledgerDirOf(dir: string): string {
   return basename(dir) === LEDGER_DIR_NAME ? dir : join(dir, LEDGER_DIR_NAME)
 }
 
-/** 三本台账的文件路径。 */
-export function ledgerFilePaths(dir: string): Record<LedgerBook, string> {
+/** 台账文件路径：默认三本；传 `mode:'v2'` 时含四本 v2.0 强类型台账。 */
+export function ledgerFilePaths(dir: string, mode: 'legacy' | 'v2' = 'legacy'): Partial<Record<LedgerBookV2, string>> {
   const d = ledgerDirOf(dir)
-  return {
-    terms: join(d, 'terms.json'),
-    claims: join(d, 'claims.json'),
-    crossRefs: join(d, 'crossRefs.json'),
-  }
+  const books: readonly LedgerBookV2[] = mode === 'v2' ? LEDGER_BOOKS_V2 : LEDGER_BOOKS
+  const paths: Partial<Record<LedgerBookV2, string>> = {}
+  for (const book of books) paths[book] = join(d, `${book}.json`)
+  return paths
 }
 
 /**
- * 写盘：<dir>/ledger/terms.json、claims.json、crossRefs.json（每份 = LedgerEntry[]，键序固定，2 空格缩进）。
- * 写前校验字段齐备性：任一条目缺字段抛 BrError('LEDGER_ENTRY_INVALID')（保证落盘台账字段齐备率 100%）。
- * 返回三份文件的绝对/相对路径（同入参）。确定性：同 ledger 两次 saveLedger 产物逐字节相同。
+ * 写盘：默认写三份旧台账（保持字节级兼容）；`mode:'v2'` 写旧三本 + 四本 v2.0 台账。
+ * 写前校验字段齐备性；落盘前按 claimId 去重（保留首次）；确定性同输入逐字节相同。
  */
-export function saveLedger(dir: string, ledger: LedgerStore): Record<LedgerBook, string> {
-  const paths = ledgerFilePaths(dir)
-  // 三本先全部校验，再落盘（坏条目不会造成"写了一半"的磁盘状态）；落盘前按 claimId 去重（保留首次），
-  // 与 loadLedger 的去重口径一致 → save → load 往返等价。
-  const ordered: Record<LedgerBook, LedgerEntry[]> = { terms: [], claims: [], crossRefs: [] }
-  for (const book of LEDGER_BOOKS) {
-    const list = ledger?.[book] ?? []
+export function saveLedger(dir: string, ledger: LedgerStore, mode: 'legacy' | 'v2' = 'legacy'): Partial<Record<LedgerBookV2, string>> {
+  const files = ledgerFilePaths(dir, mode)
+  const books = Object.keys(files) as LedgerBookV2[]
+  const ordered: Partial<Record<LedgerBookV2, LedgerEntry[]>> = {}
+  for (const book of books) {
+    const list = ((ledger as Partial<LedgerStoreV2> | null | undefined)?.[book] ?? []) as LedgerEntry[]
     const seen = new Set<string>()
+    const dst: LedgerEntry[] = []
     for (let i = 0; i < list.length; i++) {
       const e = list[i] as LedgerEntry
       const missing = missingLedgerFields(e)
@@ -386,11 +531,12 @@ export function saveLedger(dir: string, ledger: LedgerStore): Record<LedgerBook,
       }
       if (seen.has(e.claimId)) continue
       seen.add(e.claimId)
-      ordered[book].push(orderLedgerEntry(e))
+      dst.push(orderLedgerEntry(e))
     }
+    ordered[book] = dst
   }
-  for (const book of LEDGER_BOOKS) writeJson(paths[book], ordered[book])
-  return paths
+  for (const book of books) writeJson(files[book]!, ordered[book]!)
+  return files
 }
 
 function entriesOfFile(raw: unknown, path: string): unknown[] {
@@ -401,12 +547,13 @@ function entriesOfFile(raw: unknown, path: string): unknown[] {
   throw new BrError('LEDGER_CORRUPT', `ledger file shape invalid (expect LedgerEntry[]): ${path}`)
 }
 
-/** 读盘：三本台账缺文件 → 该本视为空数组；JSON 损坏 / 形状不对 / 条目缺字段 → BrError('LEDGER_CORRUPT')。按 claimId 去重（保留首次）。 */
-export function loadLedger(dir: string): LedgerStore {
-  const paths = ledgerFilePaths(dir)
-  const out = createLedger()
-  for (const book of LEDGER_BOOKS) {
-    const p = paths[book]
+/** 读盘：默认三本；`mode:'v2'` 额外读四本强类型台账。缺文件 → 该本为空数组；损坏/形状不对/条目缺字段 → BrError('LEDGER_CORRUPT')。 */
+export function loadLedger(dir: string, mode: 'legacy' | 'v2' = 'legacy'): LedgerStore {
+  const paths = ledgerFilePaths(dir, mode)
+  const books = Object.keys(paths) as LedgerBookV2[]
+  const out = mode === 'v2' ? (createLedgerV2() as LedgerStore) : createLedger()
+  for (const book of books) {
+    const p = paths[book]!
     if (!existsSync(p)) continue
     let raw: unknown
     try {
@@ -416,6 +563,7 @@ export function loadLedger(dir: string): LedgerStore {
     }
     const list = entriesOfFile(raw, p)
     const seen = new Set<string>()
+    const dst: LedgerEntry[] = []
     for (let i = 0; i < list.length; i++) {
       const e = list[i] as LedgerEntry
       const missing = missingLedgerFields(e)
@@ -424,8 +572,9 @@ export function loadLedger(dir: string): LedgerStore {
       }
       if (seen.has(e.claimId)) continue
       seen.add(e.claimId)
-      out[book].push(orderLedgerEntry(e))
+      dst.push(orderLedgerEntry(e))
     }
+    ;(out as Partial<LedgerStoreV2>)[book] = dst
   }
   return out
 }
@@ -436,13 +585,13 @@ export function loadLedger(dir: string): LedgerStore {
  * 在台账中按术语查找条目：与 `normalized`（缺省 text）或 `text` 经 cmpKey（NFKC + 空白折叠）比较相等即命中。
  * 顺序：terms → claims → crossRefs（传 book 可限定）；返回首条命中，无命中返回 undefined。
  */
-export function findTerm(ledger: LedgerStore, text: string, book?: LedgerBook): LedgerEntry | undefined {
+export function findTerm(ledger: LedgerStore, text: string, book?: LedgerBookV2): LedgerEntry | undefined {
   if (!ledger || typeof text !== 'string') return undefined
   const key = cmpKey(text)
   if (!key) return undefined
-  const books: readonly LedgerBook[] = book ? [book] : LEDGER_BOOKS
+  const books: readonly LedgerBookV2[] = book ? [book] : ledgerBooksOf(ledger)
   for (const b of books) {
-    for (const e of ledger[b] ?? []) {
+    for (const e of ((ledger as Partial<LedgerStoreV2>)[b] ?? [])) {
       if (!e || typeof e !== 'object') continue
       if (typeof e.normalized === 'string' && cmpKey(e.normalized) === key) return e
       if (typeof e.text === 'string' && cmpKey(e.text) === key) return e
@@ -506,8 +655,8 @@ export function crossChapterMismatches(ledger: LedgerStore, bm: BookMap): CrossC
 
   const out: CrossChapterMismatch[] = []
 
-  for (const book of LEDGER_BOOKS) {
-    const entries = ledger[book] ?? []
+  for (const book of ledgerBooksOf(ledger)) {
+    const entries = (ledger as Partial<LedgerStoreV2>)?.[book] ?? []
     const groups = new Map<string, Group>()
 
     for (const e of entries) {

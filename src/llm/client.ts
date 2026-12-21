@@ -34,6 +34,8 @@ import { logger } from '../util/logger.ts'
 import type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats } from './types.ts'
 import { CONTINUE_MAX, buildContinueMessages, spliceContinue } from './continue.ts'
 import { extractJson, repairJson } from './json-repair.ts'
+import { ModelRouter, normalizeModelRole } from './router.ts'
+import type { ModelRole, RoleConfig } from './router.ts'
 
 export type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats }
 
@@ -47,12 +49,32 @@ export interface ChatOpts {
   maxTokens?: number
   /** 可选：绝对 URL 或 / 开头路径（仍受主机白名单约束）；缺省 = {baseUrl}/chat/completions */
   url?: string
+  /** v2.0：显式模型覆盖（role 入口会自动设置；直接 chat 不传时行为不变）。 */
+  model?: string
+  /** v2.0：推理档位（role 入口会自动设置；直接 chat 不传时行为不变）。 */
+  effort?: string
 }
 
 export interface ChatJsonOpts {
   temperature?: number
   maxTokens?: number
   url?: string
+  /** v2.0：显式模型覆盖（role 入口会自动设置）。 */
+  model?: string
+  /** v2.0：推理档位（role 入口会自动设置）。 */
+  effort?: string
+}
+
+/** v2.0 Phase 1：按角色选择配置的可选入口；不传 role 时完全走 v1.7 行为。 */
+export interface ChatRoleOpts extends ChatOpts {
+  role?: ModelRole | string
+  /** 显式覆盖角色的温度（高于 router 配置）。 */
+  temperature?: number
+}
+
+export interface ChatJsonRoleOpts extends ChatJsonOpts {
+  role?: ModelRole | string
+  temperature?: number
 }
 
 function stripTrailingSlash(s: string): string {
@@ -154,6 +176,8 @@ export class LlmClient {
   private readonly retryDelayMs: number
   private readonly jsonReruns: number
   private readonly fetchImpl: typeof fetch
+  /** v2.0 Phase 1：五角色配置；默认全部指向构造时的同一 dsapi/model（单端点零障碍）。 */
+  readonly router: ModelRouter
 
   constructor(opts: LlmOptions) {
     if (!opts || typeof opts.baseUrl !== 'string' || opts.baseUrl.trim() === '') {
@@ -175,6 +199,14 @@ export class LlmClient {
     const f = opts.fetchImpl ?? globalThis.fetch
     if (typeof f !== 'function') throw new BrError('LLM_NO_FETCH', 'LlmClient: 当前运行时不提供 fetch，且未注入 fetchImpl')
     this.fetchImpl = f
+    this.router = new ModelRouter({ model: this.model })
+  }
+
+  /** 角色配置（默认同一 dsapi；逐角色 model/temperature/effort 可覆盖）。 */
+  roleConfig(role: ModelRole | string): RoleConfig {
+    const normalized = normalizeModelRole(role)
+    if (!normalized) throw new BrError('LLM_BAD_ROLE', `未知模型角色：${String(role)}`)
+    return this.router.config(normalized)
   }
 
   /** 构造时的配置（只读副本，供 doctor / 调用方检查）。 */
@@ -209,7 +241,7 @@ export class LlmClient {
     return this.guardUrl(u)
   }
 
-  /** 发起一次 HTTP 请求（带超时 + 计数）。不重试；重试逻辑在 requestChat。 */
+  /** 单次 HTTP 请求（带超时 + 计数）。不重试；重试逻辑在 requestChat。 */
   private async postOnce(url: URL, body: unknown): Promise<RawReply> {
     const ac = new AbortController()
     let timedOut = false
@@ -247,15 +279,16 @@ export class LlmClient {
    * 一次逻辑 chat 请求（含 HTTP 级重试与 json 模式 400 降级）。不含续写。
    * 返回的 calls = 本次逻辑请求实际发出的 HTTP 数（已含在 stats.calls 里）。
    */
-  private async requestChat(messages: ChatMessage[], opts: { temperature?: number; json: boolean; maxTokens?: number; url?: URL }): Promise<ChoiceResult & { calls: number }> {
+  private async requestChat(messages: ChatMessage[], opts: { temperature?: number; json: boolean; maxTokens?: number; url?: URL; model?: string; effort?: string }): Promise<ChoiceResult & { calls: number }> {
     // 凭证已失效：不再发 HTTP（省调用账、避免逐窗降级）
     if (this.authFailed) {
       throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效（此前收到 401 / 403），本次请求未发出')
     }
     const url = opts.url ?? this.chatUrl()
-    const body: Record<string, unknown> = { model: this.model, messages, stream: false }
+    const body: Record<string, unknown> = { model: opts.model ?? this.model, messages, stream: false }
     if (typeof opts.temperature === 'number') body.temperature = opts.temperature
     if (typeof opts.maxTokens === 'number') body.max_tokens = opts.maxTokens
+    if (typeof opts.effort === 'string' && opts.effort !== '') body.reasoning_effort = opts.effort
     if (opts.json && this.jsonModeSupported) body.response_format = { type: 'json_object' }
     let attempt = 0
     let calls = 0
@@ -331,7 +364,14 @@ export class LlmClient {
    let promptTokens: number | undefined
    let completionTokens: number | undefined
     for (;;) {
-      const r = await this.requestChat(msgs, { temperature: o.temperature, json: o.json === true, maxTokens: o.maxTokens, url })
+      const r = await this.requestChat(msgs, {
+        temperature: o.temperature,
+        json: o.json === true,
+        maxTokens: o.maxTokens,
+        url,
+        model: o.model,
+        effort: o.effort,
+      })
       calls += r.calls
       const before = accumulated
       accumulated = continued === 0 ? r.content : spliceContinue(accumulated, r.content)
@@ -382,7 +422,14 @@ export class LlmClient {
         ...messages,
         { role: 'user', content: '你上一次的输出无法解析为合法 JSON。请重新输出：只输出一个合法的 JSON 对象（或数组），不要输出 markdown 围栏，不要任何解释文字。' },
       ]
-      const result = await this.chat(attemptMessages, { temperature: o.temperature, json: true, maxTokens: o.maxTokens, url: o.url })
+      const result = await this.chat(attemptMessages, {
+        temperature: o.temperature,
+        json: true,
+        maxTokens: o.maxTokens,
+        url: o.url,
+        model: o.model,
+        effort: o.effort,
+      })
       // 续写已达上限仍 length → 输出可能被截断（半截 JSON）：只认严格 parse 通过的完整 JSON，
       // 绝不接受 repairJson 补出来的「半截对象」（rev-b0-01 #2b）
       // rev-b0-01b D-1：末轮 stop 但续写没带来新内容时 chat 已把 finishReason 保持 'length' 并置 truncated
@@ -411,6 +458,35 @@ export class LlmClient {
         ? `LLM 输出续写 ${CONTINUE_MAX} 次后仍被长度截断（输出不完整），重跑第 ${reruns}/${this.jsonReruns} 次`
         : `LLM 输出不是合法 JSON，重跑第 ${reruns}/${this.jsonReruns} 次`)
     }
+  }
+
+  /**
+   * v2.0 角色入口：按 ModelRouter 的角色配置（model/temperature/effort）发起 chat。
+   * 显式传入的 temperature 优先；未传 role 时退化为普通 chat（保持 v1.7 行为）。
+   */
+  async chatForRole(messages: ChatMessage[], o: ChatRoleOpts = {}): Promise<ChatResult> {
+    const role = normalizeModelRole(o.role)
+    if (!role) return this.chat(messages, o)
+    const cfg = this.roleConfig(role)
+    return this.chat(messages, {
+      ...o,
+      temperature: typeof o.temperature === 'number' ? o.temperature : cfg.temperature,
+      model: cfg.model,
+      effort: cfg.effort,
+    })
+  }
+
+  /** v2.0 角色入口：按角色配置发起 chatJson（解析/重跑/记账口径与 chatJson 完全相同）。 */
+  async chatJsonForRole<T = unknown>(messages: ChatMessage[], o: ChatJsonRoleOpts = {}): Promise<{ value: T; result: ChatResult }> {
+    const role = normalizeModelRole(o.role)
+    if (!role) return this.chatJson<T>(messages, o)
+    const cfg = this.roleConfig(role)
+    return this.chatJson<T>(messages, {
+      ...o,
+      temperature: typeof o.temperature === 'number' ? o.temperature : cfg.temperature,
+      model: cfg.model,
+      effort: cfg.effort,
+    })
   }
 }
 

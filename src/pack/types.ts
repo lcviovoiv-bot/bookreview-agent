@@ -80,12 +80,15 @@ export interface PackOrigin {
   note?: string
 }
 
+import type { DatabaseSync } from 'node:sqlite'
 /** loadPack 的返回。 */
 export interface LoadedPack {
   file: string
   manifest: PackManifest
   entries: PackEntry[]
   origins: PackOrigin[]
+  /** 只读索引句柄：验签通过后由 index.sqlite 字节打开，运行期检索不再暴力遍历 entries。 */
+  index?: DatabaseSync
   /** 是否已审签：M-K2N 需 signedOffBy + countersignedBy（不同人）+ signedOffAt + signedOffSha256 全部有效；非 M-K2N 验签通过即 true */
   signedOff: boolean
   packId: PackId

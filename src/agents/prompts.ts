@@ -74,6 +74,10 @@ export type PromptTaskAlias =
   | 'VERIFIER' | 'DEBATE' | 'COMPLETENESS' | 'PROOF' | 'PARSE_REF' | 'LEARN' | 'FORMAT_SPEC'
   | 'CHAPTER_CARD' | 'BOOK_CARD' | 'LEDGER' | 'MERGE'
 
+/** v2.0 四路正交透镜模板（不进 PROMPT_TASKS，保持 20 个规范任务契约）。 */
+export const VERIFIER_LENS_TASKS = ['verifier-lens1', 'verifier-lens2', 'verifier-lens3', 'verifier-lens4'] as const
+export type VerifierLensTask = (typeof VERIFIER_LENS_TASKS)[number]
+
 // ---------------------------------------------------------------- 任务键解析
 
 interface PromptSpec {
@@ -107,6 +111,10 @@ export function resolvePromptTask(task: string): PromptSpec {
   // 通道：'C1'..'C9'（大小写不敏感）/ 'channel_c3' / 'CHANNEL_C3' / 'c3'
   const m = /^(?:channel[_-]?)?c([1-9])$/i.exec(raw)
   if (m) return specOfChannel(`C${m[1]}` as ChannelTask)
+  // v2.0 透镜模板：走单独注册表，不进 PROMPT_TASKS
+  if ((VERIFIER_LENS_TASKS as readonly string[]).includes(lower)) {
+    return { key: lower, file: `lenses/${lower}.md`, task: 'VERIFIER' }
+  }
   throw new BrError('PROMPT_TASK_UNKNOWN', `unknown prompt task: ${JSON.stringify(raw)}`)
 }
 
@@ -193,6 +201,9 @@ function varString(v: string | number): string {
  *
  * - 返回文本的第一行恒为 `TASK: <NAME>`（模板首行；对通道任务追加注入 `{{channel}}` = 'C1'..'C9'）。
  * - 值 `undefined` 视为缺失；number 转字符串；字符串里的 `{{x}}` 不会再被解析。
+ *
+ * v2.0 Prefix-First：三段式拆分的入口是 `renderPromptSegments()`；本函数保持整串返回值不变，
+ * 以兼容 D-003「首行 TASK 分派」与全部既有调用点。
  */
 export function renderPrompt(task: PromptTask | PromptTaskAlias, vars: Record<string, string | number | undefined> = {}): string {
   const spec = resolvePromptTask(String(task))
@@ -212,7 +223,75 @@ export function renderPrompt(task: PromptTask | PromptTaskAlias, vars: Record<st
   if (missing.length > 0) {
     throw new BrError('PROMPT_VAR_MISSING', `prompt ${spec.key}: missing variable(s): ${missing.join(', ')}`)
   }
-  return rendered
+
+  return splitPromptSegments(rendered).full
+}
+
+/** Prefix-First 三段式消息（v2.0 §3.2）：稳定前缀 / 稳定上下文 / 本窗动态问题。 */
+export interface PromptSegments {
+  /** messages[0]（system）：TASK 契约行 + 角色/输出协议；跨窗口逐字节稳定。 */
+  system: string
+  /** messages[1]（user）：书稿稳定上下文（{{context}} 等大段内容）；同窗各路调用逐字节一致。 */
+  shared: string
+  /** messages[2]（user）：本窗动态问题/路号（pass/候选池等短指令）。 */
+  task: string
+  /** 三段拼接的等价整串（= renderPrompt 的返回值；首行 TASK 不变）。 */
+  full: string
+}
+
+/**
+ * 把渲染结果拆成 Prefix-First 三段。
+ *
+ * 拆法对模板结构的最小假设：模板首行 `TASK:` + 角色说明属固定前缀；`## 上下文` 到下一个 `## `
+ * 标题之间属稳定上下文；其余段落（含输出规则/schema）归前缀，以保证跨窗口稳定。
+ * 没有 `## 上下文` 段的模板把整篇归入 system，shared 为空。
+ */
+export function renderPromptSegments(task: PromptTask | PromptTaskAlias, vars: Record<string, string | number | undefined> = {}): PromptSegments {
+  const spec = resolvePromptTask(String(task))
+  const tpl = loadTemplate(spec)
+  const eff: Record<string, string | number | undefined> = { ...(vars ?? {}) }
+  if (spec.channel) eff.channel = spec.channel
+
+  const missing: string[] = []
+  const rendered = tpl.body.replace(VAR_RE, (whole, name: string) => {
+    const v = eff[name]
+    if (v === undefined || v === null) {
+      if (!missing.includes(name)) missing.push(name)
+      return whole
+    }
+    return varString(v)
+  })
+  if (missing.length > 0) {
+    throw new BrError('PROMPT_VAR_MISSING', `prompt ${spec.key}: missing variable(s): ${missing.join(', ')}`)
+  }
+
+  return splitPromptSegments(rendered)
+}
+
+/** 纯函数：整串提示词 → 三段；首行 TASK 始终落在 system 段（mock-dsapi 逐段扫描仍认）。 */
+export function splitPromptSegments(full: string): PromptSegments {
+  const body = String(full ?? '').replace(/\r\n?/g, '\n')
+  const lines = body.split('\n')
+  const first = lines[0] ?? ''
+  if (!/^TASK:/.test(first)) return { system: body, shared: '', task: '', full }
+  let contextStart = -1
+  let contextEnd = lines.length
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!
+    if (contextStart < 0 && /^##\s*上下文\s*$/.test(line)) { contextStart = i + 1; continue }
+    if (contextStart >= 0 && contextEnd === lines.length && /^##\s+/.test(line)) { contextEnd = i; break }
+  }
+  if (contextStart < 0) return { system: body, shared: '', task: '', full }
+  // 模板里 `## 上下文` 后可能紧跟 `## 任务` 等固定小节；跳过它们之间的空行/固定标题，
+  // 真正的稳定上下文从第一个非空且非 `## ` 标题的行开始，直到下一个非空 `## ` 标题结束。
+  while (contextStart < lines.length && (lines[contextStart]!.trim() === '' || /^##\s+/.test(lines[contextStart]!))) contextStart++
+  contextEnd = lines.length
+  for (let i = contextStart; i < lines.length; i++) {
+    if (/^##\s+/.test(lines[i]!)) { contextEnd = i; break }
+  }
+  const system = [...lines.slice(0, contextStart), ...lines.slice(contextEnd)].join('\n')
+  const shared = lines.slice(contextStart, contextEnd).join('\n')
+  return { system, shared, task: '', full }
 }
 
 /** 全部可渲染的任务键（11 个命名任务 + C1..C9）。 */

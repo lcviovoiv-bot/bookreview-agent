@@ -3,8 +3,10 @@
  * 别的模块只从这里 import：LlmClient / chatJson / extractJson / repairJson / 续写工具 / doctor / LlmOptions…
  */
 export { LlmClient, chatOnce, pickChoice, isResponseFormatError, isAuthError, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_MS } from './client.ts'
-export type { ChatOpts, ChatJsonOpts } from './client.ts'
+export type { ChatOpts, ChatJsonOpts, ChatRoleOpts, ChatJsonRoleOpts } from './client.ts'
 export type { LlmOptions, ChatMessage, ChatResult, ChatUsage, LlmStats } from './types.ts'
+export { ModelRouter, MODEL_ROLES, defaultModelRouter, normalizeModelRole } from './router.ts'
+export type { ModelRole, ModelEffort, RoleConfig, ModelRouterOptions } from './router.ts'
 export { extractJson, repairJson, parseJsonLoose, jsonCandidates, stripFences } from './json-repair.ts'
 export { CONTINUE_MAX, CONTINUE_TAIL_CHARS, CONTINUE_MIN_OVERLAP, CONTINUE_MEANINGFUL_MIN_LEN, tailOf, overlapLength, isMeaningfulOverlap, spliceContinue, buildContinueMessages } from './continue.ts'
 export { runDoctor, Doctor, detectSource, numberFromError } from './doctor.ts'

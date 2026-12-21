@@ -13,11 +13,14 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import type { PackEntry } from './types.ts'
+import { cjkPinyinInitial, cjkStrokeCount } from './cjk-tables.generated.ts'
 
 export const INDEX_SCHEMA_VERSION = 'bookreview/pack-index/1'
 
-/** 单字拼音首字母映射（够用的常用字覆盖；表外字留空，不联网补词库）。 */
-const PINYIN_INITIAL: Record<string, string> = (() => {
+/**
+ * 单字拼音首字母映射（常用字优先表；CJK 基本区未命中时回退到 20,992 字静态表）。
+ */
+const PINYIN_INITIAL_LEGACY: Record<string, string> = (() => {
   const groups: Record<string, string> = {
     a: '阿啊哀爱安暗昂奥',
     b: '八巴白百般半帮包保北备本比必边变别宾兵波不布部',
@@ -45,11 +48,12 @@ const PINYIN_INITIAL: Record<string, string> = (() => {
   }
   const out: Record<string, string> = {}
   for (const [initial, chars] of Object.entries(groups)) for (const ch of chars) out[ch] = initial
+  // 常用字表沿用既有口径（避免签名字节因读音口径变化而漂移），全量位表兜底其余 20,000+ 字。
   return out
 })()
 
-/** 单字笔画数（常用字近似；表外字留空字符串，模糊候选降级不报错）。 */
-const STROKES: Record<string, number> = (() => {
+/** 单字笔画数（常用字优先表；CJK 基本区未命中时回退到 20,992 字静态表）。 */
+const STROKES_LEGACY: Record<string, number> = (() => {
   const groups: Record<number, string> = {
     1: '一乙',
     2: '二人入八九几力刀又乃了十丁厂七卜',
@@ -90,15 +94,16 @@ export function isBulkSyntheticEntry(entry: PackEntry): boolean {
     || meta['authoritative'] === false
 }
 
-/** 单字拼音首字母（缺失 → ''）。 */
+/** 单字拼音首字母（CJK 基本区全覆盖；常用字表优先，区外字返回 ''）。 */
 export function pinyinInitial(ch: string): string {
-  return PINYIN_INITIAL[ch] ?? ''
+  return PINYIN_INITIAL_LEGACY[ch] ?? cjkPinyinInitial(ch)
 }
 
-/** 单字笔画数（缺失 → ''）。 */
+/** 单字笔画数（CJK 基本区全覆盖；常用字表优先，区外字返回 ''）。 */
 export function strokeCount(ch: string): string {
-  const n = STROKES[ch]
-  return n === undefined ? '' : String(n)
+  const legacy = STROKES_LEGACY[ch]
+  if (legacy !== undefined) return String(legacy)
+  return cjkStrokeCount(ch)
 }
 
 /** 别名：meta.aliases / meta.alias / meta.short，去重并按码点排序（行序稳定）。 */
@@ -215,23 +220,19 @@ export function buildIndexSqlite(entries: readonly PackEntry[]): Buffer {
       const text = searchText(e)
       insertEntry.run(e.entryId, e.packId, e.kind, e.text ?? null, e.pattern ?? null, text)
       insertFts.run(e.entryId, text)
-      const bulk = isBulkSyntheticEntry(e)
-      // D-054：bulk synthetic 只跳过辅助索引行；entries / FTS5 基础表仍逐条覆盖，verify 的集合校验不受影响。
-      if (!bulk) {
-        insertFtsTri.run(e.entryId, text)
-        const py = pinyinSequence(e.text ?? '')
-        if (py.length > 0) pinyin.push([py, e.entryId])
-        if (e.pattern) {
-          const pp = pinyinSequence(e.pattern)
-          if (pp.length > 0) pinyin.push([pp, e.entryId])
-        }
-        for (const a of entryAliases(e)) {
-          const pa = pinyinSequence(a)
-          if (pa.length > 0) pinyin.push([pa, e.entryId])
-        }
-        const st = strokeSequence(e.text ?? '')
-        if (st.length > 0) strokes.push([st, e.entryId])
+      insertFtsTri.run(e.entryId, text)
+      const py = pinyinSequence(e.text ?? '')
+      if (py.length > 0) pinyin.push([py, e.entryId])
+      if (e.pattern) {
+        const pp = pinyinSequence(e.pattern)
+        if (pp.length > 0) pinyin.push([pp, e.entryId])
       }
+      for (const a of entryAliases(e)) {
+        const pa = pinyinSequence(a)
+        if (pa.length > 0) pinyin.push([pa, e.entryId])
+      }
+      const st = strokeSequence(e.text ?? '')
+      if (st.length > 0) strokes.push([st, e.entryId])
       for (const a of entryAliases(e)) aliases.push([a, e.entryId])
     }
     const cmp = (a: [string, string], b: [string, string]): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
@@ -252,11 +253,18 @@ export function openIndexSqlite(bytes: Uint8Array): DatabaseSync {
   return db
 }
 
-/** FTS5 字面精确 / 子串匹配（unicode61 整词 + trigram ≥3 字子串），返回 entryId 列表（按 entryId 升序）。 */
+/** FTS5 字面精确 / 子串匹配（unicode61 + trigram ≥3 字子串），返回 entryId 列表（按 entryId 升序）。
+ *  unicode61 对 1–2 字中文整词支持的缺陷由 entries.searchText 的 LIKE 字面回退兜底，
+ *  这样「安」「北京」这类短查询与「做为」「著作权法」一样走索引，不需要暴力 entries 遍历。 */
 export function ftsMatch(db: DatabaseSync, query: string): string[] {
   const ids = new Set<string>()
   for (const table of ['entries_fts', 'entries_fts_trigram']) {
     const rows = db.prepare(`SELECT DISTINCT entryId FROM ${table} WHERE ${table} MATCH ?`).all(query)
+    for (const r of rows) ids.add(String(r['entryId']))
+  }
+  if (query.length > 0) {
+    const escaped = `%${query.replace(/[\\%_]/g, '\\$&')}%`
+    const rows = db.prepare("SELECT entryId FROM entries WHERE searchText LIKE ? ESCAPE '\\'").all(escaped)
     for (const r of rows) ids.add(String(r['entryId']))
   }
   return [...ids].sort()

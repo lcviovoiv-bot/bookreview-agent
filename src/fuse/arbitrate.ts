@@ -54,7 +54,7 @@ import type {
 import { SCHEMA_VERSION } from '../contracts.ts'
 import type { MechFinding } from '../mechanical/types.ts'
 import type { KbFinding } from '../mechanical/kb/types.ts'
-import { makeBookLocation, resolveQuote, verifyLocation } from '../structure/anchors.ts'
+import { blockById, makeBookLocation, resolveQuote, verifyLocation } from '../structure/anchors.ts'
 import { makeCommentId } from '../util/ids.ts'
 import { shortHash } from '../util/hash.ts'
 import { clusterByAnchor } from './cluster.ts'
@@ -748,24 +748,30 @@ function planLongtail(c: ModelCandidate): CommentDraft {
 }
 
 /**
- * 「≥1 路可复现证据」判定（§7.2 硬规则）：
- *  - 候选显式 `reproducibleEvidence === true`；或
- *  - evidence 的 claim/support 里带**可复核抓手**（规则 ID / 台账 ref / 页码 / 章节 / 引文原文 / ISBN / DOI / 具体字面）；或
- *  - 候选给了 `basis.ruleId` / `basis.ledgerRef` / `basis.secondAnchor`（程序可重查的依据）。
- * B3 层未逐条填 reproducibleEvidence，故此处给出确定性的兜底口径（同输入同结果）。
+ * 「≥1 路可复现证据」判定（§7.2 硬规则；封堵自由文本正则后门）：
+ *
+ * 只认**程序已验证**的依据，evidence[].claim/support 与自由文本一律不算：
+ *  - `basis.ruleId`：规则 / 词表 / 机械命中的稳定 id；
+ *  - `basis.ledgerRef`：台账条目引用；
+ *  - `basis.secondAnchor`：第二锚点必须在 BookMap 中经 `resolveQuote` 回定位成功。
+ *
+ * 候选自带的 `reproducibleEvidence === true` 只是模型声称，不能单独放行；
+ * 仅当它同时带有上述至少一种程序依据时才接受。上一版用自由文本正则扫
+ * evidence 自由文本，任何候选只要在 support 里写「原文 / 引文 / 见第 N 章」即可
+ * 击穿门槛（mock 回声拿满分、真模型越准越危险），已整体删除。
  */
-const REPRODUCIBLE_RE = /(?:^|[^A-Za-z0-9])(?:R-[A-Z0-9-]{2,}|C-[A-Z0-9-]{2,}|M-K\dN?|PROOF_BOOK)|第\s*\d+\s*[章节页条]|第\s*\d+\s*版|页\s*\d+|ISBN|DOI|原文|引文|逐字|见第/g
-
-function clusterHasReproducibleEvidence(models: readonly ModelCandidate[]): boolean {
+function clusterHasReproducibleEvidence(models: readonly ModelCandidate[], bm: BookMap): boolean {
   for (const c of models) {
-    if (c.reproducibleEvidence === true) return true
     const b = c.basis
-    if (b && (b.ruleId || b.ledgerRef || b.secondAnchor)) return true
-    for (const e of c.evidence ?? []) {
-      const t = `${e?.claim ?? ''} ${e?.support ?? ''}`
-      REPRODUCIBLE_RE.lastIndex = 0
-      if (REPRODUCIBLE_RE.test(t)) return true
+    const ruleId = typeof b?.ruleId === 'string' ? b.ruleId.trim() : ''
+    const ledgerRef = typeof b?.ledgerRef === 'string' ? b.ledgerRef.trim() : ''
+    if (ruleId.length > 0 || ledgerRef.length > 0) return true
+    const sa = b?.secondAnchor
+    if (sa && typeof sa.blockId === 'string' && typeof sa.exact === 'string' && sa.exact.length > 0) {
+      const block = blockById(bm, sa.blockId)
+      if (block && resolveQuote(block.text, sa.exact)) return true
     }
+    // 显式标志只是模型声称，不能单独制造可复现证据；程序依据已在上方返回。
   }
   return false
 }
@@ -778,7 +784,7 @@ interface ModelPlan extends CommentDraft {
 }
 
 /** 模型候选簇（同锚点）→ 裁决草稿；辩论 rejected → null（丢弃）。 */
-function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPlan | null {
+function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan, bm: BookMap): ModelPlan | null {
   if (models.length === 0) return null
 
   // —— 长尾候选：B 类 confirm（同簇多条取首条为主，合并 evidence）
@@ -810,7 +816,7 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
    *
    * D-042 只把「路数」改成只数独立路；这里把**证据**与**严重度**也一并只取独立路
    * （rev-b4-recheck3 缺陷 1）：merge 候选由 `candidateFromRaw` 从模型自由 JSON 生成，
-   * `evidence` 是自由文本——`REPRODUCIBLE_RE` 会把「原文」「见第 N 章」这类字样判为可复现证据，
+   * `evidence` 是自由文本——旧版自由文本正则会把「原文」「见第 N 章」这类字样判为可复现证据，
    * 而回定位闸门只保证 `quote` 逐字来自原文、**不校验 evidence**。若不排除，一次非独立归并
    * 可以同时提供 (a) 升级门槛的「证据」那一半、(b) 最终严重度（strongestClaim）——
    * 与 D-042 修掉的「凭空造出第三路」是同一类问题（换成了证据/严重度两半）。
@@ -820,7 +826,7 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan): ModelPl
   const independentModels = models.filter(c => !isRestatementLabel(pathLabel(c.path)))
   /** 判级用的候选集合：有独立路时只用独立路；纯再陈述簇（merge-only）退化为全部候选 */
   const judged = independentModels.length > 0 ? independentModels : models
-  const reproducible = clusterHasReproducibleEvidence(judged)
+  const reproducible = clusterHasReproducibleEvidence(judged, bm)
   const unadjudicated = models.some(c => c.debate === 'unadjudicated')
   const adviceOnly = models.every(c => c.suggestedTriage === 'hint' || c.suggestedSeverity === 'SUGGESTION')
   // 判级只认独立路的声称严重度（merge 的 CRITICAL 不能单独把 MAJOR 抬成 CRITICAL）
@@ -1149,7 +1155,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
       const plan = mergeG0Plans(g0s.map(u => planG0(u.g0!)))
       let bothModelPlan: ModelPlan | null = null
       if (models.length > 0) {
-        const md = planModelCluster(models, clAnchor)
+        const md = planModelCluster(models, clAnchor, bm)
         if (md) {
           bothModelPlan = md
           // origin both：严重度取两者更高；triage 取确定性档（G0 是 error 就保持 error，否则看模型）；
@@ -1181,7 +1187,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
 
     // 6.3 模型候选（长尾 / 语义 / 风格）
     if (models.length > 0) {
-      const md = planModelCluster(models, clAnchor)
+      const md = planModelCluster(models, clAnchor, bm)
       if (md) {
         const b = buildComment(md, bm, ctx.taken)
         if (!b) {

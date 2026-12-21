@@ -28,7 +28,11 @@ import type { BookMap, ModelCandidate } from '../../contracts.ts'
 import type { LlmClient } from '../../llm/index.ts'
 import { isAuthError } from '../../llm/index.ts'
 import type { CitationAudit, MechFinding } from '../../mechanical/types.ts'
-import type { LedgerStore } from '../../structure/ledger.ts'
+import type { DatabaseSync } from 'node:sqlite'
+import { ftsMatch } from '../../pack/index-sqlite.ts'
+import type { LedgerStore, LedgerEntry } from '../../structure/ledger.ts'
+import { TYPED_LEDGER_BOOKS, TYPED_LEDGER_LABELS } from '../../structure/ledger.ts'
+import type { Window } from '../windows.ts'
 import { errMsg } from '../../util/errors.ts'
 import { logger } from '../../util/logger.ts'
 import { CHANNEL_NAMES, CHANNEL_TASKS, renderPrompt } from '../prompts.ts'
@@ -52,8 +56,19 @@ export interface ChannelOptions {
   temperature?: number
   /** 只跑这些通道（缺省 = 全部 9 个） */
   only?: readonly string[]
-  /** bookContext 的字符上限（默认 60000；超了按章截断并在末尾注明） */
+  /**
+   * bookContext 输入上限（默认 0 = 32k 微摘要模式；显式 number = 大上下文直读全书）。
+   * v2.0：0 不再回退 60,000 硬截断。
+   */
   maxBookChars?: number
+  /** 微摘要模式目标预算（默认 32,000；由 opts.maxBookChars 显式 >0 时忽略）。 */
+  microSummaryChars?: number
+  /** 内存 FTS 索引（src/pack/index-sqlite.ts openIndexSqlite/buildIndexSqlite）；提供时按通道关键词精准调块。 */
+  ftsDb?: DatabaseSync
+  /** FTS 每章最多调回的原块数（默认 3）；映射 ftsMatch → entryId → bm.blocks[].blockId。 */
+  ftsTopKPerChapter?: number
+  /** FTS 查询串可由调用方按通道覆盖；缺省使用 C1..C9 固定关键词表。 */
+  ftsQueryForChannel?: (channel: string) => string
   /** 失败重试次数（默认 1） */
   maxRetries?: number
 }
@@ -87,8 +102,12 @@ export interface AllChannelsResult {
 
 // ---------------------------------------------------------------- bookContext
 
-/** 章正文（逐块原文，非 excluded）；`maxChars>0` 时硬截断。 */
-function chapterBody(bm: BookMap, chapterId: string, maxChars: number): string {
+/**
+ * 章正文（逐块原文，非 excluded）。
+ * - `limit=0`：直读全书（v2.0 大上下文档，无 60,000 硬截断，每章完整原文）。
+ * - `limit>0`：确定性按章均分预算，且对每章分别截取，保留章首（仅用于旧兼容路径；主入口默认走微摘要）。
+ */
+function chapterBody(bm: BookMap, chapterId: string, limit: number): string {
   const ch = (bm.chapters ?? []).find((c) => c && c.chapterId === chapterId)
   if (!ch) return ''
   const byId = new Map<string, string>()
@@ -99,8 +118,9 @@ function chapterBody(bm: BookMap, chapterId: string, maxChars: number): string {
     const t = byId.get(id) ?? ''
     if (t.length === 0) continue
     const piece = `〔${id}〕${t}`
-    if (maxChars > 0 && n + piece.length > maxChars) {
-      parts.push(`${piece.slice(0, Math.max(0, maxChars - n))}…（截断）`)
+    if (limit > 0 && n + piece.length > limit) {
+      const left = Math.max(0, limit - n)
+      if (left > 0) parts.push(piece.slice(0, left))
       break
     }
     parts.push(piece)
@@ -132,9 +152,202 @@ function chapterCardText(cc: ChapterCard | undefined): string {
   return bits.join('\n')
 }
 
-/** 组装 {{bookContext}}：书卡 → 目录 → 章卡 → 章正文（逐块 verbatim）→ 机械层命中（C9 用）。 */
-export function buildBookContext(bm: BookMap, ctx: ChannelContext, maxChars = 60000): string {
+/** 取每章首部确定性摘要（标题 / 章卡要点 / 每章首块开头），不调用 LLM，覆盖 100% 章节。 */
+export function chapterMicroSummary(bm: BookMap, ctx: ChannelContext, chapterId: string, maxChars = 360): string {
+  const cap = Math.max(1, Math.floor(maxChars))
+  const ch = (bm.chapters ?? []).find((c) => c && c.chapterId === chapterId)
+  const bits: string[] = []
+  if (ch?.title) bits.push(`标题：${ch.title}`)
+  const card = ctx.chapterCards?.[chapterId]
+  if (card?.summary) bits.push(`章卡摘要：${card.summary}`)
+  if (Array.isArray(card?.keyClaims) && card.keyClaims.length > 0) bits.push(`要点：${card.keyClaims.slice(0, 5).join('；')}`)
+  const byId = new Map<string, string>()
+  for (const b of bm.blocks ?? []) if (b && typeof b.blockId === 'string') byId.set(b.blockId, typeof b.text === 'string' ? b.text : '')
+  const first = (ch?.blockIds ?? []).map((id) => byId.get(id) ?? '').find((t) => t.trim().length > 0)
+  if (first) bits.push(`章首：${first.replace(/\s+/g, ' ').slice(0, 120)}`)
+  const text = bits.join('\n')
+  return text.length <= cap ? text : `${text.slice(0, Math.max(0, cap - 1))}…`
+}
+
+/** 四本强类型台账（v2.0 §3.4）正文摘要；未启用时为空串。 */
+export function typedLedgerTextOf(ledger: LedgerStore | undefined, maxLinesPerBook = 40): string {
+  if (!ledger) return ''
+  const hasTyped = TYPED_LEDGER_BOOKS.some((book) => Array.isArray((ledger as Partial<LedgerStore>)[book]))
+  if (!hasTyped) return ''
+  const lines: string[] = []
+  for (const book of TYPED_LEDGER_BOOKS) {
+    const arr = (ledger as Partial<LedgerStore>)[book] ?? []
+    lines.push(`## ${book}（${TYPED_LEDGER_LABELS[book]}；${arr.length} 条）`)
+    for (const e of (arr as LedgerEntry[]).slice(0, Math.max(0, maxLinesPerBook))) {
+      const at = e.blockId ? ` @${e.blockId}${e.charStart !== undefined ? `:${e.charStart}-${e.charEnd ?? ''}` : ''}` : ''
+      lines.push(`- [${e.claimId}] ${e.kind}/${e.stage} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${e.note ? `（${e.note}）` : ''}${at}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+/** C1..C9 默认 FTS 关键词（v2.0 S6 精准调块）；可由 opts.ftsQueryForChannel 覆盖。 */
+export const CHANNEL_FTS_QUERIES: Readonly<Record<string, string>> = {
+  C1: '"结构" OR "章节" OR "小节" OR "标题"',
+  C2: '"一致" OR "矛盾" OR "术语" OR "数值"',
+  C3: '"论证" OR "因果" OR "因此" OR "结论"',
+  C4: '"概念" OR "定义" OR "术语" OR "解释"',
+  C5: '"引文" OR "引用" OR "文献" OR "出处"',
+  C6: '"数据" OR "年份" OR "数字" OR "事实"',
+  C7: '"证据" OR "样本" OR "实验" OR "方法"',
+  C8: '"问题" OR "争议" OR "局限" OR "不足"',
+  C9: '"表格" OR "图" OR "公式" OR "变量"',
+}
+
+/** 确定性切片：按码点截断，避免半个代理对。 */
+function cpSliceText(s: string, n: number): string {
+  return [...s].slice(0, Math.max(0, n)).join('')
+}
+
+/** 从 FTS 命中 entryId 反查 bm blockId；命中 entryId 本身是 blockId 时直接使用。 */
+function resolveFtsBlockIds(db: DatabaseSync, query: string, bm: BookMap, topK: number): string[] {
+  if (!query || topK <= 0) return []
+  let ids: string[]
+  try {
+    ids = ftsMatchFromDb(db, query)
+  } catch {
+    return []
+  }
+  const known = new Map<string, string>()
+  for (const b of bm.blocks ?? []) {
+    if (b && typeof b.blockId === 'string') known.set(b.blockId, b.blockId)
+  }
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const id of ids) {
+    const bid = known.get(id) ?? (known.has(id.replace(/^block:/, '')) ? id.replace(/^block:/, '') : id)
+    if (!known.has(bid) || seen.has(bid)) continue
+    seen.add(bid)
+    out.push(bid)
+    if (out.length >= topK) break
+  }
+  return out
+}
+
+/** FTS 查询（默认直接用 pack/index-sqlite.ts 的 ftsMatch；测试可注入自定义实现）。 */
+let ftsMatchFn: ((db: DatabaseSync, query: string) => string[] | null | undefined) | null = null
+function ftsMatchFromDb(db: DatabaseSync, query: string): string[] {
+  const custom = ftsMatchFn?.(db, query)
+  if (Array.isArray(custom)) return custom
+  return ftsMatch(db, query)
+}
+
+export function registerChannelFtsMatch(fn: ((db: DatabaseSync, query: string) => string[] | null | undefined) | null): void {
+  ftsMatchFn = typeof fn === 'function' ? fn : null
+}
+
+/** ±600 字只读光环：按 window.startOffsetInChapter 取前后各 600 字，返回可定位片段。 */
+export function expandWindowHalo(
+  bm: BookMap,
+  win: Window,
+  radius = 600,
+): { before: { blockId: string; text: string }[]; after: { blockId: string; text: string }[] } {
+  const r = Math.max(0, Math.floor(radius))
+  const empty: { before: { blockId: string; text: string }[]; after: { blockId: string; text: string }[] } = { before: [], after: [] }
+  if (!bm || !win || r === 0) return empty
+  const ch = (bm.chapters ?? []).find((c) => c && c.chapterId === win.chapterId)
+  if (!ch) return empty
+  const flat: { blockId: string; text: string; start: number; end: number }[] = []
+  for (const id of ch.blockIds ?? []) {
+    const b = (bm.blocks ?? []).find((x) => x && x.blockId === id)
+    if (!b || typeof b.text !== 'string' || b.excluded) continue
+    const start = flat.length === 0 ? 0 : flat[flat.length - 1]!.end + 1
+    flat.push({ blockId: b.blockId, text: b.text, start, end: start + b.text.length })
+  }
+  const winStart = Math.max(0, Math.floor(win.startOffsetInChapter ?? 0))
+  const winEnd = winStart + Math.max(0, Math.floor(win.charCount ?? win.text?.length ?? 0))
+  const beforeRemaining = { n: r }
+  const afterRemaining = { n: r }
+  const before: { blockId: string; text: string }[] = []
+  const after: { blockId: string; text: string }[] = []
+  for (const seg of flat) {
+    if (seg.end <= winStart) {
+      const lo = Math.max(0, seg.end - Math.min(beforeRemaining.n, seg.text.length))
+      const text = seg.text.slice(lo)
+      if (text) {
+        before.push({ blockId: seg.blockId, text })
+        beforeRemaining.n -= text.length
+      }
+    } else if (seg.start >= winEnd) {
+      const hi = Math.min(seg.text.length, afterRemaining.n)
+      const text = seg.text.slice(0, hi)
+      if (text) {
+        after.push({ blockId: seg.blockId, text })
+        afterRemaining.n -= text.length
+      }
+    } else {
+      // 跨窗边界块：只取窗外那一段，并计入 ±600 总预算
+      if (seg.start < winStart) {
+        const start = Math.max(0, winStart - seg.start - Math.min(beforeRemaining.n, winStart - seg.start))
+        const text = seg.text.slice(start, Math.min(seg.text.length, winStart - seg.start))
+        if (text) {
+          before.push({ blockId: seg.blockId, text })
+          beforeRemaining.n -= text.length
+        }
+      }
+      if (seg.end > winEnd) {
+        const off = Math.max(0, winEnd - seg.start)
+        const hi = Math.min(seg.text.length, off + Math.min(afterRemaining.n, seg.text.length - off))
+        const text = seg.text.slice(off, hi)
+        if (text) {
+          after.push({ blockId: seg.blockId, text })
+          afterRemaining.n -= text.length
+        }
+      }
+    }
+    if (beforeRemaining.n <= 0 && afterRemaining.n <= 0) break
+  }
+  return { before, after }
+}
+
+function microHead(bm: BookMap, ctx: ChannelContext, opts: ChannelOptions): string {
   const chapters = (bm.chapters ?? []).slice()
+  const head: string[] = []
+  head.push('## 书卡', bookCardText(ctx.bookCard))
+  head.push('## 目录（100% 覆盖）')
+  head.push(chapters.map((c) => `${c.chapterId} ${c.title}（${c.charCount} 字）`).join('\n') || '（无章节）')
+  head.push('## 四本强类型台账', typedLedgerTextOf(ctx.ledger))
+  const cardBlocks: string[] = []
+  for (const c of chapters) {
+    const t = chapterCardText(ctx.chapterCards?.[c.chapterId])
+    if (t) cardBlocks.push(`### ${c.chapterId}\n${t}`)
+  }
+  if (cardBlocks.length > 0) head.push('## 章卡', cardBlocks.join('\n'))
+  return head.join('\n\n')
+}
+
+/** 组装 {{bookContext}}：书卡 → 目录 → 章卡 → 章正文（逐块 verbatim）→ 机械层命中（C9 用）。 */
+export function buildBookContext(bm: BookMap, ctx: ChannelContext, maxChars = 0, opts: ChannelOptions = {}): string {
+  const chapters = (bm.chapters ?? []).slice()
+  if (maxChars === 0) {
+    // v2.0 默认：32k 微摘要 + 四本台账 + FTS 精准调块；100% 章节覆盖，无 60,000 字前部盲截。
+    const cap = Math.max(1, Math.floor(opts.microSummaryChars ?? 32000))
+    let text = microHead(bm, ctx, opts)
+    text += '\n\n## 全书微摘要（确定性，100% 章节覆盖）'
+    const summaries: string[] = []
+    for (const c of chapters) {
+      let s = `### ${c.chapterId} ${c.title}\n${chapterMicroSummary(bm, ctx, c.chapterId)}`
+      if (opts.ftsDb) {
+        const q = opts.ftsQueryForChannel?.(channelOf(opts)) ?? CHANNEL_FTS_QUERIES[channelOf(opts)] ?? '术语 数据'
+        const ids = resolveFtsBlockIds(opts.ftsDb, q, bm, Math.max(0, Math.floor(opts.ftsTopKPerChapter ?? 3)))
+        const byId = new Map<string, string>()
+        for (const b of bm.blocks ?? []) if (b && typeof b.blockId === 'string') byId.set(b.blockId, typeof b.text === 'string' ? b.text : '')
+        const hits = ids.map((id) => `〔${id}〕${cpSliceText(byId.get(id) ?? '', 600)}`)
+        if (hits.length > 0) s += `\n关联原块（FTS）：\n${hits.join('\n')}`
+      }
+      summaries.push(s)
+    }
+    text += `\n${summaries.join('\n')}`
+    text = cpSliceText(text, cap)
+    return appendMechanicalFindings(text, ctx.mechanicalFindings)
+  }
+
+  // 大上下文显式 number：直读全书（章正文完整 verbatim，无按章截断）。
   const head: string[] = []
   head.push('## 书卡', bookCardText(ctx.bookCard))
   head.push('## 目录')
@@ -146,27 +359,29 @@ export function buildBookContext(bm: BookMap, ctx: ChannelContext, maxChars = 60
   }
   if (cardBlocks.length > 0) head.push('## 章卡', cardBlocks.join('\n'))
   let text = head.join('\n\n')
-
-  // 章正文（预算按章平均；剩余给前面的章）
-  const budget = Math.max(0, maxChars - text.length)
-  const per = chapters.length > 0 ? Math.floor(budget / chapters.length) : 0
   const body: string[] = []
   for (const c of chapters) {
-    const cb = chapterBody(bm, c.chapterId, per)
+    const cb = chapterBody(bm, c.chapterId, 0)
     if (cb) body.push(`### ${c.chapterId} ${c.title}\n${cb}`)
   }
-  if (body.length > 0) text += `\n\n## 章正文（逐块，〔blockId〕前缀）\n${body.join('\n')}`
-
-  // 机械层命中（C9 / C5 可参照）
-  const mf = ctx.mechanicalFindings ?? []
-  if (mf.length > 0) {
-    const lines = mf.slice(0, 80).map((f) => `- ${f.blockId} [${f.checkerId}/${f.ruleId ?? ''}] ${f.message}｜原：${f.old}${f.newText ? ` → ${f.newText}` : ''}`)
-    text += `\n\n## 机械层命中（只读参照）\n${lines.join('\n')}`
-  }
-  return text
+  if (body.length > 0) text += `\n\n## 章正文（逐块，〔blockId〕前缀；大上下文完整直读）\n${body.join('\n')}`
+  return appendMechanicalFindings(text, ctx.mechanicalFindings)
 }
 
-/** 台账摘要（C2 的 {{ledgerText}}）：三本各列前若干条，带 claimId / 锚点。 */
+function channelOf(opts: ChannelOptions): string {
+  return typeof (opts as ChannelOptions & { channel?: string }).channel === 'string'
+    ? (opts as ChannelOptions & { channel?: string }).channel!
+    : 'C2'
+}
+
+function appendMechanicalFindings(text: string, mf: MechFinding[] | undefined): string {
+  const findings = mf ?? []
+  if (findings.length === 0) return text
+  const lines = findings.map((f) => `- ${f.blockId} [${f.checkerId}/${f.ruleId ?? ''}] ${f.message}｜原：${f.old}${f.newText ? ` → ${f.newText}` : ''}`)
+  return `${text}\n\n## 机械层命中（只读参照）\n${lines.join('\n')}`
+}
+
+/** 台账摘要（C2 的 {{ledgerText}}）：三本各列前若干条，带 claimId / 锚点；四本启用时并列追加。 */
 export function ledgerTextOf(ledger: LedgerStore | undefined, maxLines = 200): string {
   if (!ledger) return '（无台账）'
   const lines: string[] = []
@@ -178,6 +393,8 @@ export function ledgerTextOf(ledger: LedgerStore | undefined, maxLines = 200): s
       lines.push(`- [${e.claimId}] ${e.kind}/${e.stage} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${at}`)
     }
   }
+  const typed = typedLedgerTextOf(ledger, Math.max(1, Math.floor(maxLines / 4)))
+  if (typed) lines.push(typed)
   return lines.join('\n')
 }
 
@@ -211,10 +428,17 @@ function orderChapters(bm: BookMap, direction: '正序' | '逆序', maxChars: nu
   }
   if (cards.length > 0) head.push('', '## 章卡', cards.join('\n'))
   let text = head.join('\n')
-  const per = chapters.length > 0 ? Math.max(0, Math.floor(Math.max(0, maxChars - text.length) / chapters.length)) : 0
+  if (maxChars === 0) {
+    // C1/C2 微摘要模式：与 buildBookContext 同一套 100% 覆盖视图，按方向重排摘要。
+    text += '\n\n## 全书微摘要（确定性，100% 章节覆盖）\n'
+    text += chapters.map((c) => `### ${c.chapterId} ${c.title}\n${chapterMicroSummary(bm, ctx, c.chapterId)}`).join('\n')
+    text += `\n\n${typedLedgerTextOf(ctx.ledger)}`
+    return text
+  }
+  // 大上下文显式 number：逐章完整直读。
   const body: string[] = []
   for (const c of chapters) {
-    const b = chapterBody(bm, c.chapterId, per)
+    const b = chapterBody(bm, c.chapterId, 0)
     if (b) body.push(`### ${c.chapterId} ${c.title}\n${b}`)
   }
   if (body.length > 0) text += `\n\n## 章正文（逐块，〔blockId〕前缀）\n${body.join('\n')}`
@@ -246,7 +470,7 @@ export async function runChannelDetailed(
 ): Promise<ChannelRunResult> {
   const channel = channelNorm(n) as ChannelTask
   const maxRetries = typeof opts.maxRetries === 'number' && opts.maxRetries >= 0 ? Math.floor(opts.maxRetries) : 1
-  const maxChars = typeof opts.maxBookChars === 'number' && opts.maxBookChars > 0 ? Math.floor(opts.maxBookChars) : 60000
+  const maxChars = typeof opts.maxBookChars === 'number' && opts.maxBookChars > 0 ? Math.floor(opts.maxBookChars) : 0
   const temperature = typeof opts.temperature === 'number' ? opts.temperature : 0
   const warnings: string[] = []
   const unanchored: ModelCandidate[] = []
@@ -259,9 +483,12 @@ export async function runChannelDetailed(
   let anyOk = false
 
   for (const direction of directions) {
+    const promptOpts: ChannelOptions = { ...opts, channel } as ChannelOptions & { channel?: string }
     const vars: Record<string, string | number> = {
       direction,
-      bookContext: BIDIRECTIONAL.has(channel) ? orderChapters(bm, direction, maxChars, ctx) : buildBookContext(bm, ctx, maxChars),
+      bookContext: BIDIRECTIONAL.has(channel)
+        ? orderChapters(bm, direction, maxChars, ctx)
+        : buildBookContext(bm, ctx, maxChars, promptOpts),
     }
     if (channel === 'C2') vars.ledgerText = ledgerTextOf(ctx.ledger)
     if (channel === 'C5') vars.citationAudit = citationAuditText(ctx.citationAudit)

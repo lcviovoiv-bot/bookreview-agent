@@ -480,6 +480,13 @@ function buildChapters(): { blocks: Block[]; expected: EvalExpectedItem[] } {
       for (const it of slice) blocks.push({ type: 'p', text: it.para })
       blocks.push({ type: 'p', text: filler(fillerIdx++) })
     })
+    // v2.0 §3.3：跨章矛盾探针的第二锚点（secondQuote）必须真实存在于书稿的另一章，
+    // 才能在裁决时经 anchors.resolveQuote 回定位为程序证据（封堵自由文本正则后门后必需）。
+    if (ci === 4) {
+      for (const r of REVIEW) {
+        if (r.secondQuote) blocks.push({ type: 'p', text: `另据后续章节复核记载：${r.secondQuote}。` })
+      }
+    }
     if (ci === 3) {
       blocks.push({ type: 'table', text: '| 编号 | 文献类型 | 数量（件） |\n| --- | --- | --- |\n| 1 | 地方志 | 1,280 |\n| 2 | 谱牒 | 4,002 |\n| 3 | 契约文书 | 3,600 |' })
     }
@@ -555,6 +562,8 @@ function buildMockScenario(expected: EvalExpectedItem[]): Record<string, unknown
         confidence: 'multi_pass',
         evidence: [{ claim: e.reason, support: `原文：${e.quote}` }, ...(e.secondQuote ? [{ claim: '另一处原文', support: `引文：${e.secondQuote}` }] : [])],
         reproducibleEvidence: true,
+        // v2.0 §3.3：程序稳定规则 id（封堵自由文本正则后门后，basis.ruleId 是合法的程序证据）
+        ruleId: e.ruleId,
         ...(e.secondQuote ? { secondQuote: e.secondQuote } : {}),
         debate: 'upheld',
       })

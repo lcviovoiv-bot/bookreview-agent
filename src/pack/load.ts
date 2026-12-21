@@ -11,10 +11,12 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { zipRead } from '../util/zip.ts'
 import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
-import { verifyPack } from './verify.ts'
-import type { InstalledIndex, InstalledRecord, LoadedPack, PackId, TrustFile } from './types.ts'
+import { verifyPack, MEMBER_INDEX } from './verify.ts'
+import { openIndexSqlite, ftsMatch, lookupIndex } from './index-sqlite.ts'
+import type { InstalledIndex, InstalledRecord, LoadedPack, PackEntry, PackId, TrustFile } from './types.ts'
 import { compareVersions } from './version.ts'
 import { isPlainObject } from './validate.ts'
 
@@ -60,6 +62,18 @@ export function getInstalled(dir: string, packId: string): InstalledRecord | und
   return readInstalledIndex(dir).installed[packId]
 }
 
+/** 从已验签的 .bpkg 原始字节开只读索引；verifyPack 已经校验成员存在 / sha 绑定 / 表结构，失败按 PACK_VERIFY 抛。 */
+function openVerifiedIndex(file: string): ReturnType<typeof openIndexSqlite> {
+  let indexRaw: Buffer | undefined
+  try {
+    for (const member of zipRead(readFileSync(file))) if (member.name === MEMBER_INDEX) indexRaw = member.data
+  } catch (e) {
+    throw new BrError('PACK_VERIFY', `${file}: cannot read index.sqlite (${e instanceof Error ? e.message : String(e)})`)
+  }
+  if (!indexRaw) throw new BrError('PACK_VERIFY', `${file}: missing member ${MEMBER_INDEX}`)
+  return openIndexSqlite(indexRaw)
+}
+
 /** 装载并验签。verify 失败抛 BrError('PACK_VERIFY', reason)。 */
 export function loadPack(file: string, trust: TrustFile): LoadedPack {
   const r = verifyPack(file, trust)
@@ -70,10 +84,32 @@ export function loadPack(file: string, trust: TrustFile): LoadedPack {
     manifest,
     entries: r.entries ?? [],
     origins: r.origins ?? [],
+    index: openVerifiedIndex(file),
     signedOff: r.signedOff === true,
     packId: manifest.packId,
     version: manifest.version,
   }
+}
+
+/**
+ * 统一入口：按 query 形态在 pack.index 上走 FTS5 / trigram / 拼音 / 笔画 / 别名索引，
+ * 返回排序去重的 PackEntry（不暴力遍历 entries）。手工构造的 LoadedPack 无 index 时
+ * 回退到 entries 只读过滤，兼容既有测试夹具。
+ */
+export function lookupEntry(pack: LoadedPack, query: string): PackEntry[] {
+  const q = query.trim().toLowerCase()
+  if (q === '') return []
+  const byId = new Map(pack.entries.map((e) => [e.entryId, e]))
+  const db = pack.index
+  if (!db) {
+    return pack.entries.filter((e) => {
+      const hay = [e.text ?? '', e.pattern ?? '', ...(Array.isArray(e.meta?.['aliases']) ? e.meta['aliases'] : [])].join(' ').toLowerCase()
+      return hay.includes(q)
+    })
+  }
+  const ids = new Set<string>(ftsMatch(db, q))
+  for (const kind of ['pinyin', 'stroke', 'alias'] as const) for (const id of lookupIndex(db, kind, q)) ids.add(id)
+  return [...ids].sort().map((id) => byId.get(id)).filter((e): e is PackEntry => e !== undefined)
 }
 
 export interface InstallOptions {
@@ -134,6 +170,7 @@ export function installPack(file: string, dir: string, trust: TrustFile, opts: I
     manifest,
     entries: r.entries ?? [],
     origins: r.origins ?? [],
+    index: openVerifiedIndex(dest),
     signedOff: r.signedOff === true,
     packId: packId as PackId,
     version: manifest.version,

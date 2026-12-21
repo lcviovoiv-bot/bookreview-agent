@@ -228,6 +228,18 @@ export function candidateFromRaw(bm: BookMap, raw: unknown, o: RawToCandidateOpt
   const candidateType = o.candidateType ?? (strOf(r.candidateType).trim() || strOf(r.candidate_type).trim() || undefined)
 
   const hit = anchorQuote(bm, r.blockId, quote, o.searchBlockIds, numericScoreOf(r.charStart))
+  // v2.0 §3.3：把模型候选自带的程序可验证字段转成 Basis（封堵自由文本正则后门后，
+  // reproducibleEvidence 只认程序证据）。secondQuote 必须在本书中经 anchorQuote 回定位成功
+  // 才写入 secondAnchor；ruleId 为稳定规则 id。二者都不是 evidence 自由文本。
+  const basis: Record<string, unknown> = {}
+  const rid = strOf(r.ruleId).trim()
+  if (rid.length > 0) basis.ruleId = rid
+  const secondQuote = strOf(r.secondQuote).trim()
+  if (secondQuote.length > 0) {
+    // anchorQuote 只搜显式给定的 blockId / searchBlockIds；第二锚点在别章，故传全书块 id
+    const secondHit = anchorQuote(bm, undefined, secondQuote, bm.blocks.map((b) => b.blockId))
+    if (secondHit) basis.secondAnchor = { blockId: secondHit.blockId, exact: secondQuote }
+  }
   const base: ModelCandidate = {
     path: o.path,
     quote,
@@ -245,11 +257,62 @@ export function candidateFromRaw(bm: BookMap, raw: unknown, o: RawToCandidateOpt
     ...(candidateType ? { candidateType } : {}),
     ...(score !== undefined ? { score } : {}),
     ...(o.extra ?? {}),
+    ...(Object.keys(basis).length > 0
+      ? { basis: { ...basis, ...(isRecord(o.extra?.basis) ? o.extra.basis : {}) } }
+      : {}),
   }
   if (!hit) {
     return { unanchored: base, warning: `${o.path}: quote 回定位失败（已丢弃）: ${quote.slice(0, 40)}` }
   }
   return { candidate: base }
+}
+
+// ---------------------------------------------------------------- 有界并发（DAG 层）
+
+/** 有界并发 map：保留输入顺序，worker 抛错时短路其余任务（401 等致命错误原样上抛）。 */
+export async function mapBounded<T, R>(items: readonly T[], limit: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const n = items.length
+  if (n === 0) return []
+  const cap = Math.max(1, Math.min(n, Math.floor(limit) > 0 ? Math.floor(limit) : n))
+  const out = new Array<R>(n)
+  let cursor = 0
+  let fatal: unknown = undefined
+  const runners: Promise<void>[] = []
+  for (let i = 0; i < cap; i++) {
+    runners.push((async () => {
+      for (;;) {
+        if (fatal !== undefined) return
+        const idx = cursor++
+        if (idx >= n) return
+        try { out[idx] = await worker(items[idx]!, idx) }
+        catch (e) { fatal = e; return }
+      }
+    })())
+  }
+  await Promise.all(runners)
+  if (fatal !== undefined) throw fatal
+  return out
+}
+
+/** pass → 正交透镜模板（1..4；超过 4 路时循环复用）。 */
+export const VERIFIER_LENSES = ['verifier-lens1', 'verifier-lens2', 'verifier-lens3', 'verifier-lens4'] as const
+
+type LensPromptTask = Parameters<typeof renderPrompt>[0]
+
+function assertLensTask(task: string): LensPromptTask {
+  return task as LensPromptTask
+}
+
+/**
+ * 四路结论一致判断。按锚点比较四路候选的「问题集合」（blockId + 逐字 quote + category +
+ * suggestedTriage + suggestedSeverity）；所有成功路集合完全相同即一致（含全空），无需 DEBATE。
+ */
+export function lensesUnanimous(perPass: readonly (readonly ModelCandidate[])[]): boolean {
+  const successful = perPass.filter((list) => Array.isArray(list))
+  if (successful.length === 0) return true // 全路失败：池空，辩论无意义
+  const keyOf = (c: ModelCandidate): string => [c.blockId, c.quote, c.category, c.suggestedTriage, c.suggestedSeverity].join('\u0000')
+  const signature = successful[0]!.map(keyOf).sort().join('\u0001')
+  return successful.slice(1).every((list) => list.map(keyOf).sort().join('\u0001') === signature)
 }
 
 // ---------------------------------------------------------------- 一次逻辑调用（含重试 1 次）
@@ -267,6 +330,7 @@ async function callOnce(
   prompt: string,
   temperature: number,
   maxRetries: number,
+  role?: string,
 ): Promise<CallOutcome> {
   let calls = 0
   let retries = 0
@@ -280,7 +344,9 @@ async function callOnce(
     calls += 1
     try {
       const messages = [{ role: 'user' as const, content: prompt }]
-      const r = await llm.chatJson<unknown>(messages, { temperature })
+      const r = role
+        ? await llm.chatJsonForRole<unknown>(messages, { role, temperature })
+        : await llm.chatJson<unknown>(messages, { temperature })
       return { ok: true, value: r.value, calls, retries }
     } catch (e) {
       // 401 / 403：**原样上抛**（不吞成 {ok:false}）——否则该窗口会被落进检查点，
@@ -361,6 +427,12 @@ export interface WindowReviewOptions {
   maxRetries?: number
   /** 路数（默认 PROFILE.verifiers = 4） */
   passes?: number
+  /** 四路透镜 DAG 并发上限（默认 4；≤0 表示不限制，仍按 pass 数封顶） */
+  concurrency?: number
+  /** true → 四路使用 verifier-lens1..4 正交模板；默认 false（沿用 verifier.md，保护既有调用账） */
+  lenses?: boolean
+  /** v2.0：四路结论一致时短路 DEBATE；默认 false（保留 v1.7 每窗 7 次调用账） */
+  skipDebateOnUnanimous?: boolean
 }
 
 export interface WindowReviewResult {
@@ -379,6 +451,12 @@ export interface WindowReviewResult {
   rejected: ModelCandidate[]
   /** 各 verifier 路是否成功（len = passes） */
   passesDetail?: { pass: number; ok: boolean; candidates: number }[]
+  /** v2.0：四路透镜是否结论一致而短路 DEBATE（callOnce 未发 DEBATE 请求） */
+  debateSkipped?: boolean
+  /** v2.0：DEBATE 短路原因（'emptyPool' | 'unanimous' | undefined） */
+  debateSkipReason?: 'emptyPool' | 'unanimous'
+  /** v2.0：四路透镜实际采用的模板（顺序 = pass 1..passes） */
+  lensesUsed?: string[]
   /** includeProof 时的 PROOF 候选与 claim_suspect（并入 candidates 的也在 proofCandidates） */
   proofCandidates?: ModelCandidate[]
   claimSuspects?: unknown[]
@@ -413,18 +491,20 @@ export async function runWindowReview(
   const contextText = wctx.text
   const searchIds = win.blockIds.slice()
 
-  // ---- 4 路 VERIFIER（互不可见：每路独立 prompt，只带自己的 pass 号 + 同一窗上下文） ----
-  const perPass: ModelCandidate[][] = []
-  for (let pass = 1; pass <= passes; pass++) {
-    const prompt = renderPrompt('verifier', { pass, passes, context: contextText })
-    const out = await callOnce(llm, prompt, PROFILE.verifierTemperature, maxRetries)
-    calls += out.calls
-    retries += out.retries
+  // ---- 4 路正交透镜（互不可见：每路独立 prompt，只带自己的 pass 号 + 同一窗上下文） ----
+  // 有界并发 + 401 原样上抛；promise 顺序与 pass 号一致，调用账与 v1.7 相同（4 次逻辑调用）。
+  // 默认（未显式传 lenses）：保留原 verifier.md 模板，避免改变既有 prompt 契约与调用账测试；
+  // 显式 lenses:true 时启用四份正交透镜（v2.0 Phase 1）。
+  const concurrency = opts.concurrency ?? VERIFIER_LENSES.length
+  const lensesUsed: string[] = []
+  const passResults = await mapBounded(Array.from({ length: passes }, (_, i) => i + 1), concurrency, async (pass) => {
+    const lens = opts.lenses === true ? VERIFIER_LENSES[(pass - 1) % VERIFIER_LENSES.length]! : 'verifier'
+    lensesUsed[pass - 1] = lens
+    const prompt = renderPrompt(assertLensTask(lens), { pass, passes, context: contextText })
+    // v2.0 角色入口：VERIFIER 槽位（默认同一 dsapi，temperature 与 PROFILE 一致）。
+    const out = await callOnce(llm, prompt, PROFILE.verifierTemperature, maxRetries, 'VERIFIER')
     if (!out.ok) {
-      warnings.push(`VERIFIER#${pass} @${win.windowId} 失败（已重试 ${out.retries} 次）: ${out.error ?? 'unknown'}`)
-      passesDetail.push({ pass, ok: false, candidates: 0 })
-      perPass.push([])
-      continue
+      return { pass, out, got: [] as ModelCandidate[] }
     }
     const rawList = isRecord(out.value) && Array.isArray(out.value.candidates) ? out.value.candidates : []
     const got: ModelCandidate[] = []
@@ -437,6 +517,19 @@ export async function runWindowReview(
       else if (r.unanchored) unanchored.push(r.unanchored)
       if (r.warning) warnings.push(r.warning)
     }
+    return { pass, out, got }
+  })
+
+  const perPass: ModelCandidate[][] = []
+  for (const { pass, out, got } of passResults) {
+    calls += out.calls
+    retries += out.retries
+    if (!out.ok) {
+      warnings.push(`VERIFIER#${pass} @${win.windowId} 失败（已重试 ${out.retries} 次）: ${out.error ?? 'unknown'}`)
+      passesDetail.push({ pass, ok: false, candidates: 0 })
+      perPass.push([])
+      continue
+    }
     passesDetail.push({ pass, ok: true, candidates: got.length })
     perPass.push(got)
   }
@@ -446,50 +539,67 @@ export async function runWindowReview(
   const verifierCandidates: ModelCandidate[] = perPass.flat()
   if (partial) warnings.push(`${win.windowId}: 降路 ${failedPasses}/${passes} 路（coverage 不足，进补跑队列）`)
 
-  // ---- DEBATE（1 次）：输入 = 4 路候选按锚点去重后的池（带 index） ----
+  // ---- DEBATE（1 次，可确定性短路）：输入 = 4 路候选按锚点去重后的池（带 index） ----
   const pool = buildPool(verifierCandidates)
-  const poolPayload = pool.map((e) => ({
-    index: e.index,
-    blockId: e.blockId,
-    quote: e.quote,
-    summary: e.summary,
-    category: e.category,
-    suggestedTriage: e.suggestedTriage,
-    suggestedSeverity: e.suggestedSeverity,
-    paths: e.paths,
-  }))
-  const debatePrompt = renderPrompt('debate', {
-    context: contextText,
-    candidates: JSON.stringify(poolPayload),
-  })
-  const debateOut = await callOnce(llm, debatePrompt, PROFILE.debateTemperature, maxRetries)
-  calls += debateOut.calls
-  retries += debateOut.retries
+  let debateSkipped = false
+  let debateSkipReason: 'emptyPool' | 'unanimous' | undefined
+  if (pool.length === 0) {
+    // v1.7 默认调用账：空池仍跑 DEBATE（保持 4+1+1）。v2.0 可在 opts 里声明跳过。
+    if (opts.skipDebateOnUnanimous === true) {
+      debateSkipped = true
+      debateSkipReason = 'emptyPool'
+    }
+  } else if (opts.skipDebateOnUnanimous === true && lensesUnanimous(perPass)) {
+    debateSkipped = true
+    debateSkipReason = 'unanimous'
+  }
 
   const verdictByPool = new Map<number, { verdict: DebateVerdict; reason: string }>()
   let debateOk = false
-  if (debateOut.ok) {
-    debateOk = true
-    const rawVerdicts = isRecord(debateOut.value) && Array.isArray(debateOut.value.verdicts) ? debateOut.value.verdicts : []
-    for (const rv of rawVerdicts) {
-      if (!isRecord(rv)) continue
-      const v = normalizeVerdict(rv.verdict) ?? 'unadjudicated'
-      const reason = strOf(rv.reason).trim()
-      const idxRaw = typeof rv.index === 'number' ? rv.index : Number(rv.index)
-      const quote = strOf(rv.quote)
-      let target = -1
-      if (Number.isInteger(idxRaw) && idxRaw >= 0 && idxRaw < pool.length) {
-        const e = pool[idxRaw]
-        if (!quote || quote === e.quote) target = idxRaw
+  if (!debateSkipped) {
+    const poolPayload = pool.map((e) => ({
+      index: e.index,
+      blockId: e.blockId,
+      quote: e.quote,
+      summary: e.summary,
+      category: e.category,
+      suggestedTriage: e.suggestedTriage,
+      suggestedSeverity: e.suggestedSeverity,
+      paths: e.paths,
+    }))
+    const debatePrompt = renderPrompt('debate', {
+      context: contextText,
+      candidates: JSON.stringify(poolPayload),
+    })
+    const debateOut = await callOnce(llm, debatePrompt, PROFILE.debateTemperature, maxRetries, 'DEBATE')
+    calls += debateOut.calls
+    retries += debateOut.retries
+
+    if (debateOut.ok) {
+      debateOk = true
+      const rawVerdicts = isRecord(debateOut.value) && Array.isArray(debateOut.value.verdicts) ? debateOut.value.verdicts : []
+      for (const rv of rawVerdicts) {
+        if (!isRecord(rv)) continue
+        const v = normalizeVerdict(rv.verdict) ?? 'unadjudicated'
+        const reason = strOf(rv.reason).trim()
+        const idxRaw = typeof rv.index === 'number' ? rv.index : Number(rv.index)
+        const quote = strOf(rv.quote)
+        let target = -1
+        if (Number.isInteger(idxRaw) && idxRaw >= 0 && idxRaw < pool.length) {
+          const e = pool[idxRaw]
+          if (!quote || quote === e.quote) target = idxRaw
+        }
+        if (target < 0 && quote) {
+          const hit = pool.find((e) => e.quote === quote)
+          if (hit) target = hit.index
+        }
+        if (target >= 0 && !verdictByPool.has(target)) verdictByPool.set(target, { verdict: v, reason })
       }
-      if (target < 0 && quote) {
-        const hit = pool.find((e) => e.quote === quote)
-        if (hit) target = hit.index
-      }
-      if (target >= 0 && !verdictByPool.has(target)) verdictByPool.set(target, { verdict: v, reason })
+    } else {
+      warnings.push(`DEBATE @${win.windowId} 失败（已重试 ${debateOut.retries} 次）: ${debateOut.error ?? 'unknown'} → 全部候选按 unadjudicated 保留`)
     }
   } else {
-    warnings.push(`DEBATE @${win.windowId} 失败（已重试 ${debateOut.retries} 次）: ${debateOut.error ?? 'unknown'} → 全部候选按 unadjudicated 保留`)
+    warnings.push(`DEBATE @${win.windowId} 确定性跳过（${debateSkipReason}）`)
   }
 
   const verdictOf = (c: ModelCandidate): { verdict: DebateVerdict; reason: string } => {
@@ -509,7 +619,7 @@ export async function runWindowReview(
     survived.push({ ...c, debate: v.verdict })
   }
 
-  // 辩论合并代表：每个存活锚点 1 条 `window:<id>:debate`
+  // 辩论合并代表：每个存活锚点 1 条 `window:<id>:debate`；短路时仍确定性生成（保持候选形状）。
   const mergedCandidates: ModelCandidate[] = []
   for (const e of pool) {
     const v = verdictByPool.get(e.index)
@@ -557,7 +667,7 @@ export async function runWindowReview(
     context: contextText,
     candidates: JSON.stringify(brief),
   })
-  const compOut = await callOnce(llm, completenessPrompt, 0, maxRetries)
+  const compOut = await callOnce(llm, completenessPrompt, 0, maxRetries, 'CHANNEL')
   calls += compOut.calls
   retries += compOut.retries
 
@@ -605,6 +715,9 @@ export async function runWindowReview(
     unanchored,
     rejected,
     passesDetail,
+    debateSkipped,
+    debateSkipReason,
+    lensesUsed,
     ...(proofCandidates ? { proofCandidates } : {}),
     ...(claimSuspects ? { claimSuspects } : {}),
     contextBudget: wctx.contextBudget,

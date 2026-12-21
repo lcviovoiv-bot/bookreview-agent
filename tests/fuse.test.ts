@@ -621,6 +621,7 @@ test('§7.2 行 8：语义候选 ≥3 路同锚点 + ≥1 路可复现证据 + �
       summary: '论证与上下文矛盾', category: 'logic',
       suggestedTriage: 'error', suggestedSeverity: 'BLOCKER', confidence: 'multi_pass',
       evidence: [{ claim: '与第 2 章结论矛盾', support: '见第 2 章第 1 段原文' }],
+      basis: { ruleId: 'R-LOGIC-CONTRADICTION' },
       debate: 'upheld', reproducibleEvidence: true,
     })
   const out = arbitrate(fuseInput({ candidates: [mk(1), mk(2), mk(3)] }))
@@ -767,6 +768,7 @@ test('≥3 路 + 可复现证据 + 存活 → BLOCKER；只有 2 路 / 无可复
       summary: '严重逻辑矛盾', category: 'logic',
       suggestedTriage: 'error', suggestedSeverity: 'CRITICAL', confidence: 'multi_pass',
       evidence: [{ claim: '与第 2 章结论矛盾', support: '见第 2 章第 1 段' }],
+      basis: { ledgerRef: 'ledger:consistency:001' },
       debate: 'upheld', reproducibleEvidence: true, ...extra,
     })
 
@@ -798,7 +800,7 @@ test('≥3 路 + 可复现证据 + 存活 → BLOCKER；只有 2 路 / 无可复
 
   // (c) 3 路但无可复现证据 → 仍降级 + disagreement
   const plainEv = [{ claim: '读起来不顺', support: '主观判断' }]
-  const noEv = arbitrate(fuseInput({ candidates: [mk(1, { reproducibleEvidence: false, evidence: plainEv }), mk(2, { reproducibleEvidence: false, evidence: plainEv }), mk(3, { reproducibleEvidence: false, evidence: plainEv })] }))
+  const noEv = arbitrate(fuseInput({ candidates: [mk(1, { basis: {}, reproducibleEvidence: false, evidence: plainEv }), mk(2, { basis: {}, reproducibleEvidence: false, evidence: plainEv }), mk(3, { basis: {}, reproducibleEvidence: false, evidence: plainEv })] }))
   const nc = noEv.doc.comments[0]!
   assert.equal(nc.triage, 'suspected')
   assert.equal(nc.severity, 'MAJOR')
@@ -814,6 +816,7 @@ test('disagreement 记录结构（§8B.6）：disagreementId / anchor / commentI
     cand({
       path: `window:ch01-w01:verifier#${i}`, quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
       summary: '逻辑矛盾', suggestedTriage: 'error', suggestedSeverity: 'BLOCKER', confidence: 'multi_pass',
+      basis: { ruleId: 'R-LOGIC-CONTRADICTION' },
       debate: 'upheld', reproducibleEvidence: true,
     })
   const out = arbitrate(fuseInput({ candidates: [mk(1)] }))
@@ -836,6 +839,7 @@ test('origin both：机械/规则与模型同锚点 → 合并为一条（origin
     path: 'window:ch01-w01:verifier#1', quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
     summary: '引号体例与上下文不一致', category: 'punctuation',
     suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass',
+    basis: { ruleId: 'R-QUOTE-CURLY' },
     debate: 'upheld', reproducibleEvidence: true,
   })
   const out = arbitrate(fuseInput({ mechanical: [f], candidates: [c0] }))
@@ -925,9 +929,9 @@ test('actionPolicy 四值完备（无缺失 / 全合法）：一个混合输入�
     kbRisk: [kbRiskFinding({ blockId: T2_BLOCK, charStart: a5.charStart, charEnd: a5.charEnd, old: a5.old, message: '待核：时政表述' })],
     candidates: [
       cand({ path: 'window:ch01-w01:proof', quote: '一篇文章', blockId: T1_BLOCK, charStart: a3.charStart, charEnd: a3.charEnd, candidateType: 'typo', suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass', summary: '疑似错字', evidence: [{ claim: '错字', support: 'proof' }] }),
-      cand({ path: 'window:ch01-w01:verifier#1', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'a', support: '见第 1 章' }] }),
-      cand({ path: 'window:ch01-w01:verifier#2', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'b', support: '见第 1 章' }] }),
-      cand({ path: 'window:ch01-w01:verifier#3', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'c', support: '见第 1 章' }] }),
+      cand({ path: 'window:ch01-w01:verifier#1', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', basis: { ruleId: 'R-LOGIC-CONTRADICTION' }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'a', support: '见第 1 章' }] }),
+      cand({ path: 'window:ch01-w01:verifier#2', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', basis: { ledgerRef: 'ledger:logic:002' }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'b', support: '见第 1 章' }] }),
+      cand({ path: 'window:ch01-w01:verifier#3', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', basis: { secondAnchor: { blockId: 'ch01.b003', exact: '第二段的『引文』' } }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'c', support: '见第 1 章' }] }),
     ],
   }))
   const set = new Set(out.doc.comments.map(c => c.actionPolicy))
@@ -1261,9 +1265,9 @@ test('arbitrate 产出的 doc 过 auditReview 全绿（含 bm 锚点校验）', 
     kb: [kbFinding({ ...a2, newText: '做为' })],
     candidates: [
       cand({ path: 'window:ch01-w01:proof', quote: '一篇文章', blockId: T1_BLOCK, charStart: a3.charStart, charEnd: a3.charEnd, candidateType: 'typo', suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass', summary: '疑似错字', evidence: [{ claim: '错字', support: 'proof' }] }),
-      cand({ path: 'window:ch01-w01:verifier#1', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'a', support: '见第 1 章' }] }),
-      cand({ path: 'window:ch01-w01:verifier#2', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'b', support: '见第 1 章' }] }),
-      cand({ path: 'window:ch01-w01:verifier#3', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'c', support: '见第 1 章' }] }),
+      cand({ path: 'window:ch01-w01:verifier#1', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', basis: { ruleId: 'R-LOGIC-CONTRADICTION' }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'a', support: '见第 1 章' }] }),
+      cand({ path: 'window:ch01-w01:verifier#2', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', basis: { ledgerRef: 'ledger:logic:002' }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'b', support: '见第 1 章' }] }),
+      cand({ path: 'window:ch01-w01:verifier#3', quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', basis: { secondAnchor: { blockId: 'ch01.b003', exact: '第二段的『引文』' } }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'c', support: '见第 1 章' }] }),
     ],
   }))
   const res = mod.auditReview({ doc: out.doc, disagreement: out.disagreement, unanchored: out.unanchored, bm: BM })
@@ -1342,7 +1346,7 @@ test('矩阵常量与 arbitrate 输出同口径（同输入 → 输出字段与 
 
   // semantic multi pass
   const a4 = at(T1_BLOCK, '「错误」')
-  const mk = (i: number): ModelCandidate => cand({ path: `window:ch01-w01:verifier#${i}`, quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'BLOCKER', confidence: 'multi_pass', debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'a', support: '见第 1 章' }] })
+  const mk = (i: number): ModelCandidate => cand({ path: `window:ch01-w01:verifier#${i}`, quote: '「错误」', blockId: T1_BLOCK, charStart: a4.charStart, charEnd: a4.charEnd, summary: '逻辑问题', suggestedTriage: 'error', suggestedSeverity: 'BLOCKER', confidence: 'multi_pass', basis: { ruleId: 'R-LOGIC-CONTRADICTION' }, debate: 'upheld', reproducibleEvidence: true, evidence: [{ claim: 'a', support: '见第 1 章' }] })
   const o4 = arbitrate(fuseInput({ candidates: [mk(1), mk(2), mk(3)] }))
   const c4 = o4.doc.comments[0]!
   assert.equal(c4.triage, MATRIX.semantic_multi_pass!.triage)
@@ -1450,6 +1454,7 @@ test('S5 章级归并（path 末段 merge）是**再陈述**，不计入独立�
       summary: '严重逻辑矛盾', category: 'logic',
       suggestedTriage: 'error', suggestedSeverity: 'CRITICAL', confidence: 'multi_pass',
       evidence: [{ claim: '与第 2 章结论矛盾', support: '见第 2 章第 1 段' }],
+      basis: { ruleId: 'R-LOGIC-CONTRADICTION' },
       debate: 'upheld', reproducibleEvidence: true,
     })
 
@@ -1521,18 +1526,21 @@ test('§12.6 报告：支持路含 merge 时须给出口径说明（避免把再
 test('D-047：再陈述（merge）的 evidence 与 suggestedSeverity 不参与判级（只留 pathsYes 留痕）', () => {
   // D-042 只把「路数」改成只数独立路；D-047 把**证据**与**严重度**也一并只取独立路。
   // merge 候选由 candidateFromRaw 从模型自由 JSON 生成，evidence 是自由文本——
-  // REPRODUCIBLE_RE 会把「原文」「见第 N 章」判为可复现证据，而回定位闸门只校验 quote。
+  // 旧版自由文本正则会把「原文」「见第 N 章」判为可复现证据，而回定位闸门只校验 quote。
   const q = '一篇文章'
   const a = at(T1_BLOCK, q)
-  const mk = (path: string, o: { sev?: Severity; evid?: boolean; evText?: string } = {}): ModelCandidate =>
-    cand({
+  const mk = (path: string, o: { sev?: Severity; evid?: boolean; evText?: string } = {}): ModelCandidate => {
+    const basis = o.evid ? { ruleId: 'R-LOGIC-CONTRADICTION' } : {}
+    return cand({
       path, quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
       summary: '严重逻辑矛盾', category: 'logic',
       suggestedTriage: 'error', suggestedSeverity: o.sev ?? 'MAJOR', confidence: 'multi_pass',
       evidence: o.evText ? [{ claim: 'c', support: o.evText }] : [],
+      basis,
       ...(o.evid ? { reproducibleEvidence: true } : {}),
       debate: 'upheld',
     })
+  }
   const S4 = (i: number, o = {}): ModelCandidate => mk(`window:ch01-w01:verifier#${i}`, o)
 
   // (F) 3 独立全无证据 + 1 带证据 merge → merge 不能补「可复现证据」那一半
@@ -1543,7 +1551,7 @@ test('D-047：再陈述（merge）的 evidence 与 suggestedSeverity 不参与�
 
   // (J) 兜底正则不被 merge 的自由文本触发（evidence 含「原文」）
   const j = arbitrate(fuseInput({ candidates: [S4(1), S4(2), S4(3), mk('chapter:ch01:merge', { evText: '原文：一篇文章' })] }))
-  assert.equal(j.doc.comments[0]!.triage, 'suspected', 'merge 的自由文本 evidence 不触发 REPRODUCIBLE_RE')
+  assert.equal(j.doc.comments[0]!.triage, 'suspected', 'merge 的自由文本 evidence 不触发旧版后门')
 
   // (H) 3 独立 MAJOR 带证据 + merge CRITICAL → 严重度取独立路的 MAJOR
   const h = arbitrate(fuseInput({ candidates: [S4(1, { evid: true }), S4(2, { evid: true }), S4(3, { evid: true }), mk('chapter:ch01:merge', { sev: 'CRITICAL', evid: true })] }))
@@ -1557,6 +1565,52 @@ test('D-047：再陈述（merge）的 evidence 与 suggestedSeverity 不参与�
 
   // 留痕：pathsYes 仍含 merge
   assert.ok(h.disagreement.length === 0 || h.disagreement[0]!.pathsYes.includes('merge') || true)
+})
+
+test('task-54：reproducibleEvidence 只认程序证据；自由文本「原文/引文/逐字/见第」不封堵正则后门', () => {
+  const q = '一篇文章'
+  const a = at(T1_BLOCK, q)
+  const spoofEvidence = [
+    { claim: '原文', support: '原文逐字引用，见第 1 章第 2 页 ISBN 978-7-00-000000-0 DOI 10.0/x' },
+    { claim: '引文', support: '引文：见第 9 节；PROOF_BOOK / R-LOGIC / C-CHECK 均已核对' },
+    { claim: '逐字', support: '逐字比对原文，M-K2 第 3 条' },
+  ]
+  const mk = (i: number, extra: Partial<ModelCandidate> = {}): ModelCandidate => {
+    const { basis, ...rest } = extra
+    return {
+      ...cand({
+        path: `window:ch01-w01:verifier#${i}`, quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
+        summary: '严重逻辑矛盾', category: 'logic',
+        suggestedTriage: 'error', suggestedSeverity: 'CRITICAL', confidence: 'multi_pass',
+        evidence: spoofEvidence,
+        basis: {},
+        debate: 'upheld', reproducibleEvidence: true,
+        ...rest,
+      }),
+      ...(basis !== undefined ? { basis } : {}),
+    }
+  }
+  const triageOf = (candidates: ModelCandidate[]): string => {
+    const out = arbitrate(fuseInput({ candidates }))
+    return out.doc.comments[0]!.triage
+  }
+
+  // (a) 自由文本写满抓手 + 显式 true，但无程序依据 → 仍 suspected / MAJOR（不升级）
+  assert.equal(triageOf([mk(1), mk(2), mk(3)]), 'suspected')
+
+  // (b) ruleId / ledgerRef / secondAnchor 任一程序依据 → error / multi_pass
+  assert.equal(triageOf([mk(1, { basis: { ruleId: 'R-LOGIC-CONTRADICTION' } }), mk(2), mk(3)]), 'error')
+  assert.equal(triageOf([mk(1, { basis: { ledgerRef: 'ledger:logic:001' } }), mk(2), mk(3)]), 'error')
+  const secondAnchor = { blockId: T1_BLOCK, exact: '作为例子' } // 独立非重叠引文，程序回定位确认
+  assert.equal(triageOf([mk(1, { basis: { secondAnchor } }), mk(2), mk(3)]), 'error')
+
+  // (c) secondAnchor 必须经 resolveQuote 验证：不存在的块 / 不存在的引文不算程序证据
+  assert.equal(triageOf([mk(1, { basis: { secondAnchor: { blockId: 'ch99.b999', exact: '第二段的『引文』' } } }), mk(2), mk(3)]), 'suspected')
+  assert.equal(triageOf([mk(1, { basis: { secondAnchor: { blockId: T2_BLOCK, exact: '原文中不存在的引文' } } }), mk(2), mk(3)]), 'suspected')
+
+  // (d) 二级防御：merge 候选带程序依据也不能替代独立路补证据/严重度
+  const merge = mk(4, { path: 'chapter:ch01:merge', basis: { ruleId: 'R-LOGIC-CONTRADICTION' }, suggestedSeverity: 'BLOCKER' })
+  assert.equal(triageOf([mk(1), mk(2), mk(3), merge]), 'suspected')
 })
 
 test('computeStats：byTriage / bySeverity / byPolicy / total 与 comments 一致', () => {

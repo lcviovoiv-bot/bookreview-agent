@@ -41,6 +41,13 @@ import {
   orderLedgerEntry,
   chapterIdOfBlockId,
   ledgerClaimId,
+  createLedgerV2,
+  ledgerBooksOf,
+  LEDGER_BOOKS_V2,
+  TYPED_LEDGER_BOOKS,
+  typedLedgerCompleteness,
+  typedLedgerCardText,
+  typedLedgerCardExcerpt,
 } from '../src/structure/ledger.ts'
 import type { LedgerEntry, LedgerInput, LedgerStore, LedgerEntryInput, CrossChapterMismatch } from '../src/structure/ledger.ts'
 import {
@@ -1146,7 +1153,7 @@ test('D9 saveLedger 按 claimId 去重（保留首次）：手工重复 ledger �
       { claimId: 't-2', kind: 'mechanical', stage: 'S2', text: '另一条' },
     )
     const paths = saveLedger(dir, l)
-    const onDisk = JSON.parse(readFileSync(paths.terms, 'utf8')) as LedgerEntry[]
+    const onDisk = JSON.parse(readFileSync(paths.terms!, 'utf8')) as LedgerEntry[]
     assert.equal(onDisk.length, 2)
     assert.equal(onDisk[0]!.text, '首次')
     assert.equal(onDisk[0]!.stage, 'S2')
@@ -1590,5 +1597,80 @@ test('D-048：MODIFIER 剥不动时「修饰词+非机构词」不得当 org（o
     const cs = claimsOf(t)
     assert.equal(cs.length, 1, t)
     assert.equal(cs[0]!.org, org, `${t} → org 应剥成 ${org}`)
+  }
+})
+
+// ============================================================ v2.0 task-56: four typed ledgers
+
+test('v2.0 四本强类型台账：createLedger 默认三本不变，createLedgerV2 显式四本+旧三本', () => {
+  const legacy = createLedger()
+  assert.deepEqual(Object.keys(legacy), ['terms', 'claims', 'crossRefs'])
+  assert.deepEqual(ledgerBooksOf(legacy), ['terms', 'claims', 'crossRefs'])
+  const v2 = createLedgerV2()
+  assert.deepEqual(ledgerBooksOf(v2), [...LEDGER_BOOKS_V2])
+  assert.deepEqual(TYPED_LEDGER_BOOKS, ['entityTimeline', 'metricTable', 'symbolFormula', 'promiseXref'])
+  for (const book of TYPED_LEDGER_BOOKS) assert.ok(Array.isArray(v2[book]) && v2[book].length === 0)
+  assert.equal(typedLedgerCompleteness(v2).rate, 1)
+})
+
+test('v2.0 四本台账：appendEntries 去重、stage 盖章、齐备率、章卡回写文本', () => {
+  const l = createLedgerV2()
+  const r = appendEntriesDetailed(l, 'S4', {
+    entityTimeline: [entry('e-1', '张三，2020 年任复旦大学教授', { chapterId: 'ch01', blockId: 'ch01.b001', charStart: 0, charEnd: 8 })],
+    metricTable: [entry('m-1', '表 1-1 合计 100', { chapterId: 'ch01' })],
+    symbolFormula: [entry('f-1', '变量 x 未定义', { chapterId: 'ch01' })],
+    promiseXref: [entry('p-1', '详见第 3 章', { chapterId: 'ch01' })],
+  })
+  assert.equal(r.added, 4)
+  assert.deepEqual(r.byBook, {
+    terms: 0, claims: 0, crossRefs: 0,
+    entityTimeline: 1, metricTable: 1, symbolFormula: 1, promiseXref: 1,
+  })
+  assert.equal(appendEntries(l, 'S5', { promiseXref: [entry('p-1', '重复')] }), 0)
+  assert.equal(l.promiseXref[0]!.stage, 'S4')
+  const comp = typedLedgerCompleteness(l)
+  assert.equal(comp.total, 4)
+  assert.equal(comp.rate, 1)
+  const text = typedLedgerCardText(l, 'ch01', { maxEntriesPerBook: 5 })
+  assert.match(text, /实体年表/)
+  assert.match(text, /表格数值/)
+  assert.match(text, /公式符号/)
+  assert.match(text, /承诺交叉引用/)
+  assert.match(text, /张三，2020 年任复旦大学教授/)
+  const other = typedLedgerCardText(l, 'ch02')
+  assert.ok(!other.includes('张三，2020 年任复旦大学教授'))
+  assert.ok(!other.includes('详见第 3 章'))
+  assert.equal(typedLedgerCardExcerpt(l, 'ch01', { maxEntriesPerBook: 0 }).length, 0)
+})
+
+test('v2.0 四本台账：save/load(mode=v2) 落盘 7 份；缺省仍只写三份（旧行为兼容）', () => {
+  const dir = tmpDir('br-ledger-v2-')
+  try {
+    const l = createLedgerV2()
+    appendEntries(l, 'S2', {
+      terms: [entry('t-1', '术语', { blockId: 'ch01.b001', charStart: 0, charEnd: 2 })],
+      entityTimeline: [entry('e-1', '张三 2020', { chapterId: 'ch01' })],
+      metricTable: [entry('m-1', '表 1-1 合计', { chapterId: 'ch01' })],
+      symbolFormula: [entry('f-1', 'x 量纲', { chapterId: 'ch01' })],
+      promiseXref: [entry('p-1', '详见第 3 章', { chapterId: 'ch01' })],
+    })
+    const paths = saveLedger(dir, l, 'v2')
+    assert.equal(Object.keys(paths).length, 7)
+    for (const p of Object.values(paths)) assert.ok(p && existsSync(p), `missing ${p}`)
+    assert.deepEqual(loadLedger(dir, 'v2'), l)
+    const legacy = loadLedger(dir)
+    assert.deepEqual(Object.keys(legacy), ['terms', 'claims', 'crossRefs'])
+    assert.equal(legacy.terms.length, 1)
+
+    const dir2 = tmpDir('br-ledger-v2-legacy-')
+    try {
+      const p2 = saveLedger(dir2, l)
+      assert.deepEqual(Object.keys(p2), ['terms', 'claims', 'crossRefs'])
+      assert.ok(!existsSync(join(dir2, 'ledger', 'entityTimeline.json')))
+    } finally {
+      rmSync(dir2, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
