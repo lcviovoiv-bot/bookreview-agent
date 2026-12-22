@@ -169,31 +169,55 @@ test('runWindowReview：4 路 VERIFIER 的 messages 互不可见（只带自己�
     await runWindowReview(llm, bm, win, {})
     const bodies = cap as Body[]
     assert.equal(bodies.length, 6)
-    const vprompts = bodies.slice(0, 4).map((b) => b.messages[0]!.content)
+    // v2.0 Prefix-First（§3.2.1）：三段式 [system, shared, task]
+    const textsOf = (b: Body): string[] => b.messages.map((m) => m.content)
+    const fullOf = (b: Body): string => textsOf(b).join('\n')
+    const vprompts = bodies.slice(0, 4).map((b) => fullOf(b))
     for (let i = 0; i < 4; i++) {
       const t = vprompts[i]!
-      assert.ok(t.startsWith('TASK: VERIFIER'), `第 ${i + 1} 路首行 TASK: VERIFIER`)
+      // 三段式：首行是 system 段（静态总宪章）；TASK 契约行是 task 段首行
+      assert.ok(bodies[i]!.messages[2]!.content.startsWith('TASK: VERIFIER'), `第 ${i + 1} 路 task 段首行 TASK: VERIFIER`)
+      assert.ok(t.includes('TASK: VERIFIER'), `第 ${i + 1} 路带 TASK: VERIFIER`)
       assert.ok(t.includes(`第 ${i + 1} 路`), `第 ${i + 1} 路带自己的 pass 号`)
       assert.ok(t.includes('共 4 路'))
       for (let j = 1; j <= 4; j++) {
         if (j === i + 1) continue
         assert.ok(!t.includes(`第 ${j} 路`), `第 ${i + 1} 路不得出现第 ${j} 路`)
       }
-      // 每路只有 1 条 user message（独立 messages，无历史累积）
-      assert.equal(bodies[i]!.messages.length, 1)
-      assert.equal(bodies[i]!.messages[0]!.role, 'user')
+      // 三段式消息结构：system（全书静态总宪章）+ user(shared) + user(task)
+      const msgs = bodies[i]!.messages
+      assert.equal(msgs.length, 3, '三段式：system + shared + task（独立 messages，无历史累积）')
+      assert.equal(msgs[0]!.role, 'system')
+      assert.ok(msgs[0]!.content.length > 0, 'system 段 = 全书静态总宪章')
+      assert.equal(msgs[1]!.role, 'user')
+      assert.ok(msgs[1]!.content.length > 0, 'shared 段非空（同窗共享上下文）')
+      assert.equal(msgs[2]!.role, 'user')
+      assert.ok(msgs[2]!.content.startsWith('TASK: VERIFIER'), 'task 段首行 TASK（mock-dsapi 行锚定）')
+      assert.ok(msgs[2]!.content.includes(`第 ${i + 1} 路`), '路号在 task 段（动态指令放最后，不破坏前缀）')
       assert.equal(bodies[i]!.temperature, 0.7)
     }
     // 4 路 prompt 除 pass 号外逐字相同（同一窗上下文，互不携带对方的输出）
     const canon = (s: string): string => s.replace(/第 \d 路/g, '第 N 路')
     assert.equal(canon(vprompts[0]!), canon(vprompts[1]!))
     assert.equal(canon(vprompts[0]!), canon(vprompts[3]!))
+    // KV-Cache 前提：4 路的 system 段与 shared 段逐字节一致（只有 task 段不同）
+    for (let i = 1; i < 4; i++) {
+      assert.equal(bodies[i]!.messages[0]!.content, bodies[0]!.messages[0]!.content, `第 ${i + 1} 路 system 段逐字节一致`)
+      assert.equal(bodies[i]!.messages[1]!.content, bodies[0]!.messages[1]!.content, `第 ${i + 1} 路 shared 段逐字节一致`)
+    }
     // 只有 DEBATE 起才出现「候选（JSON）」——4 路 verifier prompt 里没有候选池（没有他路输出）
     for (const t of vprompts) assert.ok(!t.includes('## 候选（JSON）'))
-    assert.ok(bodies[4]!.messages[0]!.content.includes('## 候选（JSON）'))
+    // DEBATE：静态小节标题与 TASK 契约行在 task 段；动态候选池 JSON 也在 task 段末尾
+    const debateMsgs = bodies[4]!.messages
+    assert.ok(debateMsgs[debateMsgs.length - 1]!.content.startsWith('TASK: DEBATE'), 'DEBATE task 段首行 TASK')
+    assert.equal(debateMsgs[0]!.content, bodies[0]!.messages[0]!.content, 'system 段跨任务恒定（总宪章）')
+    assert.equal(debateMsgs[1]!.content, bodies[0]!.messages[1]!.content, 'DEBATE 与 VERIFIER 共享同一 shared 段')
+    assert.ok(debateMsgs[debateMsgs.length - 1]!.content.includes('## 候选（JSON）'))
+    assert.ok(debateMsgs[debateMsgs.length - 1]!.content.includes('"index":0'), '动态候选池带 index（0 起）')
     assert.equal(bodies[4]!.temperature, 0)
     assert.equal(bodies[5]!.temperature, 0)
-    assert.ok(bodies[4]!.messages[0]!.content.includes('"index":0'), 'DEBATE 候选带 index（0 起）')
+    assert.ok(fullOf(bodies[4]!).includes('## 候选（JSON）'))
+    assert.ok(fullOf(bodies[4]!).includes('"index":0'), 'DEBATE 候选带 index（0 起）')
   } finally {
     await mock.close()
   }
@@ -251,7 +275,8 @@ test('runWindowReview：单路失败重试 1 次（retries=1）；两连败 → 
       let failedPass1 = 0
       const fetchImpl = async (u: unknown, init: unknown): Promise<Response> => {
         const body = JSON.parse(String((init as { body?: unknown }).body)) as Body
-        const content = body.messages?.[0]?.content ?? ''
+        // 三段式：路号在 task 段（最后一条 user），需拼接全部 messages 判断
+        const content = (body.messages ?? []).map((m) => m.content).join('\n')
         if (content.includes('第 1 路') && failedPass1 < 2) {
           failedPass1 += 1
           return new Response(JSON.stringify({ error: { message: 'mock injected', code: 'mock_failure' } }), {
@@ -566,17 +591,20 @@ test('runAllChannels：9 通道 + C1/C2 正逆双序 = 11 次调用；path=chann
     for (const ch of ['C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9']) assert.equal(per[ch], 1, `${ch} 1 次`)
 
     const bodies = cap as Body[]
-    const c1 = bodies.filter((b) => b.messages[0]!.content.includes('channel: C1'))
+    // 三段式（§3.2.1）：channel 号 / 方向在含变量的行 → task 段；按拼接全文过滤
+    const fullOf = (b: Body): string => b.messages.map((m) => m.content).join('\n')
+    const c1 = bodies.filter((b) => fullOf(b).includes('channel: C1'))
     assert.equal(c1.length, 2)
-    assert.ok(c1.some((b) => b.messages[0]!.content.includes('正序')))
-    assert.ok(c1.some((b) => b.messages[0]!.content.includes('逆序')))
-    const c2 = bodies.filter((b) => b.messages[0]!.content.includes('channel: C2'))
+    assert.ok(c1.some((b) => fullOf(b).includes('正序')))
+    assert.ok(c1.some((b) => fullOf(b).includes('逆序')))
+    const c2 = bodies.filter((b) => fullOf(b).includes('channel: C2'))
     assert.equal(c2.length, 2)
-    assert.ok(c2.every((b) => b.messages[0]!.content.includes('## 本章台账机械项')))
-    const c5 = bodies.filter((b) => b.messages[0]!.content.includes('channel: C5'))
-    assert.ok(c5[0]!.messages[0]!.content.includes('引文'))
-    // 所有 CHANNEL prompt 首行都是 TASK: CHANNEL
-    assert.ok(bodies.every((b) => b.messages[0]!.content.startsWith('TASK: CHANNEL')))
+    assert.ok(c2.every((b) => fullOf(b).includes('## 本章台账机械项')))
+    const c5 = bodies.filter((b) => fullOf(b).includes('channel: C5'))
+    assert.ok(c5[0] !== undefined && fullOf(c5[0]).includes('引文'))
+    // 所有 CHANNEL prompt 的 task 段首行都是 TASK: CHANNEL（mock-dsapi 行锚定分派）
+    assert.ok(bodies.every((b) => b.messages[b.messages.length - 1]!.content.startsWith('TASK: CHANNEL')))
+    assert.ok(bodies.every((b) => b.messages[0]!.role === 'system'), '三段式：首条为 system')
 
     // 候选：path=channel:<Cx>，channel='Cx'，已回定位
     assert.ok(r.candidates.length >= 1)
@@ -609,7 +637,7 @@ test('runChannel：单通道入口返回 ModelCandidate[]；两次失败 → fai
       let c5fails = 0
       const fetchImpl = async (u: unknown, init: unknown): Promise<Response> => {
         const body = JSON.parse(String((init as { body?: unknown }).body)) as Body
-        if (body.messages[0]!.content.includes('channel: C5') && c5fails < 2) {
+        if (body.messages.map((m) => m.content).join('\n').includes('channel: C5') && c5fails < 2) {
           c5fails += 1
           return new Response(JSON.stringify({ error: { message: 'down' } }), { status: 503, headers: { 'content-type': 'application/json' } })
         }

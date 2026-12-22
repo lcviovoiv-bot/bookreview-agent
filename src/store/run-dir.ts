@@ -33,7 +33,7 @@ export const OutLayout = {
   audit: 'audit.json',
   disagreement: 'disagreement.json',
   unconfirmedList: 'unconfirmed-list.md',
-  /** v2.0 §3.3：三审工作流状态（阶段/签核/双交付物记录） */
+  /** v2.0 §3.5：单编辑工作流状态（upload→review→fix→format→export→recheck；锁 format 必须在 fix 之后） */
   workflowState: 'workflow-state.json',
   runtime: 'runtime.json',
   // ---- 流水线阶段产物（§6 S0–S9） -----------------------------------------

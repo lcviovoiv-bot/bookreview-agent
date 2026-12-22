@@ -2,8 +2,8 @@
  * src/llm/index.ts —— llm 层统一出口（B0-01）。
  * 别的模块只从这里 import：LlmClient / chatJson / extractJson / repairJson / 续写工具 / doctor / LlmOptions…
  */
-export { LlmClient, chatOnce, pickChoice, isResponseFormatError, isAuthError, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_MS } from './client.ts'
-export type { ChatOpts, ChatJsonOpts, ChatRoleOpts, ChatJsonRoleOpts } from './client.ts'
+export { LlmClient, chatOnce, pickChoice, isResponseFormatError, isAuthError, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_MS, PrefixCacheTracker, prefixFirstMessages } from './client.ts'
+export type { ChatOpts, ChatJsonOpts, ChatRoleOpts, ChatJsonRoleOpts, PrefixCacheStats } from './client.ts'
 export type { LlmOptions, ChatMessage, ChatResult, ChatUsage, LlmStats } from './types.ts'
 export { ModelRouter, MODEL_ROLES, defaultModelRouter, normalizeModelRole } from './router.ts'
 export type { ModelRole, ModelEffort, RoleConfig, ModelRouterOptions } from './router.ts'

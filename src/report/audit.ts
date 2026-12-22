@@ -414,7 +414,7 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
     if (input.compliance) {
       // 合规披露：报告必须含合规小节；有 risk 项时必须出现「待核」；不得出现禁语（已由上方全面检查）。
       const hasSection = reportMd.includes('出版国标合规补丁')
-      const riskN = (input.compliance.tripleReview?.overlaps?.length ?? 0) + (input.compliance.publishingRisks?.risks?.length ?? 0)
+      const riskN = input.compliance.publishingRisks?.risks?.length ?? 0
       const riskDisclosed = riskN === 0 || reportMd.includes('待核')
       const ok = hasSection && riskDisclosed
       push(

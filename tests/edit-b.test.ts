@@ -472,7 +472,8 @@ test('runLearn：有 llm → 提示词首行 TASK: LEARN，temperature=0，候�
     let seenTemp: number | undefined
     const fake = {
       chatJson: async (messages: { role: string; content: string }[], opts?: { temperature?: number }) => {
-        seenPrompt = messages[0]!.content
+        // v2.0 Prefix-First 三段式：messages[0]=system 总宪章，TASK 契约行在 task 段首行 → 拼接全文再按行找
+        seenPrompt = messages.map((m) => m.content).join('\n')
         seenTemp = opts?.temperature
         return {
           value: { candidates: [{ kind: 'lexicon', ruleId: 'R-LEX-001', wrong: '做为', right: '作为', reason: '手改 1 次' }] },
@@ -482,7 +483,7 @@ test('runLearn：有 llm → 提示词首行 TASK: LEARN，temperature=0，候�
     } as unknown as LlmClient
 
     const res = await runLearn({ outDir: out, actions, changes: [], llm: fake })
-    assert.equal(seenPrompt.split('\n')[0], 'TASK: LEARN')
+    assert.ok(/^TASK:\s*LEARN\s*$/m.test(seenPrompt), 'prompt 含 TASK: LEARN 契约行（三段式下在 task 段首行）')
     assert.equal(seenTemp, 0)
     assert.equal(res.calls, 1)
     assert.equal(res.candidates.length, 1)

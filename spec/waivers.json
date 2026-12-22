@@ -1,0 +1,41 @@
+{
+  "schema": "bookreview/waivers/1",
+  "description": "结构化可过期豁免账本（v2.0 §3.6 第 4 条）。任何开发期临时妥协必须在此登记：决策号（docs/DECISIONS.md）、失效里程碑、理由。到期（expiresAt <= currentMilestone）自动失效并阻断门禁（eval/ci-assert.ts 的 waiver-not-expired 断言）。豁免只能被删除或延期，不得用来放宽已落地的门禁断言。",
+  "currentMilestone": "v2.0-GA",
+  "milestones": [
+    { "id": "v1.7.1", "meaning": "Phase 0 立即止血" },
+    { "id": "v2.0-alpha", "meaning": "Phase 1 引擎跃迁" },
+    { "id": "v2.0-GA", "meaning": "Phase 2 生产闭环（当前）" },
+    { "id": "B6-prod", "meaning": "B6 评测 + 真实书稿试点 / 生产交付前" },
+    { "id": "v2.1-STEM", "meaning": "Phase 3 理工与校样扩展" }
+  ],
+  "waivers": [
+    {
+      "id": "W-001",
+      "decision": "D-054",
+      "subject": "知识包首版底线：开发期 mock 包以程序化合成条目达标，非权威",
+      "scope": "src/spec/pack-baselines.spec.ts · manifest.profile=dev-mock",
+      "reason": "M-K1 / M-K2 / M-K3 首版底线（M-K1 60,019 / M-K2 3,150 / M-K3 28,387）目前由 tools/build-mock-packs.ts 确定性合成 internal-dev 条目达成，非权威数据；真实权威数据属 B2D 数据工程（v1.7 §9.2），不占开发关键路径。",
+      "expiresAt": "B6-prod",
+      "blocksWhenExpired": "prod-baseline 打包与 eval/gate.ts --prod"
+    },
+    {
+      "id": "W-002",
+      "decision": "D-055",
+      "subject": "etype 对照表 13 项中 2 项如实标 gap（译文检查 / 不规范名词）",
+      "scope": "src/mechanical/etype-map.ts · src/spec/etype-registry.spec.ts",
+      "reason": "两项属语义项（译文整句润色 / 国标术语表覆盖率），首版仅 advice（C 类）或不覆盖；对照表如实披露 11/13，不做假覆盖。gap 项在注册表里以反证样本锁定（确定性层 0 命中）。",
+      "expiresAt": "v2.1-STEM",
+      "blocksWhenExpired": "etype-coverage / etype-samples 断言"
+    },
+    {
+      "id": "W-003",
+      "decision": "D-054",
+      "subject": "开发期 packs/ 产物不入库、包体 ~34MB 接受",
+      "scope": "packs/ · src/pack/index-sqlite.ts",
+      "reason": "packs/ 是 gitignored 开发期产物，不入交付制品；构建 2.8s、两次 sha256 一致，底线达标 + 索引完整优先于包体大小。",
+      "expiresAt": "B6-prod",
+      "blocksWhenExpired": "交付制品清单"
+    }
+  ]
+}

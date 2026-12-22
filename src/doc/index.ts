@@ -21,7 +21,7 @@
  *    tex 块带 texSourceStart/End 与 texProtected 元数据；数学环境 excluded:'code'（只读保护）。
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { basename, extname } from 'node:path'
+import { basename, dirname, extname } from 'node:path'
 import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { assembleChapters } from './assemble.ts'
@@ -30,7 +30,7 @@ import { parseEpub } from './epub.ts'
 import { parseMdText } from './md.ts'
 import { parsePdf } from './pdf.ts'
 import { parseTxtText } from './txt.ts'
-import { parseTexText, parseTexFile } from './tex.ts'
+import { expandTexIncludes, parseTexText, parseTexFile } from './tex.ts'
 import type { TexParseResult, TexEditAction, TexPatchOptions, TexPatchResult } from './tex.ts'
 import type { DocDiagnostics, DocParseResult, ParsedDoc, RawBlock, RawChapter } from './types.ts'
 
@@ -166,8 +166,20 @@ export async function parseDocument(path: string): Promise<ParsedDoc> {
     case 'md': result = parseMdText(buf.toString('utf8')); break
     case 'txt': result = parseTxtText(buf.toString('utf8')); break
     case 'tex': {
-      const tex = parseTexText(buf.toString('utf8'))
-      result = { blocks: tex.blocks, title: tex.title, diagnostics: { notes: ['source=tex', ...tex.diagnostics.notes] } }
+      const expanded = expandTexIncludes(buf.toString('utf8'), dirname(path))
+      const tex = parseTexText(expanded.text)
+      result = {
+        blocks: tex.blocks,
+        title: tex.title,
+        diagnostics: {
+          notes: [
+            'source=tex',
+            ...(expanded.includedFiles.length > 0 ? [`texIncludes=${expanded.includedFiles.join(',')}`] : []),
+            ...expanded.warnings,
+            ...tex.diagnostics.notes,
+          ],
+        },
+      }
       break
     }
     default: throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}`)

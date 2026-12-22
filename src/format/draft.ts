@@ -9,7 +9,8 @@
  *  - **不写 runtime.json**（formatCalls 不计入 328 / 492；review / fix 固定写 formatCalls: 0）。
  */
 import { join } from 'node:path'
-import { renderPrompt } from '../agents/prompts.ts'
+import { renderPromptSegments } from '../agents/prompts.ts'
+import { prefixFirstMessages } from '../llm/index.ts'
 import { FORMAT_RULE_IDS } from '../mechanical/types.ts'
 import { readJsonOr, writeJson } from '../util/json.ts'
 import { BrError } from '../util/errors.ts'
@@ -59,8 +60,8 @@ export async function draftFormatSpec(llm: FormatDraftLlm, plainText: string, ou
   byRequest[requestTag] = calls
   writeJson(callsFile, { requestTag, calls, limit: FORMAT_DRAFT_LIMIT, byRequest })
 
-  const prompt = renderPrompt('FORMAT_SPEC', { text: plainText, requestText: plainText })
-  const { value } = await llm.chatJson<DraftReply>([{ role: 'user', content: prompt }], { temperature: 0 })
+  const prompt = renderPromptSegments('FORMAT_SPEC', { text: plainText, requestText: plainText })
+  const { value } = await llm.chatJson<DraftReply>(prefixFirstMessages(prompt), { temperature: 0 })
 
   const known = FORMAT_RULE_IDS as readonly string[]
   const rules: FormatRequest['rules'] = []

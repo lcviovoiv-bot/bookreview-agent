@@ -155,7 +155,10 @@ export interface FuseInputLike {
   coverage?: unknown
   bookTitle?: string
   bookId?: string
+  /** 已丢弃的未锚定候选（原样带入输出） */
   unanchored?: ModelCandidate[]
+  /** B-9：K 包权威原文条目（M-K2 / M-K3），供 cite_suspect 做 Myers 近邻逐字比对 */
+  citeAuthorities?: unknown[]
 }
 
 export interface DisagreementLike {
@@ -198,7 +201,10 @@ export interface ReviewRunResult {
   doc?: ReviewDocument
   quality?: QualityReport
   coverage?: Coverage
+  /** 已丢弃的未锚定候选（原样带入输出） */
   unanchored?: ModelCandidate[]
+  /** B-9：K 包权威原文条目（M-K2 / M-K3），供 cite_suspect 做 Myers 近邻逐字比对 */
+  citeAuthorities?: unknown[]
   disagreement?: DisagreementLike[]
   /** 'ok' = fuse.arbitrate 成功；'fallback' = 用了最小 ReviewDocument 桩 */
   fuse?: 'ok' | 'fallback'
@@ -249,6 +255,12 @@ export interface RunReviewOptions {
   contextWindow?: number
   /** 覆盖 maxOutputTokens（token；缺省 RUNTIME_DEFAULTS.maxOutputTokens = 4096）。只用于单窗 token 预检告警 */
   maxOutputTokens?: number
+  /** B-7：编辑额外要求（未传时自动回读 outDir/runtime.json 的 userPrompt），注入 S4/S6/合规提示词 */
+  userPrompt?: string
+  /** B-13：增量返稿复核范围（仅审这些 chapterId；未传或空数组则审全书） */
+  chapterIds?: readonly string[]
+  /** B-10：可选本地公式 OCR 只读侧车 JSON 路径（未传且环境变量 FORMULA_OCR_URL 存在时自动走回环 HTTP 侧车） */
+  formulaOcrSidecar?: string
 }
 
 export interface ReviewFromBmOptions extends Omit<RunReviewOptions, 'docPath'> {
@@ -460,7 +472,7 @@ interface StagesOpts extends ReviewFromBmOptions {
   sourceBuf?: Buffer
 }
 
-async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
+async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   const p = initRunDir(o.outDir)
   const outDir = p.root
   const asOf = typeof o.asOf === 'string' && o.asOf.trim() !== '' ? o.asOf.trim() : today()
@@ -471,6 +483,20 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     typeof o.callBudgetHardCap === 'number' && o.callBudgetHardCap > 0 ? Math.floor(o.callBudgetHardCap) : CALL_BUDGET.hardCap
 
   const warnings: string[] = []
+  // B-13：显式传 chapterIds 时，仅对受影响章节执行增量审阅（S2/S3/S4/S6/S7 真实按章裁剪）
+  const scopedIds = Array.isArray(o.chapterIds)
+    ? [...new Set(o.chapterIds.filter((x): x is string => typeof x === 'string' && x.trim() !== ''))]
+    : []
+  let bm: BookMap = bmInput
+  if (scopedIds.length > 0) {
+    const allow = new Set(scopedIds)
+    const chapters = bmInput.chapters.filter((c) => allow.has(c.chapterId))
+    const blocks = bmInput.blocks.filter((b) => allow.has(b.chapterId))
+    if (chapters.length > 0) {
+      bm = { ...bmInput, chapters, blocks }
+      warnings.push(`增量返稿复核：仅审受影响章节 ${chapters.map((c) => c.chapterId).join(', ')}（共 ${chapters.length}/${bmInput.chapters.length} 章）`)
+    }
+  }
   const written: string[] = []
   const put = (rel: string): void => {
     if (!written.includes(rel)) written.push(rel)
@@ -521,6 +547,31 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     if (authAborted) return
     authAborted = true
     warnings.push(`LLM 端点凭证失效（401 / 403）：${stage} 起停止新增调用（已完成的阶段产物照常落盘；请修复凭证后用 --resume 续跑）`)
+  }
+
+  // ---- B-7：解析编辑额外要求（opts.userPrompt 优先，否则回读 outDir/runtime.json），注入 S4/S6 与合规模块 ----
+  let resolvedUserPrompt = typeof o.userPrompt === 'string' ? o.userPrompt.trim() : ''
+  if (!resolvedUserPrompt) {
+    try {
+      const prevRt = JSON.parse(readFileSync(join(outDir, 'runtime.json'), 'utf8')) as { userPrompt?: unknown }
+      if (typeof prevRt?.userPrompt === 'string') resolvedUserPrompt = prevRt.userPrompt.trim()
+    } catch { /* no prior runtime.json */ }
+  }
+  let userPromptBlock = ''
+  if (resolvedUserPrompt) {
+    try {
+      const upMod = (await import('../viewer/upload.ts')) as unknown as {
+        normalizeUserPrompt?: (x: { text: string }) => unknown
+        userPromptSection?: (p: unknown) => string
+      }
+      if (typeof upMod.normalizeUserPrompt === 'function' && typeof upMod.userPromptSection === 'function') {
+        userPromptBlock = upMod.userPromptSection(upMod.normalizeUserPrompt({ text: resolvedUserPrompt }))
+      } else {
+        userPromptBlock = `## 编辑重点与额外要求\n${resolvedUserPrompt}`
+      }
+    } catch {
+      userPromptBlock = `## 编辑重点与额外要求\n${resolvedUserPrompt}`
+    }
   }
 
   // ---- S3 机械层（0 次调用） ----
@@ -783,7 +834,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
           windowKeysReviewed.add(key)
         } else {
           try {
-            res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), { precision })
+            res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
+              precision,
+              ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
+            })
           } catch (e) {
             if (!isAuthError(e)) throw e
             authAbort('S4')
@@ -977,7 +1031,10 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
       } else {
         const callsBeforeChannel = llm.stats.calls
         try {
-          res = await runChannelDetailed(ch, llm, bm, channelCtx, { maxBookChars: o.maxBookChars })
+          res = await runChannelDetailed(ch, llm, bm, channelCtx, {
+            maxBookChars: o.maxBookChars,
+            ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
+          })
         } catch (e) {
           // 凭证失效：不落检查点（--resume 会重跑该通道），其余通道记未完成
           if (!isAuthError(e)) throw e
@@ -1045,6 +1102,98 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     }
   }
 
+  // ---- B-10：STEM 公式抽取 + 符号一致性台账（OMML / LaTeX / 只读 OCR 侧车；纯确定性、零外联） ----
+  try {
+    const stemInputs: import('../stem/symbol-ledger.ts').SymbolFormulaInput[] = []
+    if (bm.source === 'docx' && typeof bm.sourcePath === 'string' && existsSync(bm.sourcePath)) {
+      const { extractDocxOmmlFormulas } = await import('../doc/docx.ts')
+      const ommls = extractDocxOmmlFormulas(readFileSync(bm.sourcePath))
+      for (const f of ommls) {
+        const blk = bm.blocks.find((b) => b.docxParagraph === f.paraIndex) ?? bm.blocks[0]
+        if (!blk) continue
+        stemInputs.push({
+          formulaId: f.formulaId,
+          latex: f.latex,
+          source: 'omml',
+          location: { chapterId: blk.chapterId, blockId: blk.blockId, charStart: 0, charEnd: Math.min(blk.text.length, 32) },
+        })
+      }
+    }
+    const pushSidecarEntries = (sidecar: import('../stem/ocr-sidecar.ts').LoadedOcrSidecar): void => {
+      for (const e of sidecar.entries) {
+        const best = e.chosen ?? e.candidates[0]
+        const blk = bm.blocks.find((b) => b.blockId === e.blockId)
+        if (!blk || !best?.latex) continue
+        stemInputs.push({
+          formulaId: `ocr-${e.blockId}`,
+          latex: best.latex,
+          source: 'sidecar',
+          confidence: best.confidence,
+          location: {
+            chapterId: blk.chapterId,
+            blockId: blk.blockId,
+            charStart: e.charStart ?? 0,
+            charEnd: e.charEnd ?? Math.min(blk.text.length, 32),
+          },
+        })
+      }
+    }
+    let ocrDisclosure: unknown = null
+    if (typeof o.formulaOcrSidecar === 'string' && o.formulaOcrSidecar.trim() !== '') {
+      const { loadOcrSidecar, ocrSidecarDisclosure } = await import('../stem/ocr-sidecar.ts')
+      const sidecar = loadOcrSidecar(o.formulaOcrSidecar.trim())
+      ocrDisclosure = ocrSidecarDisclosure(sidecar)
+      if (sidecar) pushSidecarEntries(sidecar)
+    } else if (process.env.FORMULA_OCR_URL) {
+      const { loadOcrSidecarViaHttp } = await import('../stem/ocr-sidecar.ts')
+      const httpRes = await loadOcrSidecarViaHttp({
+        url: process.env.FORMULA_OCR_URL,
+        blockIds: bm.blocks.slice(0, 200).map((b) => b.blockId),
+      })
+      ocrDisclosure = httpRes.disclosure
+      if (httpRes.sidecar) pushSidecarEntries(httpRes.sidecar)
+      else if (httpRes.reason) warnings.push(`STEM OCR 回环侧车不可用（已跳过）：${httpRes.reason}`)
+    }
+    if (stemInputs.length > 0 || ocrDisclosure) {
+      const { buildSymbolFormulaLedger } = await import('../stem/symbol-ledger.ts')
+      const stemLedger = buildSymbolFormulaLedger(stemInputs)
+      writeJson(join(outDir, 'stem-ledger.json'), {
+        schemaVersion: 'bookreview/stem-ledger/1',
+        formulaCount: stemInputs.length,
+        ocrDisclosure,
+        ...stemLedger,
+      })
+      put('stem-ledger.json')
+      if (stemLedger.issues.length > 0) {
+        warnings.push(`STEM 符号台账检出 ${stemLedger.issues.length} 处公式符号一致性待核项（详见 stem-ledger.json）`)
+      }
+    }
+  } catch (e) {
+    warnings.push(`STEM 公式台账跳过: ${errMsg(e)}`)
+  }
+
+  // ---- B-9：从已装载的 M-K2 / M-K3 知识包抽取权威原文池，供 arbitrate 对 cite_suspect 做 Myers 近邻 Diff ----
+  const citeAuthorities: {
+    entryId: string; packId: string; kind?: string; text: string; packVersion: string; effectiveFrom: string | null; packBuiltAt: string
+  }[] = []
+  for (const lp of loadedPacks) {
+    const pid = lp.manifest.packId
+    if (!pid.startsWith('M-K2') && !pid.startsWith('M-K3')) continue
+    for (const e of lp.entries) {
+      const txt = typeof e.text === 'string' ? e.text.trim() : ''
+      if (txt.length < 6) continue
+      citeAuthorities.push({
+        entryId: e.entryId,
+        packId: pid,
+        kind: e.kind,
+        text: txt,
+        packVersion: lp.manifest.version,
+        effectiveFrom: (lp.manifest as unknown as { dataAsOf?: string | null }).dataAsOf ?? null,
+        packBuiltAt: lp.manifest.builtAt,
+      })
+    }
+  }
+
   // ---- S7 融合裁决（fuse；动态 import + 容错） ----
   const fuseInput: FuseInputLike = {
     bm,
@@ -1061,6 +1210,7 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
     bookTitle: bm.title,
     bookId: bm.bookId,
     unanchored,
+    ...(citeAuthorities.length > 0 ? { citeAuthorities } : {}),
   }
 
   let fuseOut: FuseOutputLike | null = null
@@ -1115,14 +1265,39 @@ async function runStages(bm: BookMap, o: StagesOpts): Promise<ReviewRunResult> {
   let md = ''
   let html = ''
   // v2.0 §3.7：出版国标合规补丁（纯程序、零外联）。总字数用 BookMap 全书字符数（版面检查字数口径）。
+  // B-2：补齐实参（manuscriptTexts / frontMatter / coreBlockIds / headers / editorFocus）——
+  // 由 src/compliance/extract.ts 从 BookMap 与既有 runtime.json 确定性抽取（抽不到不传，不据此降级）。
   let compliance: import('../compliance/types.ts').ComplianceResult | null = null
   try {
     const compMod = (await import('../compliance/index.ts')) as unknown as {
       runCompliance?: (i: unknown) => import('../compliance/types.ts').ComplianceResult
     }
+    const extMod = (await import('../compliance/extract.ts')) as unknown as {
+      complianceInputsFromBookMap?: (i: unknown) => {
+        manuscriptTexts: string[]; frontMatter: Record<string, string>; coreBlockIds: string[]; headers: string[]; editorFocus: string
+      }
+    }
     if (typeof compMod.runCompliance === 'function') {
       const totalChars = bm.chapters.reduce((n, c) => n + (c.charCount ?? 0), 0)
-      compliance = compMod.runCompliance({ comments: doc.comments, totalChars })
+      let runtimePrev: unknown = null
+      try { runtimePrev = JSON.parse(readFileSync(join(outDir, 'runtime.json'), 'utf8')) } catch { runtimePrev = null }
+      const compIn = typeof extMod.complianceInputsFromBookMap === 'function'
+        ? extMod.complianceInputsFromBookMap({ bm, runtime: runtimePrev })
+        : { manuscriptTexts: [], frontMatter: {}, coreBlockIds: [], headers: [], editorFocus: '' }
+      // 编辑重点：runtime.json 的 userPrompt（若调用方以 opts 显式传入则优先）。
+      const focusOpt = (o as unknown as { userPrompt?: unknown }).userPrompt
+      const editorFocus = typeof focusOpt === 'string' && focusOpt.trim() !== '' ? focusOpt.trim() : compIn.editorFocus
+      // reportText：本次调用点位于报告渲染**之前**，尚无独立报告文本；历史 report.md 内含合规小节自身的
+      // 「地图审图号」等表头字面，回灌会自触发关键词预警（误报），故不传（有输入依据才判）。
+      compliance = compMod.runCompliance({
+        comments: doc.comments,
+        totalChars,
+        manuscriptTexts: compIn.manuscriptTexts,
+        frontMatter: compIn.frontMatter,
+        coreBlockIds: compIn.coreBlockIds,
+        headers: compIn.headers,
+        ...(editorFocus ? { editorFocus } : {}),
+      })
     }
   } catch {
     compliance = null

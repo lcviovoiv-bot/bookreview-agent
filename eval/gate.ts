@@ -10,15 +10,19 @@
  *   5. e2e-smoke        起 tools/mock-dsapi.ts → cli doctor → review fixtures/sample-book.md
  *                       → audit-review → eval/replay-check.ts → export×4 → learn
  *   6. eval             eval/eval.ts --mock（缺失则 SKIP，不算失败）
+ *   7. prod-profile     仅 `--prod`：已装知识包全部须为 prod-baseline（dev-mock 硬阻断；v2.0 §3.6 pack-baselines）
  *
- * 用法：`node eval/gate.ts [--skip-e2e] [--skip-eval] [--keep]`
+ * 用法：`node eval/gate.ts [--skip-e2e] [--skip-eval] [--keep] [--prod]`
  * 输出：每步一行 `PASS|FAIL|SKIP <step> <ms>ms <detail>`，末尾 JSON 汇总。
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { PackManifest } from '../src/pack/types.ts'
+import { assertProdProfile } from '../src/spec/pack-baselines.spec.ts'
+import { zipRead } from '../src/util/zip.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const NODE = process.execPath
@@ -153,6 +157,74 @@ if (!argv.has('--skip-eval')) {
     // 被设计性地降为 risk（正确行为，非缺陷），使 K 组召回不可测。用包的数据日期跑，K 组才有意义。
     const r = run([join(ROOT, 'eval', 'eval.ts'), '--mock', '--as-of', '2026-01-20'], { timeoutMs: 900_000 })
     return { status: r.ok ? 'PASS' : 'FAIL', detail: r.ok ? tail(r.out, 200) : tail(r.out + r.err) }
+  })
+}
+
+// ---------------------------------------------------------------- 7 prod（--prod：生产交付门禁）
+
+if (argv.has('--prod')) {
+  step('prod-profile', () => {
+    // v2.0 §3.6 pack-baselines：生产交付不得带 dev-mock 知识包（硬阻断）。
+    // 只读已装包的 manifest（不重新打包、不改 packs/）。
+    try {
+      const installed = join(ROOT, 'packs', 'installed')
+      if (!existsSync(installed)) return { status: 'SKIP', detail: 'packs/installed 不存在（未构建知识包）' }
+      const files = readdirSync(installed).filter((f) => f.endsWith('.bpkg'))
+      if (files.length === 0) return { status: 'SKIP', detail: 'packs/installed 下无 .bpkg' }
+      const manifests: PackManifest[] = []
+      for (const f of files) {
+        try {
+          const buf = readFileSync(join(installed, f))
+          const m = zipRead(buf).find((e) => e.name === 'manifest.json')
+          if (m) manifests.push(JSON.parse(m.data.toString('utf8')) as PackManifest)
+        } catch (e) {
+          return { status: 'FAIL', detail: `读 ${f} 失败：${e instanceof Error ? e.message : String(e)}` }
+        }
+      }
+      const r = assertProdProfile(manifests)
+      return r.ok
+        ? { status: 'PASS', detail: `${manifests.length} 个已装包均为 prod-baseline` }
+        : { status: 'FAIL', detail: r.reason ?? 'prod profile 门禁失败' }
+    } catch (e) {
+      return { status: 'FAIL', detail: e instanceof Error ? e.message : String(e) }
+    }
+  })
+}
+
+// ---------------------------------------------------------------- 7–9 v2.0 Phase 1 验收（只加严）
+
+if (!argv.has('--skip-phase1')) {
+  step('adversarial', () => {
+    if (!existsSync(join(ROOT, 'eval', 'adversarial.ts'))) return { status: 'SKIP', detail: 'eval/adversarial.ts 未落盘' }
+    const r = run([join(ROOT, 'eval', 'adversarial.ts'), '--json'], { timeoutMs: 600_000 })
+    let detail = tail(r.out + r.err)
+    try {
+      const j = JSON.parse(r.out) as { chars?: number; hits?: number; per10k?: number; ok?: boolean }
+      detail = `${j.hits ?? '?'} 条误报 / ${j.chars ?? '?'} 字 = ${(j.per10k ?? -1).toFixed(3)} 条/万字（门槛 ≤0.8）；ok=${String(j.ok)}`
+    } catch { /* 解析失败就回退到 tail */ }
+    return { status: r.ok ? 'PASS' : 'FAIL', detail }
+  })
+
+  step('latechapter', () => {
+    if (!existsSync(join(ROOT, 'eval', 'latechapter.ts'))) return { status: 'SKIP', detail: 'eval/latechapter.ts 未落盘' }
+    const r = run([join(ROOT, 'eval', 'latechapter.ts'), '--json'], { timeoutMs: 1_800_000 })
+    let detail = tail(r.out + r.err)
+    try {
+      const j = JSON.parse(r.out) as { hit?: number; probes?: number; recall?: number; fullReadDiagnostic?: { recall?: number } | null }
+      detail = `默认模式 ${j.hit ?? '?'}/${j.probes ?? '?'} = ${(((j.recall ?? 0)) * 100).toFixed(1)}%（门槛 ≥85%）；直读诊断 ${(((j.fullReadDiagnostic?.recall ?? 0)) * 100).toFixed(1)}%`
+    } catch { /* 解析失败就回退到 tail */ }
+    return { status: r.ok ? 'PASS' : 'FAIL', detail }
+  })
+
+  step('perf', () => {
+    if (!existsSync(join(ROOT, 'eval', 'perf.ts'))) return { status: 'SKIP', detail: 'eval/perf.ts 未落盘' }
+    const r = run([join(ROOT, 'eval', 'perf.ts'), '--json'], { timeoutMs: 1_800_000 })
+    let detail = tail(r.out + r.err)
+    try {
+      const j = JSON.parse(r.out) as { rounds?: number; calls?: number; roundReduction?: number }
+      detail = `${j.rounds ?? '?'} 轮 / ${j.calls ?? '?'} 次调用 → 压降 ${(((j.roundReduction ?? 0)) * 100).toFixed(1)}%（门槛 ≥75%）`
+    } catch { /* 解析失败就回退到 tail */ }
+    return { status: r.ok ? 'PASS' : 'FAIL', detail }
   })
 }
 

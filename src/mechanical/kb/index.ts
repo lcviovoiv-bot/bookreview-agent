@@ -37,7 +37,7 @@ import type { LoadedPack } from '../../pack/types.ts'
 import { checkAffairs } from './affairs.ts'
 import { checkEra } from './era.ts'
 import { checkLaw } from './law.ts'
-import { checkNorms } from './norms.ts'
+import { checkNorms, normalizeConceptCandidates } from './norms.ts'
 import { checkPolitical } from './political.ts'
 import { choosePacks, downgradeToRisk, scannableBlocks, warnToList } from './shared.ts'
 import type { PackInfo } from './shared.ts'
@@ -55,7 +55,8 @@ export type {
 export { KB_CATEGORY, KB_CHECKER_ID } from './types.ts'
 export { checkPolitical } from './political.ts'
 export { checkLaw, articleNumber, articlesInBlock, attributeArticleToLaw, LAW_ARTICLE_WINDOW } from './law.ts'
-export { checkNorms, DEFINITION_LABEL, NORM_KINDS } from './norms.ts'
+export { checkNorms, DEFINITION_LABEL, NORM_KINDS, isNormKind, normalizeConceptCandidates, lookupDefinitionIds } from './norms.ts'
+export type { DefinitionTrigger } from './norms.ts'
 export { checkEra, convertedYear, statedYearNear, placeAdminConflict, ERA_CONTEXT_WINDOW } from './era.ts'
 export {
   checkAffairs,
@@ -255,8 +256,11 @@ export function checkKb(bm: BookMap, packs: LoadedPack[], opts: KbOptions): KbRe
   const { skipped: blocksSkipped } = scannableBlocks(bm)
 
   // 3) 顺序跑 5 个子检查器
+  //    辞书 definition 按需点查（task-65 / 炸弹#6）：S4/PROOF 报出的 concept 候选词经 opts.conceptCandidates 传入，
+  //    未给则只按显式定义句式触发（types.ts 冻结，扩展字段在此就地读取，不改共享契约）。
+  const conceptCandidates = normalizeConceptCandidates((opts as KbOptions & { conceptCandidates?: unknown })?.conceptCandidates)
   const passes = [
-    checkNorms(bm, packInfos, ctx),
+    checkNorms(bm, packInfos, ctx, conceptCandidates),
     checkEra(bm, packInfos, ctx),
     checkPolitical(bm, packInfos, ctx),
     checkLaw(bm, packInfos, ctx),

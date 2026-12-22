@@ -53,6 +53,8 @@ export interface ParsedDoc {
   diagnostics?: DocDiagnostics
   /** 可选：pdf 无文本层（扫描件）→ true */
   scanned?: boolean
+  /** B-10：可选公式抽取记录（OMML / LaTeX / OCR 侧车），供 STEM 符号台账消费 */
+  formulas?: { formulaId: string; latex: string; blockIndex: number; source: 'omml' | 'tex' | 'ocr' }[]
 }
 
 /**

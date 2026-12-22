@@ -28,6 +28,11 @@ export interface DocxLocatorRef {
   paraIndexInPart: number
   /** 表格单元格坐标（R1C1 起）；仅当该 w:p 位于 w:tc 内时给出 */
   cellRef?: string
+  /**
+   * v2.0 / AUDIT-C M-8：该单元格所属**表格**在部件内的 1 起序号（w:tbl 文档序）。
+   * 多表格文档里 `cellRef`（R1C1）在不同表之间重复，必须与 tblIndex 组合才是唯一单元格坐标。
+   */
+  tblIndex?: number
   /** 脚注/尾注/批注的 w:id（字符串） */
   noteId?: string
   /**
@@ -234,8 +239,8 @@ function decode(s: string): string {
   })
 }
 
-/** 表格单元格坐标：从 w:p 向上找 w:tc，再数它在 w:tr / w:tbl 中的序号。 */
-function cellRefOf(els: El[], pIdx: number): string | undefined {
+/** 表格单元格坐标：从 w:p 向上找 w:tc，再数它在 w:tr / w:tbl 中的序号（tblIndex = 1 起的 w:tbl 文档序）。 */
+function cellRefOf(els: El[], pIdx: number): { cellRef: string; tblIndex: number } | undefined {
   let tc = els[pIdx]!.parent
   while (tc >= 0 && els[tc]!.local !== 'tc') tc = els[tc]!.parent
   if (tc < 0) return undefined
@@ -259,7 +264,11 @@ function cellRefOf(els: El[], pIdx: number): string | undefined {
   const row = rowEls.indexOf(tr) + 1
   const col = cellEls.indexOf(tc) + 1
   if (row < 1 || col < 1) return undefined
-  return `R${row}C${col}`
+  // M-8：多表格文档里 cellRef（R1C1）在不同 w:tbl 间重复 → 补 tblIndex（该 w:tbl 在部件内 w:tbl 文档序，1 起）。
+  // 嵌套表（w:tc 内的 w:tbl）也用「部件内 w:tbl 文档序」——与外层表同样唯一可辨。
+  let tblIndex = 0
+  for (let k = 0; k <= tbl && k < els.length; k++) if (els[k]!.local === 'tbl') tblIndex++
+  return { cellRef: `R${row}C${col}`, tblIndex }
 }
 
 /** 祖先 w:footnote / w:endnote / w:comment 的 w:id。 */
@@ -311,13 +320,15 @@ export function locateInPart(partUri: string, xml: string): LocatedParagraph[] {
     const idx = pi++
     if (isSeparatorNote(xml, els, i)) continue // 分隔符注不产生块（docx.ts 跳过），仍占段序
     const info = paragraphText(xml, els, i)
-    const cellRef = cellRefOf(els, i)
+    const cell = cellRefOf(els, i)
+    const cellRef = cell?.cellRef
     const note = ancestorNoteId(xml, els, i)
     const kind: LocatedParagraph['kind'] = note?.kind ?? (cellRef ? 'table-cell' : partKind(partUri))
     const loc: LocatedParagraph = {
       partUri,
       paraIndexInPart: idx,
       ...(cellRef ? { cellRef } : {}),
+      ...(cell ? { tblIndex: cell.tblIndex } : {}),
       ...(note?.id !== undefined ? { noteId: note.id } : {}),
       kind,
       inTable: Boolean(cellRef),

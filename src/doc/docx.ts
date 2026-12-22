@@ -32,12 +32,44 @@ import { isReferenceHeading } from './assemble.ts'
 import type { BlockType } from '../contracts.ts'
 import type { DocDiagnostics, DocParseResult, RawBlock } from './types.ts'
 import { buildDocxIndex, locateInPart, locatorKey, type DocxLocatorRef, type DocxPackageIndex, type LocatedParagraph } from '../edit/docx-locator.ts'
+import { ommlToLatex } from '../stem/omml-to-latex.ts'
+
+/**
+ * B-10：从 .docx 正文中确定性抽取 OMML 公式（`<m:oMath>` / `<m:oMathPara>`）并转为 LaTeX。
+ * 单条公式转换失败（不支持的 OMML 节点或畸形 XML）只跳过该条，不阻断整书解析。
+ */
+export function extractDocxOmmlFormulas(buf: Buffer): { formulaId: string; latex: string; xml: string; paraIndex: number }[] {
+  const out: { formulaId: string; latex: string; xml: string; paraIndex: number }[] = []
+  try {
+    const entries = zipRead(buf)
+    const docEntry = entries.find(e => e.name === 'word/document.xml')
+    if (!docEntry) return out
+    const xml = docEntry.data.toString('utf8')
+    const pRe = /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g
+    let pm: RegExpExecArray | null
+    let pi = 0
+    while ((pm = pRe.exec(xml)) !== null) {
+      const pXml = pm[0]
+      const mRe = /<m:oMathPara\b[^>]*>[\s\S]*?<\/m:oMathPara>|<m:oMath\b[^>]*>[\s\S]*?<\/m:oMath>/g
+      let mm: RegExpExecArray | null
+      while ((mm = mRe.exec(pXml)) !== null) {
+        try {
+          const conv = ommlToLatex(mm[0])
+          out.push({ formulaId: conv.formulaId, latex: conv.latex, xml: mm[0], paraIndex: pi })
+        } catch { /* 不支持的 OMML 节点静默跳过 */ }
+      }
+      pi++
+    }
+  } catch { /* 非法 zip / xml 静默返回空 */ }
+  return out
+}
 
 /**
  * v2.0 §3.4：为 parseDocx(buf).blocks 的每个块给出对应的多部件定位坐标（与 blocks 一一对应）。
  *
  * - 普通正文 / 标题 / 表内段落块：按 docxParagraph 从 word/document.xml 的段落序取；
- * - 表格块（text 为整表拼接；docxParagraph=-1）：取表中首个有文本的 w:tc/w:p 的 cellRef 坐标；
+ * - 表格块（text 为整表拼接；docxParagraph=-1）：按**表序**（w:tbl 文档序，第 k 个表块 ↔ 第 k 个 w:tbl）取
+ *   该表首个有文本的 w:tc/w:p 的 { cellRef, tblIndex } 坐标（M-8：多表格必须带 tblIndex 才能跨表唯一）；
  * - 脚注 / 尾注 / 页眉 / 页脚 / 批注块：按块类型与序号从对应部件取；
  * - 匹配不上则返回 undefined（调用方按老口径 docxParagraph 处理）。
  *
@@ -53,10 +85,19 @@ export function parseDocxLocators(buf: Buffer): (DocxLocatorRef | undefined)[] {
   let hd = 0
   let ft = 0
   let cm = 0
+  // M-8：表格块按表序（w:tbl 文档序）对齐 —— 第 k 个 table 块 ↔ 第 k 个 w:tbl（同表内多个单元格段落
+  // 的 tblIndex 相同；取该表第一个 table-cell 段落，带 tblIndex 与之匹配）。
+  const tableCellParas = idx.paragraphs.filter(p => p.kind === 'table-cell')
+  const tableTblIndices = [...new Set(tableCellParas.map(p => p.tblIndex ?? 1))].sort((a, b) => a - b)
+  let tblSeq = 0
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]!
     if (b.type === 'table') {
-      out[i] = firstOfKind(idx, 'table-cell')
+      const wantTbl = tableTblIndices[tblSeq++] // 不存在（表内无文本）→ undefined
+      const p = wantTbl === undefined ? undefined : tableCellParas.find(x => (x.tblIndex ?? 1) === wantTbl)
+      out[i] = p
+        ? { partUri: p.partUri, paraIndexInPart: p.paraIndexInPart, ...(p.cellRef ? { cellRef: p.cellRef } : {}), ...(p.tblIndex !== undefined ? { tblIndex: p.tblIndex } : {}) }
+        : firstOfKind(idx, 'table-cell')
       continue
     }
     if (typeof b.docxParagraph === 'number' && b.docxParagraph >= 0) {
@@ -79,13 +120,13 @@ export function parseDocxLocators(buf: Buffer): (DocxLocatorRef | undefined)[] {
   return out
 }
 
-function firstOfKind(idx: { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string }[] }, kind: string): DocxLocatorRef | undefined {
+function firstOfKind(idx: { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string; tblIndex?: number }[] }, kind: string): DocxLocatorRef | undefined {
   return nthOfKind(idx, kind, 0)
 }
 
-function nthOfKind(idx: { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string }[] }, kind: string, n: number): DocxLocatorRef | undefined {
+function nthOfKind(idx: { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string; tblIndex?: number }[] }, kind: string, n: number): DocxLocatorRef | undefined {
   const p = idx.paragraphs.filter(x => x.kind === kind)[n]
-  return p ? { partUri: p.partUri, paraIndexInPart: p.paraIndexInPart, ...(p.cellRef ? { cellRef: p.cellRef } : {}), ...(p.noteId !== undefined ? { noteId: p.noteId } : {}) } : undefined
+  return p ? { partUri: p.partUri, paraIndexInPart: p.paraIndexInPart, ...(p.cellRef ? { cellRef: p.cellRef } : {}), ...(p.tblIndex !== undefined ? { tblIndex: p.tblIndex } : {}), ...(p.noteId !== undefined ? { noteId: p.noteId } : {}) } : undefined
 }
 
 

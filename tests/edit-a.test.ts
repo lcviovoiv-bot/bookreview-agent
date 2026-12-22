@@ -100,8 +100,8 @@ test('单 run 内替换：1 del + 1 ins，w:p 数不变，原稿不动', () => {
   assert.equal(count(doc, '<w:ins '), 1)
   assert.equal(count(doc, '<w:del '), 1)
   assert.equal(count(doc, '<w:p>') + count(doc, '<w:p '), count(DOCUMENT, '<w:p>') + count(DOCUMENT, '<w:p '))
-  assert.match(doc, /<w:del w:id="\d+" w:author="bookreview" w:date="[^"]+"><w:r><w:delText xml:space="preserve">做为<\/w:delText><\/w:r><\/w:del>/)
-  assert.match(doc, /<w:ins w:id="\d+" w:author="bookreview" w:date="[^"]+"><w:r><w:t xml:space="preserve">作为<\/w:t><\/w:r><\/w:ins>/)
+  assert.match(doc, /<w:del w:id="\d+" w:author="审校·自动编校" w:date="[^"]+"><w:r><w:delText xml:space="preserve">做为<\/w:delText><\/w:r><\/w:del>/)
+  assert.match(doc, /<w:ins w:id="\d+" w:author="审校·自动编校" w:date="[^"]+"><w:r><w:t xml:space="preserve">作为<\/w:t><\/w:r><\/w:ins>/)
   assert.match(doc, /<w:r><w:t xml:space="preserve">他<\/w:t><\/w:r><w:del/)
   assert.match(doc, /<\/w:ins><w:r><w:t xml:space="preserve">一名编辑。<\/w:t><\/w:r>/)
   // 其余成员原样

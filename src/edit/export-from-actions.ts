@@ -94,11 +94,19 @@ async function locatorMapFor(sourcePath: string, bm: BookMap): Promise<LocatorMa
     const getCells = async (): Promise<Map<string, { paraIndexInPart: number; text: string }>> => {
       if (cellsByPara) return cellsByPara
       cellsByPara = new Map()
-      const locMod = await tryImport<{ buildDocxIndex: (p: string) => { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; text: string }[] } }>('./docx-locator.ts')
+      const locMod = await tryImport<{ buildDocxIndex: (p: string) => { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; tblIndex?: number; text: string }[] } }>('./docx-locator.ts')
       if (locMod?.buildDocxIndex) {
         try {
           const idx = locMod.buildDocxIndex(sourcePath)
-          for (const p of idx.paragraphs) if (p.kind === 'table-cell' && p.cellRef) cellsByPara.set(`${p.partUri}|${p.cellRef}`, { paraIndexInPart: p.paraIndexInPart, text: p.text })
+          for (const p of idx.paragraphs) {
+            if (p.kind === 'table-cell' && p.cellRef) {
+              // M-8：带 tblIndex 键（区分多表格同 R1C1），保留无 tblIndex 回退键仅在首次写入时不覆盖
+              cellsByPara.set(`${p.partUri}|${p.tblIndex ?? 1}|${p.cellRef}`, { paraIndexInPart: p.paraIndexInPart, text: p.text })
+              if (!cellsByPara.has(`${p.partUri}|${p.cellRef}`)) {
+                cellsByPara.set(`${p.partUri}|${p.cellRef}`, { paraIndexInPart: p.paraIndexInPart, text: p.text })
+              }
+            }
+          }
         } catch { /* ignore */ }
       }
       return cellsByPara
@@ -153,10 +161,13 @@ function systemChange(
   if (blk?.docxParagraph !== undefined) rec.docxParagraph = blk.docxParagraph
   const dl = locatorMap?.get(loc.blockId)
   if (dl) {
-    // 表格块：块文本是整表拼接（行\n 列\t），需把块内偏移映射到单个单元格的段内偏移
+    // 表格块：块文本是整表拼接（行\n 列\t），需把块内偏移映射到单个单元格的段内偏移（M-8：带 tblIndex 区分多表格）
     if (blk && dl.cells && dl.cells.size > 0) {
       const m = tableOffsetToCell(blk.text, loc.charStart, loc.charEnd)
-      const cell = m ? dl.cells.get(`word/document.xml|${m.cellRef}`) : undefined
+      const tblIdx = (dl as { tblIndex?: number }).tblIndex ?? 1
+      const cell = m
+        ? (dl.cells.get(`${dl.partUri}|${tblIdx}|${m.cellRef}`) ?? dl.cells.get(`${dl.partUri}|${m.cellRef}`))
+        : undefined
       if (m && cell) {
         rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, charStart: m.localStart, charEnd: m.localEnd }
       } else {
@@ -333,8 +344,15 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
   let written: ChangeRecord[] = changes
 
   if (modeUsed === 'tracked') {
-    const trackedInputs: TrackedChangeInput[] = changes.map(c => ({
+    const authorKindOf = (c: ChangeRecord): 'auto' | 'compliance' | 'human' | 'format' => {
+      if (c.channel === 'human') return 'human'
+      if (c.ruleId?.startsWith('F-')) return 'format'
+      if (c.origin === 'rule_k' || c.channel === 'confirm') return 'compliance'
+      return 'auto'
+    }
+    const trackedInputs: (TrackedChangeInput & { authorKind?: 'auto' | 'compliance' | 'human' | 'format' })[] = changes.map(c => ({
       commentId: c.commentId, blockId: c.blockId, charStart: c.charStart, charEnd: c.charEnd, old: c.old, new: c.new,
+      authorKind: authorKindOf(c),
       ...(c.docxParagraph !== undefined ? { docxParagraph: c.docxParagraph } : {}),
       ...(c.docxLocator ? { locator: c.docxLocator } : {}),
     }))
@@ -342,9 +360,14 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
       exportTrackedDocx: (o: {
         sourcePath: string
         outPath: string
-        changes: TrackedChangeInput[]
+        changes: (TrackedChangeInput & { authorKind?: 'auto' | 'compliance' | 'human' | 'format' })[]
+        comments?: unknown[]
         bm?: BookMap
       }) => Promise<TrackedExportLike> | TrackedExportLike
+      reviewCommentsToDocxComments?: (
+        review: unknown,
+        opts?: { blockLocator?: (blockId: string, charStart?: number, charEnd?: number) => unknown },
+      ) => unknown[]
     }>('../edit/docx-track.ts')
     const outPath = join(outDir, `修订_${ts}.docx`)
     if (typeof mod?.exportTrackedDocx !== 'function') {
@@ -355,7 +378,34 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
       written = []
     } else {
       try {
-        const r = await mod.exportTrackedDocx({ sourcePath: input.sourcePath, outPath, changes: trackedInputs, bm })
+        // B-11 + M-9：把未关闭批注转成原生 word/comments.xml 批注（含表格单元格映射）一并写入修订稿
+        const docxComments = typeof mod.reviewCommentsToDocxComments === 'function' && doc.comments.length > 0
+          ? mod.reviewCommentsToDocxComments(doc, {
+              blockLocator: (blockId: string, charStart?: number, charEnd?: number) => {
+                const dl = locatorMap.get(blockId)
+                if (!dl) return undefined
+                const blk = blockOf(bm, blockId)
+                if (blk && dl.cells && dl.cells.size > 0 && typeof charStart === 'number' && typeof charEnd === 'number') {
+                  const m = tableOffsetToCell(blk.text, charStart, charEnd)
+                  const tblIdx = (dl as { tblIndex?: number }).tblIndex ?? 1
+                  const cell = m
+                    ? (dl.cells.get(`${dl.partUri}|${tblIdx}|${m.cellRef}`) ?? dl.cells.get(`${dl.partUri}|${m.cellRef}`))
+                    : undefined
+                  if (m && cell) {
+                    return { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, charStart: m.localStart, charEnd: m.localEnd }
+                  }
+                }
+                return { partUri: dl.partUri, paraIndexInPart: dl.paraIndexInPart, ...(dl.cellRef ? { cellRef: dl.cellRef } : {}), ...(dl.noteId !== undefined ? { noteId: dl.noteId } : {}) }
+              },
+            })
+          : undefined
+        const r = await mod.exportTrackedDocx({
+          sourcePath: input.sourcePath,
+          outPath,
+          changes: trackedInputs,
+          ...(docxComments && docxComments.length > 0 ? { comments: docxComments } : {}),
+          bm,
+        })
         if (Array.isArray(r?.problems)) problems.push(...r.problems)
         // 只记实际写入修订稿的条目；写回模块没给 appliedIndexes 时退回「条数相等才全记」。
         const idx = Array.isArray(r?.appliedIndexes)

@@ -35,8 +35,9 @@ import { TYPED_LEDGER_BOOKS, TYPED_LEDGER_LABELS } from '../../structure/ledger.
 import type { Window } from '../windows.ts'
 import { errMsg } from '../../util/errors.ts'
 import { logger } from '../../util/logger.ts'
-import { CHANNEL_NAMES, CHANNEL_TASKS, renderPrompt } from '../prompts.ts'
+import { CHANNEL_NAMES, CHANNEL_TASKS, renderPromptSegments } from '../prompts.ts'
 import type { ChannelTask } from '../prompts.ts'
+import { prefixFirstMessages } from '../../llm/index.ts'
 import type { BookCard, ChapterCard } from '../cards.ts'
 import { anchorQuote, candidateFromRaw, isRecord, strOf } from '../verifier.ts'
 
@@ -71,6 +72,8 @@ export interface ChannelOptions {
   ftsQueryForChannel?: (channel: string) => string
   /** 失败重试次数（默认 1） */
   maxRetries?: number
+  /** B-7：编辑额外要求（由 userPromptSection 格式化，追加到 dynamicTask 保持 Prefix-First） */
+  userPrompt?: string
 }
 
 export interface ChannelRunResult {
@@ -492,15 +495,20 @@ export async function runChannelDetailed(
     }
     if (channel === 'C2') vars.ledgerText = ledgerTextOf(ctx.ledger)
     if (channel === 'C5') vars.citationAudit = citationAuditText(ctx.citationAudit)
-    const prompt = renderPrompt(channel, vars)
+    const prompt = renderPromptSegments(channel, vars)
+    if (typeof opts.userPrompt === 'string' && opts.userPrompt.trim() !== '') {
+      prompt.task = prompt.task ? `${prompt.task}\n\n${opts.userPrompt.trim()}` : opts.userPrompt.trim()
+    }
 
     let ok = false
     let value: unknown = undefined
     let lastErr = ''
+    // v2.0 Prefix-First（§3.2.1）：三段式 [system, shared?, task?]；首行 TASK: CHANNEL 契约不变。
+    const messages = prefixFirstMessages(prompt)
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       calls += 1
       try {
-        const r = await llm.chatJson<unknown>([{ role: 'user', content: prompt }], { temperature })
+        const r = await llm.chatJson<unknown>(messages, { temperature })
         value = r.value
         ok = true
         break

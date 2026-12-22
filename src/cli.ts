@@ -191,6 +191,7 @@ async function cmdReview(a: Args): Promise<number> {
     packsDir: o.packsDir,
     scanOnly: bool(a.flags['scan-only']),
     bookId: o.bookId,
+    ...(str(a.flags['formula-ocr']) ? { formulaOcrSidecar: resolve(str(a.flags['formula-ocr'])!) } : {}),
     ...probed,
   })
   const { auditReview } = await load<typeof import('./report/audit.ts')>('./report/audit.ts')
@@ -497,6 +498,54 @@ async function cmdAuditFix(a: Args): Promise<number> {
   return res.ok ? 0 : 8
 }
 
+// ---------------------------------------------------------------- recheck（B-13）
+
+async function cmdRecheck(a: Args): Promise<number> {
+  const oldDir = str(a.flags.old) ?? a._[1]
+  const newDoc = str(a.flags.doc) ?? a._[2]
+  if (!oldDir || !newDoc) {
+    throw new BrError('CLI_ARGS', '用法：bookreview recheck <旧运行目录> <返稿文件路径> [--out <目录>] [--mode incremental|full] [--scope all|chapters] [--chapters ch01,ch02] [--reason <理由>] [--plan-only]')
+  }
+  const oldBmPath = join(resolve(oldDir), 'bookmap.json')
+  if (!existsSync(oldBmPath)) throw new BrError('CLI_ARGS', `旧运行目录缺少 bookmap.json：${oldBmPath}`)
+  const oldBm = readJsonFile<import('./contracts.ts').BookMap>(oldBmPath)
+  const { parseDocument } = await load<typeof import('./doc/index.ts')>('./doc/index.ts')
+  const { buildBookmap } = await load<typeof import('./structure/bookmap.ts')>('./structure/bookmap.ts')
+  const { runRecheck } = await load<typeof import('./agents/recheck.ts')>('./agents/recheck.ts')
+  const parsed = await parseDocument(resolve(newDoc))
+  const newBm = buildBookmap(parsed)
+  const o = commonOpts(a)
+  const outDir = resolve(str(a.flags.out) ?? oldDir)
+  const mode = str(a.flags.mode) === 'full' ? 'full' : 'incremental'
+  const scope = str(a.flags.scope) === 'chapters' ? 'chapters' : 'all'
+  const chaptersRaw = str(a.flags.chapters) ?? ''
+  const chapterIds = chaptersRaw ? chaptersRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined
+  const reason = str(a.flags.reason)
+  const planOnly = bool(a.flags['plan-only'])
+  const res = await runRecheck({
+    oldBm,
+    newBm,
+    outDir,
+    docPath: resolve(newDoc),
+    baseUrl: o.baseUrl,
+    model: o.model,
+    apiKey: o.apiKey,
+    asOf: o.asOf,
+    arm: o.arm,
+    precision: o.precision,
+    packsDir: o.packsDir,
+    ...(planOnly ? { run: null } : {}),
+    request: {
+      scope,
+      mode,
+      ...(chapterIds ? { chapterIds } : {}),
+      ...(reason ? { reason } : {}),
+    },
+  })
+  outJson(res)
+  return 0
+}
+
 // ---------------------------------------------------------------- main
 
 async function main(): Promise<number> {
@@ -519,6 +568,7 @@ async function main(): Promise<number> {
     case 'format': return cmdFormat(a)
     case 'audit-review': return cmdAuditReview(a)
     case 'audit-fix': return cmdAuditFix(a)
+    case 'recheck': return cmdRecheck(a)
     default:
       throw new BrError('CLI_ARGS', `未知命令：${cmd}\n\n${USAGE}`)
   }

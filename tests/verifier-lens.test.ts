@@ -15,7 +15,7 @@ import {
   mapBounded, lensesUnanimous, runWindowReview, VERIFIER_LENSES,
 } from '../src/agents/verifier.ts'
 import {
-  renderPrompt, renderPromptSegments, splitPromptSegments, VERIFIER_LENS_TASKS,
+  renderPrompt, renderPromptSegments, splitPromptSegments, VERIFIER_LENS_TASKS, GLOBAL_CONSTITUTION,
 } from '../src/agents/prompts.ts'
 
 const DOC_PATH = new URL('../fixtures/sample-book.md', import.meta.url).pathname
@@ -29,18 +29,27 @@ function tempOut(tag: string): string { return mkdtempSync(join(tmpdir(), `br-p1
 test('Prefix-First：renderPrompt 首行 TASK 不变；三段拆分可还原整串', () => {
   const full = renderPrompt('verifier', { pass: 1, passes: 4, context: '【窗口正文】\nX' })
   assert.ok(full.startsWith('TASK: VERIFIER\n'), '首行 TASK 契约不变')
-  const seg = splitPromptSegments(full)
-  assert.ok(seg.system.startsWith('TASK: VERIFIER\n'))
-  assert.ok(seg.shared.includes('【窗口正文】'))
-  assert.equal(seg.task, '')
-  assert.equal(seg.full, full, '三段拆分的 full 字段等价整串')
+  const seg = renderPromptSegments('verifier', { pass: 1, passes: 4, context: '【窗口正文】\nX' })
+  // system = 全书静态总宪章常量；TASK: 契约行在 task 段首（mock-dsapi 逐消息行锚定扫描仍认）
+  assert.equal(seg.system, GLOBAL_CONSTITUTION)
+  assert.ok(seg.task.startsWith('TASK: VERIFIER\n'), 'TASK 契约行仍在动态段首行')
+  assert.ok(seg.shared.includes('【窗口正文】'), '窗口上下文进 shared 段')
+  assert.equal(seg.full, full, 'full 与 renderPrompt 返回值逐字节相同')
+  assert.equal(splitPromptSegments(full).full, full, '纯函数回退拆分不改动整串')
 
-  // 不同上下文只改 shared；system 逐字节稳定（缓存命中稳定前缀）
-  const full2 = renderPrompt('verifier', { pass: 1, passes: 4, context: '【窗口正文】\nY' })
-  const seg2 = renderPromptSegments('verifier', { pass: 1, passes: 4, context: '【窗口正文】\nY' })
+  // 模板的每一行都落进 shared 或 task（不丢字、不改语义）
+  const linesOf = (...xs: string[]): string => xs.filter((x) => x !== '').flatMap((x) => x.split('\n')).sort().join('\n')
+  assert.equal(linesOf(seg.shared, seg.task), full.split('\n').sort().join('\n'))
+
+  // system 逐字节恒定 + shared 逐字节一致（KV-Cache 命中前提）；只有 task 段随路号 / 窗口变
+  const seg2 = renderPromptSegments('verifier', { pass: 3, passes: 4, context: '【窗口正文】\nY' })
   assert.equal(seg.system, seg2.system)
-  assert.notEqual(seg.shared, seg2.shared)
-  assert.equal(seg2.full, full2)
+  assert.notEqual(seg.shared, seg2.shared, '上下文只改 shared')
+  assert.notEqual(seg.task, seg2.task, '路号只改 task')
+  assert.equal(seg2.full, renderPrompt('verifier', { pass: 3, passes: 4, context: '【窗口正文】\nY' }))
+  // system 与任务键无关：跨任务恒定
+  assert.equal(seg.system, renderPromptSegments('debate', { context: 'X', candidates: '[]' }).system)
+  assert.equal(seg.system, renderPromptSegments('C5', { bookContext: 'X', direction: '正序', citationAudit: 'Y' }).system)
 })
 
 test('四路透镜模板：事实/逻辑/规范/反例正交，首行 TASK 保持 VERIFIER', () => {
@@ -131,8 +140,9 @@ test('runWindowReview：分歧存在时不短路，DEBATE 仍执行（池不变�
   const llm = {
     authFailed: false,
     chatJson: async (messages: { role: string; content: string }[]) => {
-      const text = messages[0]!.content
-      if (text.startsWith('TASK: VERIFIER')) {
+      // 三段式（§3.2.1）：TASK: 契约行在 task 段（最后一条 user），按拼接全文分派
+      const text = messages.map((m) => m.content).join('\n')
+      if (text.includes('TASK: VERIFIER')) {
         const i = vi++
         // 反例路给出不同 triage → lensesUnanimous 判为有分歧
         return { value: { candidates: [{ blockId: 'ch01.b003', quote: Q1, summary: perPass[i]!, category: 'logic', suggestedTriage: i === 3 ? 'hint' : 'suspected', suggestedSeverity: 'MAJOR' }] }, result: { content: '', calls: 1, continued: 0 } }
@@ -164,3 +174,54 @@ function verifierCandidateLite(quote: string): Record<string, unknown> {
     evidence: [{ claim: '依据', support: '原文' }],
   }
 }
+
+// ---------------------------------------------------------------- Prefix-First 接线（task-66）
+
+test('Prefix-First 接线：同窗 7 次调用 shared 段逐字节一致；mock-dsapi 仍按 TASK 正确分派', async () => {
+  const mock = await startMockDsapi({
+    port: 0, quiet: true,
+    scenario: { candidates: [{ ...verifierCandidateLite(Q1), task: '*' }] },
+  })
+  try {
+    const { LlmClient } = await import('../src/llm/index.ts')
+    const llm = new LlmClient({ baseUrl: mock.baseUrl, model: 'mock', maxRetries: 0 })
+    const r = await runWindowReview(llm, bm, win, {}, { includeProof: true })
+    assert.equal(r.calls, 7, '4 VERIFIER + DEBATE + COMPLETENESS + PROOF')
+
+    // mock-dsapi 仍按 ^TASK: 行锚定分派（多消息拼接后首行契约不变）
+    assert.deepEqual(
+      { ...mock.stats.byTask },
+      { VERIFIER: 4, DEBATE: 1, COMPLETENESS: 1, PROOF: 1 },
+      '三段式不破坏 TASK 分派',
+    )
+    // 每条请求的 messageCount > 1（确实是多消息）且首条是 system、首行 TASK:
+    assert.ok(mock.log.every((e) => (e.messageCount ?? 0) >= 2), '每次调用都是多消息（三段式）')
+
+    // KV-Cache 前提：同窗 7 次调用的「system + shared」前缀逐字节一致
+    const pc = llm.prefixCache
+    assert.equal(pc.calls, 7)
+    assert.equal(pc.sharedCalls, 7)
+    assert.equal(pc.distinctPrefixes, 1, '同窗 7 次调用前缀逐字节一致（1 个不同前缀）')
+    assert.ok(pc.reuseRatio >= 0.8, `KV-Cache 命中率 ${pc.reuseRatio} 应 ≥ 80%（Phase 1 验收线）`)
+    assert.ok(pc.reusablePrefixBytes >= pc.uniquePrefixBytes * 5, '绝大多数前缀字节可复用')
+  } finally {
+    await mock.close()
+  }
+})
+
+test('Prefix-First 接线：三段式下 mock 候选按 quote 命中仍成立（不回退）', async () => {
+  const mock = await startMockDsapi({
+    port: 0, quiet: true,
+    scenario: { candidates: [{ ...verifierCandidateLite(Q1), task: 'VERIFIER' }] },
+  })
+  try {
+    const { LlmClient } = await import('../src/llm/index.ts')
+    const llm = new LlmClient({ baseUrl: mock.baseUrl, model: 'mock', maxRetries: 0 })
+    const r = await runWindowReview(llm, bm, win, {}, { lenses: false, concurrency: 2 })
+    assert.equal(r.calls, 6)
+    assert.ok(r.candidates.length >= 1, 'quote 命中仍在拼接后的全文里成立')
+    assert.ok(r.candidates.some((c) => c.quote === Q1))
+  } finally {
+    await mock.close()
+  }
+})

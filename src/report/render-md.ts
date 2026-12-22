@@ -475,6 +475,36 @@ function section6(c: Ctx): string {
   return out.join('\n')
 }
 
+// ---------------------------------------------------------------- §0 合规分立披露（v2.0 §3.7）
+
+/**
+ * §0 合规分立披露块：**内容质量红线（一票否决，不计入差错率）** 与 **编校质量差错率（CY/T 266）**
+ * 分两栏展示。仅当 `ctx.compliance` 存在时输出（缺省时报告与旧版一致）。
+ */
+function complianceSplitBlock(c: Ctx): string {
+  const comp = c.ctx.compliance
+  if (!comp) return ''
+  const e = comp.errorRate
+  const r = comp.contentRedline
+  const out: string[] = []
+  out.push('### §0.1 出版合规分立披露（内容质量红线 ｜ 编校质量差错率）')
+  out.push('')
+  out.push(mdTable(['统计口径', '结果', '说明'], [
+    [
+      '内容质量红线（一票否决，不计入差错率）',
+      r.veto ? `已触发：阻断级未处理 ${r.blockers} 条` : '未触发',
+      `重大级未处理 ${r.criticals} 条；仅统计内容类（涉政 / 逻辑 / 事实 / 结构）错误级条目`,
+    ],
+    [
+      '编校质量差错率（‱，CY/T 266）',
+      `${e.perTenThousand.toFixed(4)}（${e.level}）`,
+      `合格线 ≤ ${e.threshold.toFixed(1)}；加权计错 ${e.weightedErrors} / 总字数 ${e.totalChars}；编校类 error 级批注 ${e.errorCount} 条；三级字表降噪 ${e.noiseSuppressed} 条`,
+    ],
+  ]))
+  out.push('')
+  return out.join('\n')
+}
+
 // ---------------------------------------------------------------- §7A
 
 function section7A(c: Ctx): string {
@@ -986,6 +1016,8 @@ export function renderReport(doc: ReportDoc, ctx: ReportContext = {}, opts: Rend
   parts.push('')
   parts.push(renderVerdictBlock({ comments: c.comments, verdict: doc.verdict }, { variant: author ? 'author' : 'editor' }).markdown)
   parts.push('')
+  const splitBlock = complianceSplitBlock(c)
+  if (splitBlock) parts.push(splitBlock)
   parts.push(section1(c))
   parts.push(section2(c))
   parts.push(section3(c))

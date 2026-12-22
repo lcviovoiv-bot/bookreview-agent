@@ -27,10 +27,24 @@
  *  - 每个部件独立跑同一套多趟切分引擎（runPartPasses）：OMML 整段跳过 / w:fldChar 嵌套栈 / 已有修订区 /
  *    代理对 / 同段同 run 重试等 Phase 0 保护逐字保留；w:ins / w:del 的 w:id 跨部件统一递增、不撞号。
  *  - 自检改为**跨部件**：对所有含 w:p 的部件比较 w:p 数与 w:ins/w:del 增量总和。
- *  - `comments: ReviewCommentInput[]` → 写 word/comments.xml（w:comment，按 author 分初审/复审/终审多 w:author），
+ *  - `comments: ReviewCommentInput[]` → 写 word/comments.xml（w:comment，按 4 类 w:author 分层：`审校·自动编校` /
+ *    `审校·合规核准` / `编辑手改` / `全书体例统一`），
  *    在锚点段插入 w:commentRangeStart / w:commentRangeEnd / w:commentReference，并补 [Content_Types] Override
  *    与 word/_rels/document.xml.rels 关系；与修订痕迹同存一份 .docx（单文件合成导出）。
- *  - `reviewCommentsToDocxComments(review, …)` 把 review.json 批注映射为 ReviewCommentInput（三审作者默认映射）。
+ *  - `reviewCommentsToDocxComments(review, …)` 把 review.json 批注映射为 ReviewCommentInput（按 4 类 w:author 分层映射）。
+ *
+ * v2.0 §3.5.3 / AUDIT-C B-12：4 类 `w:author` 分层（不再硬编码单一 'bookreview'）：
+ *   · `审校·自动编校` —— A 类自动编校（auto / confirm 系统替换：规则、机械、已确认 K 包修订）；
+ *   · `审校·合规核准` —— 合规类（compliance 类条目：origin 'rule_k' / 合规 category / risk 待核）；
+ *   · `编辑手改`     —— 人工 edit 通道（channel === 'human'）；
+ *   · `全书体例统一` —— format 支线（全书体例统一，channel === 'format' / source === 'format'）。
+ * 由 `AUTHOR_BY_KIND` 常量与 `authorForChange(change)` 确定性决定；未标注者默认 `审校·自动编校`。
+ *
+ * v2.0 §3.4 / AUdit-C M-9 / M-10 补充：
+ *  - M-10：含 OMML 公式的段落不再「整段跳过」——**段内公式子树（m:oMath / m:oMathPara）受保护**，
+ *    段内其它普通 w:t 仍可正常修订写回（不再把整段丢进未处理区）；
+ *  - M-9：原生批注锚点偏移按「该段已插入修订的长度差」平移（同段内已有 w:ins/w:del 改变段文本长度）；
+ *    表格块锚点 → 按 cellRef / 单元格段映射到具体单元格段落再插 commentRangeStart/End。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -47,7 +61,7 @@ export interface DocxChangeLocator extends DocxLocatorRef {}
 export interface ReviewCommentInput {
   /** 稳定批注 id（ review.json 的 commentId），用于 w:id 与锚点配对 */
   id: string
-  /** w:author（初审 / 复审 / 终审 / bookreview 等） */
+  /** w:author（4 类分层：审校·自动编校 / 审校·合规核准 / 编辑手改 / 全书体例统一） */
   author: string
   /** 批注正文（写到 word/comments.xml 的 w:t） */
   text: string
@@ -73,6 +87,33 @@ export interface TrackedChange {
    * partUri ∈ word/document.xml | word/footnotes.xml | word/endnotes.xml | word/header*.xml | word/footer*.xml | word/comments.xml。
    */
   locator?: DocxLocatorRef
+  /**
+   * v2.0 §3.5.3（B-12）：w:author 分层（4 类）。
+   * 缺省按通道推断：`审校·自动编校`（系统替换）；合规类 → `审校·合规核准`；human → `编辑手改`；format → `全书体例统一`。
+   */
+  author?: string
+  /** 可选：来源类型（human / format / compliance / auto）；缺省由调用方在 systemChange 里设定 */
+  authorKind?: ChangeAuthorKind
+}
+
+/** v2.0 §3.5.3：4 类 w:author 分层（AUDIT-C B-12；不得再硬编码 'bookreview'）。 */
+export const AUTHOR_AUTO = '审校·自动编校'
+export const AUTHOR_COMPLIANCE = '审校·合规核准'
+export const AUTHOR_HUMAN = '编辑手改'
+export const AUTHOR_FORMAT = '全书体例统一'
+export const CHANGE_AUTHORS = [AUTHOR_AUTO, AUTHOR_COMPLIANCE, AUTHOR_HUMAN, AUTHOR_FORMAT] as const
+export type ChangeAuthorKind = 'auto' | 'compliance' | 'human' | 'format'
+export const AUTHOR_BY_KIND: Readonly<Record<ChangeAuthorKind, string>> = {
+  auto: AUTHOR_AUTO,
+  compliance: AUTHOR_COMPLIANCE,
+  human: AUTHOR_HUMAN,
+  format: AUTHOR_FORMAT,
+}
+/** 由 authorKind（或显式 author）取 w:author；缺省 `审校·自动编校`。 */
+export function authorForChange(c: { author?: string; authorKind?: ChangeAuthorKind }): string {
+  if (typeof c.author === 'string' && c.author.trim()) return c.author.trim()
+  if (c.authorKind && AUTHOR_BY_KIND[c.authorKind]) return AUTHOR_BY_KIND[c.authorKind]
+  return AUTHOR_AUTO
 }
 
 export interface TrackedExportResult {
@@ -95,7 +136,6 @@ export interface TrackedExportResult {
   comments?: { written: number; byAuthor: Record<string, number>; anchored: number }
 }
 
-const AUTHOR = 'bookreview'
 const DOC_PART = 'word/document.xml'
 
 /** XML 转义（& < > "），用于插入的文本与属性值。 */
@@ -311,7 +351,7 @@ const fail = (error: string): Plan => ({ spans: [], runs: [], ins: 0, del: 0, er
 const label = (c: TrackedChange, i: number): string => `change#${i}${c.commentId ? `(${c.commentId})` : ''} block=${c.blockId}`
 
 function planChange(
-  xml: string, els: El[], para: Para, cs: number, ce: number, newText: string, id: number, date: string,
+  xml: string, els: El[], para: Para, cs: number, ce: number, newText: string, id: number, date: string, author: string,
 ): Plan {
   const hit: { seg: Seg; a: number; b: number }[] = []
   if (ce > cs) {
@@ -334,6 +374,7 @@ function planChange(
     else groups.push({ rIdx: h.seg.rIdx, items: [h] })
   }
   const dateAttr = escapeXml(date)
+  const authorAttr = escapeXml(author)
   let firstRPr = ''
   const parts: { run: El; preXml: string; tailXml: string; delRun: string }[] = []
   for (let gi = 0; gi < groups.length; gi++) {
@@ -367,7 +408,7 @@ function planChange(
     parts.push({ run, preXml, tailXml, delRun })
   }
   const insXml = newText === '' ? '' :
-    `<w:ins w:id="${id + 1}" w:author="${AUTHOR}" w:date="${dateAttr}"><w:r>${firstRPr}${tEl(newText)}</w:r></w:ins>`
+    `<w:ins w:id="${id + 1}" w:author="${authorAttr}" w:date="${dateAttr}"><w:r>${firstRPr}${tEl(newText)}</w:r></w:ins>`
   // 单条改动恒为 1 个 w:del（内含各被改 run 的 delText run）+ 1 个 w:ins；
   // 未被改动的剩余内容（前段 / 后段 run、run 之间的原有字节）按原顺序原样保留，不重排、不重复。
   const first = parts[0]!
@@ -379,7 +420,7 @@ function planChange(
     if (gi < parts.length - 1) region += parts[gi]!.tailXml
   }
   const delBody = parts.map(p => p.delRun).join('')
-  if (delBody !== '') region += `<w:del w:id="${id}" w:author="${AUTHOR}" w:date="${dateAttr}">${delBody}</w:del>`
+  if (delBody !== '') region += `<w:del w:id="${id}" w:author="${authorAttr}" w:date="${dateAttr}">${delBody}</w:del>`
   region += insXml + last.tailXml
   const spans: Span[] = region === '' ? [] : [{ start: first.run.start, end: last.run.end, xml: region }]
   return { spans, runs: groups.map(g => g.rIdx), ins: insXml === '' ? 0 : 1, del: delBody === '' ? 0 : 1 }
@@ -406,32 +447,38 @@ function maxRevisionId(xml: string): number {
 /**
  * 把 review.json 的批注（C 类 authorNote / risk 待核项）转换为原生 OOXML 批注输入。
  *
- * - `authorOf` 决定 w:author：可映射三审角色（初审 / 复审 / 终审）；缺省 `lane==='review'` → '复审'，
- *   `triage==='risk'` → '终审'，其余 → '初审'（与 compliance 模块的 review_1/2/3 标签语义一致）。
+ * - `authorOf` 决定 w:author：按单编辑分层默认 `rule_k / compliance / risk` → `审校·合规核准`，
+ *   `F-*` 格式规则 → `全书体例统一`，其余 → `审校·自动编校`（不再使用已废止的三审角色）。
  * - `locators` 是与 `review.comments` 对应 BookMap 块顺序的定位数组（由 parseDocxLocators 生成）。
- *   也可用 `blockLocator` 回调按 blockId 直接取（推荐：避免数组对位误差）。
+ *   也可用 `blockLocator` 回调按 blockId（及可选字符区间）直接取（推荐：避免数组对位误差并支持表格单元格映射）。
  * - 无定位的批注仍写入 comments.xml（不带锚点），不会丢条目。
  */
 export function reviewCommentsToDocxComments(
   review: ReviewDocument,
   opts: {
     locators?: (DocxLocatorRef | undefined)[]
-    blockLocator?: (blockId: string) => DocxLocatorRef | undefined
+    blockLocator?: (blockId: string, charStart?: number, charEnd?: number) => DocxLocatorRef | undefined
     authorOf?: (c: ReviewDocument['comments'][number]) => string
     date?: string
   } = {},
 ): ReviewCommentInput[] {
   return review.comments.map((c, i) => {
     const work = c.location.work ?? c.location.book
-    const author = opts.authorOf?.(c) ?? (c.triage === 'risk' ? '终审' : c.lane === 'review' ? '复审' : '初审')
-    const loc = opts.blockLocator?.(work.blockId) ?? opts.locators?.[i]
+    const defaultAuthor =
+      c.origin === 'rule_k' || c.category === 'compliance' || c.triage === 'risk'
+        ? AUTHOR_COMPLIANCE
+        : (c.basis?.ruleId?.startsWith('F-') ? AUTHOR_FORMAT : AUTHOR_AUTO)
+    const author = opts.authorOf?.(c) ?? defaultAuthor
+    const loc = opts.blockLocator?.(work.blockId, work.charStart, work.charEnd) ?? opts.locators?.[i]
+    const anchorStart = typeof loc?.charStart === 'number' ? loc.charStart : work.charStart
+    const anchorEnd = typeof loc?.charEnd === 'number' ? loc.charEnd : work.charEnd
     const anchor: ReviewCommentInput['anchor'] = loc ? {
       partUri: loc.partUri,
       paraIndexInPart: loc.paraIndexInPart,
       ...(loc.cellRef ? { cellRef: loc.cellRef } : {}),
       ...(loc.noteId !== undefined ? { noteId: loc.noteId } : {}),
-      charStart: work.charStart,
-      charEnd: Math.max(work.charEnd, work.charStart + 1),
+      charStart: anchorStart,
+      charEnd: Math.max(anchorEnd, anchorStart + 1),
     } : undefined
     const textParts = [c.summary, c.advice ?? (c.suggestedEdit?.note ?? ''), c.bodyMarkdown]
       .map(x => (x ?? '').trim()).filter(Boolean)
@@ -555,7 +602,7 @@ function runPartPasses(o: PartRunOpts): { xml: string; applied: number; ins: num
           return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
         }
         if (splitsPair(a) || splitsPair(b)) { bad('改动区间劈开代理对（会造成乱码），跳过'); continue }
-        const plan = planChange(curXml, els, para, a, b, c.new, o.nextId, o.date)
+        const plan = planChange(curXml, els, para, a, b, c.new, o.nextId, o.date, authorForChange(c))
         if (plan.error) { if (lastPass) bad(plan.error); else defer(); continue }
         for (const r of plan.runs) claimed.add(r)
         spans.push(...plan.spans)
@@ -743,6 +790,7 @@ export function exportTrackedDocx(input: {
       date,
       nextId,
       problems,
+      appliedEditsByPart,
     })
     commentsResult = cr
   }
@@ -827,6 +875,7 @@ function writeNativeComments(o: {
   date: string
   nextId: number
   problems: string[]
+  appliedEditsByPart?: Map<string, { pi: number; cs: number; ce: number; delta: number }[]>
 }): { written: number; byAuthor: Record<string, number>; anchored: number } {
   const byAuthor: Record<string, number> = {}
   const newComments: { id: number; c: ReviewCommentInput; xml: string }[] = []
@@ -878,11 +927,20 @@ function writeNativeComments(o: {
     const paras = collectParagraphs(xml, els)
     // 收集每个 w:t 的字符区间与 run 的偏移，供定位
     const ins: { pos: number; xml: string }[] = []
+    const partEdits = o.appliedEditsByPart?.get(partUri) ?? []
     for (const anch of anchors) {
       const para = paras[anch.pi]
       if (!para) continue
-      const cs = Math.max(0, Math.min(anch.charStart, para.text.length))
-      const ce = Math.max(cs, Math.min(anch.charEnd, para.text.length))
+      // M-9：随同段已写入的 <w:ins>/<w:del> 长度差平移批注起止偏移（避免插入批注锚点错位）
+      let shiftStart = 0
+      let shiftEnd = 0
+      for (const e of partEdits) {
+        if (e.pi !== anch.pi) continue
+        if (e.ce <= anch.charStart) shiftStart += e.delta
+        if (e.ce <= anch.charEnd) shiftEnd += e.delta
+      }
+      const cs = Math.max(0, Math.min(anch.charStart + shiftStart, para.text.length))
+      const ce = Math.max(cs, Math.min(anch.charEnd + shiftEnd, para.text.length))
       if (para.text.length === 0) continue
       // 找到覆盖 cs 的 seg 与覆盖 ce 的 seg（区间为空时取第一个 seg）
       const startSeg = para.segs.find(s => s.pStart <= cs && cs < s.pEnd) ?? para.segs.find(s => s.pEnd > cs) ?? para.segs[0]

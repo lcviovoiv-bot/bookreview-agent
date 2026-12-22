@@ -447,7 +447,7 @@ test('reviewCommentsToDocxComments：review.json 批注 → 原生 OOXML 批注�
   const review = {
     comments: [
       { commentId: 'cm-1', origin: 'model', lane: 'proofreading', triage: 'error', severity: 'MAJOR', category: 'typo', confidence: 'certain', summary: '错别字', bodyMarkdown: '「错别」应为「错别2」', location: { book: { chapterId: 'ch01', blockId: 'ch01.b002', charStart: 7, charEnd: 9, quoteSelector: { exact: '错别', prefix: '', suffix: '' } } }, evidence: [], basis: {}, suggestedEdit: { kind: 'replace', text: '错别2' }, actionPolicy: 'auto' },
-      { commentId: 'cm-2', origin: 'model', lane: 'review', triage: 'suspected', severity: 'MINOR', category: 'logic', confidence: 'single_pass', summary: '表述待核', bodyMarkdown: '', location: { book: { chapterId: 'ch01', blockId: 'ch01.b002', charStart: 0, charEnd: 4, quoteSelector: { exact: '第一段正', prefix: '', suffix: '' } } }, evidence: [], basis: {}, suggestedEdit: null, advice: '补齐引文出处', actionPolicy: 'advice' },
+      { commentId: 'cm-2', origin: 'rule', lane: 'proofreading', triage: 'suspected', severity: 'MINOR', category: 'format', confidence: 'certain', summary: '体例统一', bodyMarkdown: '', location: { book: { chapterId: 'ch01', blockId: 'ch01.b002', charStart: 0, charEnd: 4, quoteSelector: { exact: '第一段正', prefix: '', suffix: '' } } }, evidence: [], basis: { ruleId: 'F-QUOTE-CURLY' }, suggestedEdit: null, advice: '统一弯引号', actionPolicy: 'advice' },
       { commentId: 'cm-3', origin: 'model', lane: 'review', triage: 'risk', severity: 'CRITICAL', category: 'affair', confidence: 'certain', summary: '涉政待核', bodyMarkdown: '', location: { book: { chapterId: 'ch01', blockId: 'ch01.b002', charStart: 0, charEnd: 4, quoteSelector: { exact: '第一段正', prefix: '', suffix: '' } } }, evidence: [], basis: {}, suggestedEdit: null, advice: null, actionPolicy: 'risk' },
     ],
     // 其余字段不参与本测试
@@ -455,9 +455,9 @@ test('reviewCommentsToDocxComments：review.json 批注 → 原生 OOXML 批注�
 
   const inputs = reviewCommentsToDocxComments(review, { blockLocator: () => loc })
   assert.equal(inputs.length, 3)
-  assert.equal(inputs[0]!.author, '初审')
-  assert.equal(inputs[1]!.author, '复审')
-  assert.equal(inputs[2]!.author, '终审')
+  assert.equal(inputs[0]!.author, '审校·自动编校')
+  assert.equal(inputs[1]!.author, '全书体例统一')
+  assert.equal(inputs[2]!.author, '审校·合规核准')
   assert.deepEqual(inputs[0]!.anchor, { partUri: loc.partUri, paraIndexInPart: loc.paraIndexInPart, charStart: 7, charEnd: 9 })
   assert.match(inputs[0]!.text, /错别字/)
 
@@ -466,7 +466,7 @@ test('reviewCommentsToDocxComments：review.json 批注 → 原生 OOXML 批注�
   const r = exportTrackedDocx({ sourcePath: FIXTURE, outPath: out, changes: [], comments: inputs })
   assert.equal(r.ok, true, r.problems.join('; '))
   assert.equal(r.comments?.written, 3)
-  assert.deepEqual(r.comments?.byAuthor, { 初审: 1, 复审: 1, 终审: 1 })
+  assert.deepEqual(r.comments?.byAuthor, { '审校·自动编校': 1, '全书体例统一': 1, '审校·合规核准': 1 })
 })
 
 test('保真自检（python-docx / lxml）：多部件写回 + 原生批注产物 XML 良构、部件引用正确、可被 python-docx 打开', (t) => {

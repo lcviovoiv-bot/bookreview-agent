@@ -17,11 +17,20 @@ import type { PdfBboxSidecar } from '../doc/pdf-annotate.ts'
  * v2.0 R2-03：工作台状态 + 可选的 PDF 坐标表。
  * 不修改 `state.ts`（契约冻结），由 render.ts 在消费端扩展类型；server.ts 传入时结构兼容即可。
  */
-export type ViewerState = BaseViewerState & { pdfBbox?: PdfBboxSidecar | null }
-import { counts, paneBlocks, visibleComments, workLoc } from './state.ts'
+export type ViewerState = BaseViewerState & {
+  pdfBbox?: PdfBboxSidecar | null
+  /** v2.0 §3.5 ①：首页「本机历史书稿」列表（server 注入；缺省空） */
+  history?: readonly { bookId: string; title: string; resumable: boolean; checkpoints: number; stage: string | null }[]
+}
+import { CARD_CHUNK_SIZE, chapterGroups, chunkIndexes, counts, coverageStatement, paneBlocks, redlineSummary, visibleComments, workLoc } from './state.ts'
+import { batchGroups, lastUndoTarget, statsTexts, uiSnapshot, viewerStats } from './state.ts'
+import type { ViewerStats } from './state.ts'
+import { computeErrorRate } from '../compliance/rules.ts'
+import { USER_PROMPT_MAX_CHARS, USER_PROMPT_TAGS } from './upload.ts'
 import { categoryLabel, editorLabel, editorOrigin, editorStateLabel, editorTriage } from '../report/labels.ts'
 import { severityBadgeHtml } from '../report/tokens.ts'
 import { VIEWER_SCRIPT as SCRIPT, VIEWER_STYLE as STYLE, PDF_OVERLAY_CSS } from './app.ts'
+import { myersDiff } from '../mechanical/myers-diff.ts'
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
 
@@ -57,7 +66,9 @@ function blockInner(block: BookBlock, marks: PaneBlock['marks']): string {
     const b = safeBounds(text, Math.max(cursor, m.start), m.end)
     if (b.start < cursor) continue
     out += esc(text.slice(cursor, b.start))
-    out += `<mark data-cid="c-${esc(m.commentId)}" class="${esc(m.state)}">${esc(text.slice(b.start, b.end))}<sup class="ix">${badge(m.index)}</sup></mark>`
+    // M-4：mark 上带依据标准标签（ruleId / 依据标准），title 放完整依据说明
+    out += `<mark data-cid="c-${esc(m.commentId)}" class="${esc(m.state)}" data-basis="${esc(m.basisTag)}" title="${esc(m.basisFull)}">` +
+      `${esc(text.slice(b.start, b.end))}<sup class="ix">${badge(m.index)}</sup><span class="basis">${esc(m.basisTag)}</span></mark>`
     cursor = b.end
   }
   out += esc(text.slice(cursor))
@@ -97,18 +108,51 @@ function basisText(c: ReviewComment): string {
   return parts.join(' · ')
 }
 
+/** M-3：confirmState 的编辑语（两层正交状态里的「确认态」）。 */
+function confirmLabel(c: ReviewComment): string {
+  if (c.actionPolicy !== 'confirm') return ''
+  if (c.confirmState === 'confirmed') return '已确认'
+  if (c.confirmState === 'rejected') return '已否'
+  return '待确认'
+}
+
 function buttonsHtml(c: ReviewComment): string {
   const p = c.actionPolicy
+  // M-4：按钮文案「不修改」→「跳过」（v2.0 §3.5 ②）
   if (p === 'risk') return `<button class="btn" data-act="seen">标为已看</button>`
-  if (p === 'advice') return `<button class="btn" disabled>修改（无替换文本）</button><button class="btn" data-act="dismiss">不修改</button>`
+  if (p === 'advice') return `<button class="btn" disabled>修改（无替换文本）</button><button class="btn" data-act="dismiss">跳过</button>`
   if (p === 'confirm' && isHintLegit(c)) {
     return `<button class="btn" data-act="dismiss">确认无误（封案）</button><button class="btn" data-act="mark_needs_fix">改为需修改</button>`
   }
-  if (!c.suggestedEdit) return `<button class="btn" disabled>修改（无替换文本）</button><button class="btn" data-act="dismiss">不修改</button>`
-  return `<button class="btn" data-act="adopt">修改</button><button class="btn" data-act="dismiss">不修改</button>`
+  if (!c.suggestedEdit) return `<button class="btn" disabled>修改（无替换文本）</button><button class="btn" data-act="dismiss">跳过</button>`
+  return `<button class="btn" data-act="adopt">修改</button><button class="btn" data-act="dismiss">跳过</button>`
 }
 
-function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
+/**
+ * M-4：右栏 Myers 红绿逐字 Diff（复用 src/mechanical/myers-diff.ts，零独立 diff 实现）。
+ * 旧文本 = 条目锚定的原文引文（quoteSelector.exact）；新文本 = suggestedEdit.text。
+ * 返回 null 表示没有可比较的文本（不出 Diff）。
+ */
+export function myersDiffHtml(oldText: string, newText: string): string | null {
+  const a = String(oldText ?? '')
+  const b = String(newText ?? '')
+  if (a === '' && b === '') return null
+  if (a === b) return `<span class="d-eq">${esc(a)}</span>`
+  if (a.length > 600 || b.length > 600) {
+    // 长段落不做逐字 diff（避免 O(n*m) 卡渲染）；只列旧→新
+    return `<span class="d-del">${esc(a)}</span><span class="d-ins">${esc(b)}</span>`
+  }
+  const d = myersDiff(a, b)
+  let out = ''
+  for (const op of d.ops) {
+    if (op.kind === 'equal') out += `<span class="d-eq">${esc(op.text)}</span>`
+    else if (op.kind === 'delete') out += `<span class="d-del">${esc(op.text)}</span>`
+    else out += `<span class="d-ins">${esc(op.text)}</span>`
+  }
+  return out
+}
+
+function cardHtml(state: ViewerState, c: ReviewComment, index: number, batchCount = 0): string {
   const book = c.location?.book
   const chapter = state.bm.chapters.find(ch => ch.chapterId === book?.chapterId)
   const pos = `${chapter ? chapter.title : book?.chapterId ?? '未知章'} · ${book?.blockId ?? ''}`
@@ -118,15 +162,27 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
     ? `建议：${c.suggestedEdit.kind} → ${c.suggestedEdit.text}`
     : c.advice ? `方向：${c.advice}` : '建议：无替换文本'
   const pending = c.editorState === 'open' || c.editorState === 'stale'
+  // M-1：全文修改只在「A 类 + 有替换文本 + 非核心部位 + 非涉政」时出现（batchGroups 判定），
+  // 括号里是真实统计出的同规则同 old→new 可批量条目的 N 处，不是字面 N处。
+  const canBatch = batchCount >= 1
+  // M-4：Myers 红绿逐字 Diff（旧引文 → 建议文本）
+  const diff = c.suggestedEdit ? myersDiffHtml(book?.quoteSelector?.exact ?? '', c.suggestedEdit.text) : null
+  // M-3：两层正交状态（判定 × 处置）+ confirmState
+  const confirm = confirmLabel(c)
+  const stateLine = `<span class="state s-verdict">判定：${esc(editorLabel(c.severity))} · ${esc(editorTriage(c.triage))}</span>` +
+    `<span class="state s-dispose">处置：${esc(editorStateLabel(c.editorState))}${confirm ? ` · ${esc(confirm)}` : ''}</span>` +
+    `<span class="state s-origin">${esc(editorOrigin(c.origin))}</span>`
   return [
-    `<div class="card" id="card-c-${esc(c.commentId)}" data-cid="c-${esc(c.commentId)}" data-chapter="${esc(book?.chapterId ?? '')}" data-triage="${esc(c.triage)}" data-sev="${esc(c.severity)}" data-cat="${esc(c.category)}" data-ix="${index}">`,
+    `<div class="card" id="card-c-${esc(c.commentId)}" data-cid="c-${esc(c.commentId)}" data-chapter="${esc(book?.chapterId ?? '')}" data-triage="${esc(c.triage)}" data-sev="${esc(c.severity)}" data-cat="${esc(c.category)}" data-ix="${index}" data-state="${esc(c.editorState)}"${canBatch ? ` data-batchable="1" data-batchcount="${batchCount}"` : ''}>`,
     `<div class="seg pos"><span class="no">${badge(index)}</span> 位置：${esc(pos)}</div>`,
     // 严重度三重编码（色 + 形状 + 标签），与报告 HTML 同一套 token / CSS
     `<div class="sev-line">${severityBadgeHtml(c.severity, esc(editorLabel(c.severity)))}<span class="state">${esc(editorTriage(c.triage))} · ${esc(categoryLabel(c.category))}</span></div>`,
     `<div class="seg issue">问题：${esc(issue)}</div>`,
     `<div class="seg why">原因与依据：${esc(why)}</div>`,
+    diff ? `<div class="seg diff">逐字 Diff：<span class="diff-body">${diff}</span></div>` : '',
     `<div class="seg sug">${esc(sug)} <span class="state">${esc(editorStateLabel(c.editorState))} · ${esc(editorOrigin(c.origin))}</span>`,
-    pending ? `<span class="btns">${buttonsHtml(c)}</span>` : '',
+    `<div class="seg states" data-dual="1">${stateLine}</div>`,
+    pending ? `<span class="btns">${buttonsHtml(c)}${canBatch ? `<button class="btn btn-all" data-act="batch_same" data-cid="c-${esc(c.commentId)}" data-batchcount="${batchCount}">全文修改 (${batchCount}处)</button>` : ''}</span>` : '',
     `</div></div>`,
   ].join('')
 }
@@ -138,12 +194,35 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number): string {
  * confirmState），唯一写入口是 `POST /api/upload` + `POST /api/review`。
  * apiKey 只走服务端环境变量，**不提供输入框**（避免经浏览器泄露）。
  */
-function newTabHtml(): string {
+/**
+ * 首页 · 书稿与格式规范上传栏（v2.0 §3.5 ①，**默认首屏**）。
+ *
+ * 三块：
+ *  ① 书稿主上传栏（.docx/.pdf/.epub/.md/.txt/.tex，≤32MB）→ 上传后出 Q0 体检摘要；
+ *  ② 可选「格式修改规范上传栏」（.md/.txt/.docx/.json → 编译为 §8C 同源格式规则）；
+ *  ③ userPrompt「对文稿的额外修改建议」：2,000 字文本框 + 快捷标签（记入 runtime.json，注入 S4/S6）。
+ * 下方：历史书稿列表 + 断点续跑入口（由 server 注入 `history`）。
+ *
+ * 本页**不显示任何审校按钮**（无 severity / confirmState）；唯一写入口是 /api/upload、/api/spec、
+ * /api/user-prompt 与 /api/review。API Key 只走服务端环境变量，**不提供输入框**。
+ */
+function homeHtml(history: readonly { bookId: string; title: string; resumable: boolean; checkpoints: number; stage: string | null }[]): string {
+  const tags = USER_PROMPT_TAGS.map(t =>
+    `<label class="up-tag"><input type="checkbox" data-tag="${esc(t.id)}"> ${esc(t.label)}</label>`).join('')
+  const rows = history.length === 0
+    ? '<div class="small">本机还没有审过的书稿。</div>'
+    : history.map(h =>
+      `<div class="hist-row" data-book="${esc(h.bookId)}"><span class="hname">${esc(h.title)}</span>` +
+      `<span class="small">${esc(h.stage ?? '未登记工作流')}</span>` +
+      (h.resumable
+        ? `<button class="btn" data-resume="${esc(h.bookId)}">断点续跑（已落 ${h.checkpoints} 个检查点）</button>`
+        : `<button class="btn" data-open="${esc(h.bookId)}">打开</button>`) +
+      `</div>`).join('')
   return [
     '<div class="up">',
-    '<div class="up-title">新建审阅</div>',
-    '<div class="up-hint">支持 .docx / .epub / .pdf / .md / .txt，单文件 ≤ 32 MB。审阅在本机跑，不上传到任何外部服务。</div>',
-    '<div class="up-row"><label class="up-file"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt"> 选择书稿</label><span id="up-name" class="small">未选择文件</span></div>',
+    '<div class="up-title">书稿与格式规范上传</div>',
+    '<div class="up-hint">支持 .docx / .pdf / .epub / .md / .txt / .tex，单文件 ≤ 32 MB。审阅在本机跑，不上传到任何外部服务。</div>',
+    '<div class="up-row"><label class="up-file"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"> 选择书稿</label><span id="up-name" class="small">未选择文件</span></div>',
     '<div class="up-row">',
     '<label>臂<select id="up-arm"><option value="B">B 全量（4 路审读 + 辩论 + 9 通道 + 章级归并）</option><option value="A+">A+ 只长尾（PROOF，0 机械层）</option><option value="A">A 只机械层 + K 包（0 次 LLM 调用）</option></select></label>',
     '<label>精度<select id="up-precision"><option value="accurate">accurate（默认）</option><option value="recall">recall（更全，易多报）</option></select></label>',
@@ -153,10 +232,22 @@ function newTabHtml(): string {
     '<label>端点<input type="text" id="up-baseurl" placeholder="缺省读 BOOKREVIEW_BASE_URL" size="28"></label>',
     '<label>模型<input type="text" id="up-model" placeholder="缺省读 BOOKREVIEW_MODEL" size="16"></label>',
     '</div>',
+    '<div id="q0" class="q0" hidden></div>',
     '<div class="up-row"><button id="up-go" disabled>上传并开始审阅</button><span id="up-msg" class="small"></span></div>',
     '<div id="up-prog" class="up-prog" hidden><div class="up-bar"><div id="up-fill"></div></div><div id="up-phase" class="small"></div></div>',
+    '<div class="up-sub">格式修改规范（可选）</div>',
+    '<div class="up-hint">上传本社 / 本丛书的体例规范（.md / .txt / .docx / .json），自动编译为与审校同源的格式规则。</div>',
+    '<div class="up-row"><label class="up-file"><input type="file" id="sp-file" accept=".md,.txt,.docx,.json"> 选择规范文件</label><span id="sp-name" class="small">未选择文件</span><button id="sp-go" disabled>上传并编译</button></div>',
+    '<div id="sp-msg" class="small"></div>',
+    '<div class="up-sub">对文稿的额外修改建议（userPrompt）</div>',
+    `<div class="up-hint">最多 ${USER_PROMPT_MAX_CHARS} 字；作为一等配置注入审读与格式管线，并记入 runtime.json。</div>`,
+    `<div class="up-row up-tags">${tags}</div>`,
+    `<textarea id="up-userprompt" maxlength="${USER_PROMPT_MAX_CHARS}" rows="4" placeholder="例：请重点核查第三章的表格合计是否与正文数字一致。"></textarea>`,
+    '<div class="up-row"><span id="up-count" class="small">0 / ' + USER_PROMPT_MAX_CHARS + '</span><button id="up-prompt-save">保存补充指令</button><span id="up-prompt-msg" class="small"></span></div>',
+    '<div class="up-sub">本机历史书稿</div>',
+    `<div id="hist">${rows}</div>`,
     '<div class="up-note small">API Key 只从服务端环境变量 <code>BOOKREVIEW_API_KEY</code> 读取，不在浏览器里输入。',
-    'B 类条目仍须逐条确认；未确认不会被 <code>fix</code> 执行。</div>',
+    'B 类条目仍须逐条确认；未确认不会被 <code>fix</code> 执行。格式调整必须在改稿（fix）之后。</div>',
     '</div>',
   ].join('')
 }
@@ -184,8 +275,12 @@ function formatTabHtml(state: ViewerState): string {
   for (const d of (fmt.decisions ?? []) as Record<string, unknown>[]) if (d?.fmtId != null) decided.set(String(d.fmtId), String(d.decision ?? ''))
   const rows = [...groups.entries()].map(([rid, g]) => {
     const first = g.ids[0] ?? ''
-    const cur = decided.get(first) ?? ''
-    return `<div class="fgroup" data-rule="${esc(rid)}" data-fmtid="${esc(first)}" data-reqid="${esc(reqId)}">` +
+    // B-4③：整组勾选必须传**整组全部 ids**（此前只传 g.ids[0]，同规则其余命中永远无法被
+    // apply/skip）。data-fmtids 是逗号分隔的整组 id；data-fmtid 保留首 id 供旧断言/单条决策。
+    const all = g.ids.length ? g.ids : [first]
+    const cur = all.every(id => decided.get(id) === 'apply') && all.length > 0 ? 'apply'
+      : all.every(id => decided.get(id) === 'skip') && all.length > 0 ? 'skip' : ''
+    return `<div class="fgroup" data-rule="${esc(rid)}" data-fmtid="${esc(first)}" data-fmtids="${esc(all.join(','))}" data-reqid="${esc(reqId)}">` +
       `<span class="fname">${esc(rid)}</span><span class="fcount">命中 ${g.n}</span>` +
       `<label><input type="checkbox" data-decision="apply"${cur === 'apply' ? ' checked' : ''}> apply</label>` +
       `<label><input type="checkbox" data-decision="skip"${cur === 'skip' ? ' checked' : ''}> skip</label></div>`
@@ -259,6 +354,69 @@ export function pdfSection(state: ViewerState): { html: string; enabled: boolean
   return { html, enabled: true, boxes: boxes.length }
 }
 
+// ---------------------------------------------------------------- v2.0 AUDIT-B：B-6 局部增量更新 patch
+
+/** 比较两条有效视图评论的关键字段（判断「这条卡片是否需要重渲染」）。 */
+function commentFingerprint(c: ReviewComment): string {
+  const w = workLoc(c)
+  return JSON.stringify([
+    c.editorState, c.triage, c.severity, c.confirmState ?? null,
+    w ? [w.blockId, w.charStart, w.charEnd] : null,
+    c.severityOverride ?? null, c.actionPolicy, c.suggestedEdit?.text ?? null,
+  ])
+}
+
+/** 两次有效视图之间「变了」的 commentId（按当前顺序）。 */
+export function changedCommentIds(prev: readonly ReviewComment[], next: readonly ReviewComment[]): string[] {
+  const before = new Map(prev.map(c => [c.commentId, commentFingerprint(c)] as const))
+  const out: string[] = []
+  for (const c of next) {
+    if (before.get(c.commentId) !== commentFingerprint(c)) out.push(c.commentId)
+  }
+  return out
+}
+
+/**
+ * B-6：为「局部增量更新」生成受影响的右栏卡片 HTML 与左栏块 HTML（不重载整页）。
+ * - cards：commentId → `.card` 元素 HTML（index 与首屏同口径：effective.comments 中的位置 + 1）
+ * - blocks：blockId → `.blk` 元素 HTML（含该条 mark 的块 / 该条原先标黄的块）
+ */
+export function localPatchHtml(state: ViewerState, changedIds: readonly string[]): { cards: Record<string, string>; blocks: Record<string, string> } {
+  const cards: Record<string, string> = {}
+  const blocks: Record<string, string> = {}
+  const all = state.effective?.comments ?? []
+  const ids = new Set(changedIds)
+  if (ids.size === 0) return { cards, blocks }
+  const groups = batchGroups(all, state.coreBlockIds)
+  const batchCountOf = new Map<string, number>()
+  for (const g of groups.values()) for (const id of g.commentIds) batchCountOf.set(id, g.count)
+  const pane = paneBlocks(state)
+  const blockById = new Map(pane.map(pb => [pb.block.blockId, pb] as const))
+  const blockIds = new Set<string>()
+  all.forEach((c, i) => {
+    if (!ids.has(c.commentId)) return
+    cards[c.commentId] = cardHtml(state, c, i + 1, batchCountOf.get(c.commentId) ?? 0)
+    const w = workLoc(c)
+    if (w) blockIds.add(w.blockId)
+    const bid = c.location?.book?.blockId
+    if (typeof bid === 'string') blockIds.add(bid)
+  })
+  for (const bid of blockIds) {
+    const pb = blockById.get(bid)
+    if (pb) blocks[bid] = blockHtml(pb)
+  }
+  return { cards, blocks }
+}
+
+/** 局部更新的完整载荷：ui 快照 + 受影响的卡片/块（server 每个写动作响应里一起返回）。 */
+export function localUpdatePayload(state: ViewerState, changedIds: readonly string[]): {
+  ui: ReturnType<typeof uiSnapshot>
+  cards: Record<string, string>
+  blocks: Record<string, string>
+} {
+  return { ui: uiSnapshot(state), ...localPatchHtml(state, changedIds) }
+}
+
 /** `document` 不可用时（Node 端渲染）→ 用评论列表的位置做 index（与 cardHtml 的 index 一致）。 */
 function documentIndex(all: ReviewComment[], commentId: string): number {
   return all.findIndex(c => c.commentId === commentId)
@@ -289,9 +447,22 @@ export function renderWorkspaceHtml(state: ViewerState): string {
   const chapters = state.bm.chapters.map(ch => ch.chapterId)
   const chapterText = (id: string) => state.bm.chapters.find(ch => ch.chapterId === id)?.title ?? id
   const uniq = (xs: string[]) => [...new Set(xs)]
+  // M-1：可批量条目 = 同 ruleId + 同 old→new 的可批量 A 类条目（显式排除版权页/核心部位 + 涉政/法规）
+  const groups = batchGroups(all, state.coreBlockIds)
+  const batchIdsAll: string[] = []
+  for (const g of groups.values()) for (const id of g.commentIds) if (!batchIdsAll.includes(id)) batchIdsAll.push(id)
+  // M-1：每条可批量条目的真实「全文修改 (N处)」组大小（< 2 → 不显示按钮）
+  const batchCountOf = new Map<string, number>()
+  for (const g of groups.values()) for (const id of g.commentIds) batchCountOf.set(id, g.count)
+  // B-4②：最后一次可撤销的动作（跳过 undo 与被撤销的动作）
+  const lastActionId = lastUndoTarget(state.actions ?? [])
+  const stats = viewerStats(state)
+  const statsTxt = statsTexts(stats)
+  // B-6：局部增量更新快照（与 server 每个 action 响应的 `ui` 同形）
+  const ui = uiSnapshot(state)
   const data = {
-    lastActionId: state.actions.length ? state.actions[state.actions.length - 1]!.actionId : null,
-    batchIds,
+    lastActionId,
+    batchIds: batchIdsAll,
     // 防御式取偏移（workLoc 可能返回 null：location / book / 偏移字段缺键或为 null）。
     // 取不到就写 null，前端 JS 的重定位逻辑跳过该条目（不崩页）。
     comments: all.map(x => {
@@ -305,10 +476,45 @@ export function renderWorkspaceHtml(state: ViewerState): string {
         exact: typeof exact === 'string' ? exact : '',
       }
     }),
+    // B-6：局部增量更新用快照（action 响应里的 ui 同形；前端 applyUi 据此重渲染卡片/mark/统计）
+    ui,
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
-  const cards = visible.map((cm, i) => cardHtml(state, cm, i + 1)).join('\n')
-  const left = panes.map(blockHtml).join('\n')
+  // ---- v2.0 §3.5 ②：按章分片渲染（30 万字 / ≥500 条不卡；**不做条数截断**，只做分片）----
+  // 左栏：每章一个 <section data-chapter>（章节目录跳锚 + 按章虚拟滚动的挂载单元）；
+  // 右栏：每章的卡片按 CARD_CHUNK_SIZE 切片，首片直出，其余片由前端滚动到片尾时再挂载。
+  const chapterList = chapterGroups(state, visible)
+  const blockById = new Map(panes.map(pb => [pb.block.blockId, pb] as const))
+  const cardByIndex = visible
+  const sections: string[] = []
+  const cardChunks: string[] = []
+  for (const g of chapterList) {
+    const blocks = g.blocks.map(b => blockById.get(b.blockId)).filter((x): x is NonNullable<typeof x> => !!x)
+    const body = blocks.map(blockHtml).join('\n')
+    sections.push(`<section class="chsec" data-chapter="${esc(g.chapterId)}" data-cards="${g.cardIndexes.length}"><h2 class="chtitle">${esc(g.title)}</h2>${body}</section>`)
+    const chunks = chunkIndexes(g.cardIndexes, CARD_CHUNK_SIZE)
+    chunks.forEach((idxs, ci) => {
+      const inner = idxs.map(i => cardHtml(state, cardByIndex[i]!, i + 1, batchCountOf.get(cardByIndex[i]!.commentId) ?? 0)).join('\n')
+      cardChunks.push(`<div class="cardchunk" data-chapter="${esc(g.chapterId)}" data-chunk="${ci}"${ci === 0 ? '' : ' data-lazy="1"'}>${inner}</div>`)
+    })
+  }
+  const left = sections.join('\n')
+  const cards = cardChunks.join('\n')
+  const chapterNav = chapterList.map(g =>
+    `<button class="chnav" data-jump="${esc(g.chapterId)}">${esc(g.title)}<span class="small">（${g.commentCount}）</span></button>`).join('')
+  // ---- v2.0 §3.5 ② 顶栏：内容质量红线（一票否决）与 CY/T 266 差错率**分立展示** ----
+  const red = redlineSummary(state)
+  const cover = coverageStatement(state)
+  const errRate = computeErrorRate({ comments: all, totalChars: cover.chars })
+  const topbar = loaded ? [
+    '<div class="topbar">',
+    `<span class="tb tb-red" id="tb-redline">${esc(statsTxt.redline)}</span>`,
+    `<span class="tb tb-rate" id="tb-errorrate">${esc(statsTxt.errorrate)}</span>`,
+    `<span class="tb tb-cov" id="tb-coverage">全书覆盖：${cover.chapters} 章 / ${cover.blocks} 块 / ${cover.chars} 字 · 100% 全文呈现</span>`,
+    `<span class="tb tb-risk" id="tb-risk">${esc(statsTxt.risk)}</span>`,
+    '</div>',
+    `<nav class="chnav-bar" aria-label="章节目录">${chapterNav}</nav>`,
+  ].join('') : ''
   // v2.0 R2-03：PDF 坐标叠加层（仅在 state.pdfBbox 存在且载入时输出视图切换 + 页视图）
   const pdfSec = pdfSection(state)
   const pdfHtml = pdfSec.html
@@ -322,11 +528,12 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 </head>
 <body>
 <header>
-<span class="title">${loaded ? `《${esc(state.bookTitle)}》` : 'bookreview · 新建审阅'}</span>
-<span class="counts">${loaded ? `已处理 ${c.handled} / 待处理 ${c.open} / 待核 ${c.risk}` : '尚未载入审阅结果'}</span>
+${topbar}
+<span class="title">${loaded ? `《${esc(state.bookTitle)}》` : 'bookreview · 书稿与格式规范上传'}</span>
+<span class="counts" id="counts">${loaded ? esc(statsTxt.counts) : '尚未载入审阅结果'}</span>
 <span class="filters">${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>
-<span class="tabs"><button data-tab="review"${loaded ? ' class="on"' : ''}>审校</button><button data-tab="format">格式调整</button><button data-tab="new"${loaded ? '' : ' class="on"'}>新建审阅</button></span>
-<button id="batch">批量修改 (${batchIds.length})</button>
+<span class="tabs"><button data-tab="review"${loaded ? ' class="on"' : ''}>审校</button><button data-tab="format">格式调整</button><button data-tab="new"${loaded ? '' : ' class="on"'}>首页上传 · 新建审阅</button></span>
+<button id="batch">${esc(ui.batchButtonText)}</button>
 <span class="note">${loaded
     ? `B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code>${unlocatable > 0 ? ` · <b>未定位 ${unlocatable} 条</b>（偏移不合法，右栏可见但无法标黄）` : ''}`
     : '上传书稿并发起审阅后，这里会显示审校双栏'}</span>
@@ -336,7 +543,7 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 <section id="right" aria-label="问题">
 <div id="tab-review"${loaded ? '' : ' hidden'}>${cards}</div>
 <div id="tab-format" hidden>${formatTabHtml(state)}</div>
-<div id="tab-new"${loaded ? ' hidden' : ''}>${newTabHtml()}</div>
+<div id="tab-new"${loaded ? ' hidden' : ''}>${homeHtml(state.history ?? [])}</div>
 </section>
 </main>
 <div id="notice"></div>

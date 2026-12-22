@@ -29,6 +29,8 @@
  *  - stats.calls 每次真实 HTTP 请求 +1（含重试、续写、json 降级）；stats.retries = HTTP 级重试；stats.reruns = json 重跑。
  *  - 确定性：不带随机数；不写日志到 stdout（warn 走 logger → stderr）。
  */
+import { createHash } from 'node:crypto'
+
 import { BrError, errMsg } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
 import type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats } from './types.ts'
@@ -157,6 +159,86 @@ export function pickChoice(json: unknown): ChoiceResult | null {
   return { content, reasoningContent, finishReason, usage }
 }
 
+/**
+ * v2.0 Prefix-First（§3.2.1）：KV-Cache / Prefix Cache 命中率的**本地可度量代理**。
+ *
+ * 口径（纯本地、确定性、无需端点回报 usage）：
+ *   一次逻辑调用的「缓存前缀」= 该次 messages 里 **system 段 + shared 段**（跨调用稳定的部分）。
+ *   按 (system, shared) 的 sha256 归组：同一前缀的第 1 次调用必须完整 Prefill（记 uniquePrefixBytes），
+ *   之后的每次调用其前缀字节全部可复用（记 reusablePrefixBytes）。
+ *   reuseRatio = reusablePrefixBytes / (uniquePrefixBytes + reusablePrefixBytes)
+ *              = 重复 Prefill 字节中被缓存消除的比例（0..1；单次调用无复用 → 0）。
+ *
+ * 注意：这是「**结构上可命中**」的口径（Prefix-First 接线后前缀逐字节一致 → 本地 vLLM/SGLang/DeepSeek
+ * 的 RadixAttention / 显式 Context Caching 必然命中）。它是可门禁验证的确定性指标，
+ * 不等价于端点实际回报的 cached_tokens（真机另由 promptTokens 实测）。
+ */
+export interface PrefixCacheStats {
+  /** 统计过的逻辑调用数（三段式消息的调用才计入） */
+  calls: number
+  /** 其中带非空 shared 段的调用数 */
+  sharedCalls: number
+  /** 首次出现、必须完整 Prefill 的前缀字节数（system+shared，去重） */
+  uniquePrefixBytes: number
+  /** 重复出现、**可被 KV-Cache 复用**的前缀字节数 */
+  reusablePrefixBytes: number
+  /** 所有调用的前缀字节数总和（= unique + reusable） */
+  totalPrefixBytes: number
+  /** reusable / total（0..1；total=0 → 0）。Phase 1 验收「KV-Cache 命中 ≥80%」即此值 */
+  reuseRatio: number
+  /** 出现过的不同前缀（system+shared 组合）个数 */
+  distinctPrefixes: number
+}
+
+/** 追踪器：按前缀内容分组累计。零依赖、纯内存、无随机、无时钟。 */
+export class PrefixCacheTracker {
+  private readonly seen = new Set<string>()
+  private readonly s: PrefixCacheStats = {
+    calls: 0, sharedCalls: 0, uniquePrefixBytes: 0, reusablePrefixBytes: 0,
+    totalPrefixBytes: 0, reuseRatio: 0, distinctPrefixes: 0,
+  }
+
+  /** 记一次逻辑调用；prefix = 该次消息里跨调用稳定的字节（system + shared）。 */
+  record(prefix: string, hasShared: boolean): void {
+    const bytes = Buffer.byteLength(prefix, 'utf8')
+    this.s.calls += 1
+    if (hasShared) this.s.sharedCalls += 1
+    this.s.totalPrefixBytes += bytes
+    const key = createHash('sha256').update(prefix).digest('hex')
+    if (this.seen.has(key)) this.s.reusablePrefixBytes += bytes
+    else { this.seen.add(key); this.s.uniquePrefixBytes += bytes }
+    this.s.distinctPrefixes = this.seen.size
+    this.s.reuseRatio = this.s.totalPrefixBytes > 0
+      ? Math.round((this.s.reusablePrefixBytes / this.s.totalPrefixBytes) * 10000) / 10000
+      : 0
+  }
+
+  /** 当前统计快照（副本）。 */
+  snapshot(): PrefixCacheStats { return { ...this.s } }
+
+  /** 清零（测试 / 复用 client 跑下一本时）。 */
+  reset(): void {
+    this.seen.clear()
+    this.s.calls = 0; this.s.sharedCalls = 0
+    this.s.uniquePrefixBytes = 0; this.s.reusablePrefixBytes = 0
+    this.s.totalPrefixBytes = 0; this.s.reuseRatio = 0; this.s.distinctPrefixes = 0
+  }
+}
+
+/**
+ * Prefix-First 三段式 → messages（v2.0 §3.2.1）。
+ *
+ * `[system, shared?, task?]`：system 恒在（首行 `TASK:` 契约不变，mock-dsapi 逐段行锚定仍认）；
+ * shared / task 为空串时省略该条（不塞空消息，省 token）。
+ * 返回的 messages 拼起来仍是同一批字节（system+shared+task 的行多重集 = 原整串）。
+ */
+export function prefixFirstMessages(seg: { system: string; shared: string; task: string }): ChatMessage[] {
+  const out: ChatMessage[] = [{ role: 'system', content: seg.system }]
+  if (seg.shared !== '') out.push({ role: 'user', content: seg.shared })
+  if (seg.task !== '') out.push({ role: 'user', content: seg.task })
+  return out
+}
+
 export class LlmClient {
   readonly stats: LlmStats = { calls: 0, retries: 0, reruns: 0, failed: 0 }
   /** 端点是否接受 response_format（json 模式）；收到一次 400 后置 false（本 client 粘性记忆）。 */
@@ -178,6 +260,32 @@ export class LlmClient {
   private readonly fetchImpl: typeof fetch
   /** v2.0 Phase 1：五角色配置；默认全部指向构造时的同一 dsapi/model（单端点零障碍）。 */
   readonly router: ModelRouter
+  /**
+   * v2.0 Prefix-First：三段式消息的前缀复用统计（KV-Cache 命中可度量）。
+   * 由 `chat()` 自动累计：前缀 = messages 里 role==='system' 的内容 + 紧随其后的第一条 user 内容
+   * （即 shared 段）；后续 user / assistant 消息（task 段、续写、json 纠偏）不进前缀。
+   */
+  private readonly prefixTracker = new PrefixCacheTracker()
+
+  /** 前缀复用统计快照（sharedBytes 口径见 PrefixCacheStats）。 */
+  get prefixCache(): PrefixCacheStats { return this.prefixTracker.snapshot() }
+
+  /** 清零前缀统计（复用同一 client 跑下一本时）。 */
+  resetPrefixCache(): void { this.prefixTracker.reset() }
+
+  /**
+   * 从 messages 提取「跨调用稳定前缀」：system 段 + 紧随其后的第一条 user（shared 段）。
+   * 只有 messages[0].role==='system'（Prefix-First 三段式）才计入；单条 user 消息的旧式调用
+   * 返回 null，不污染统计。
+   */
+  private static stablePrefixOf(messages: ChatMessage[]): { prefix: string; hasShared: boolean } | null {
+    const first = messages[0]
+    if (!first || first.role !== 'system') return null
+    const second = messages[1]
+    const hasShared = !!second && second.role === 'user' && second.content !== ''
+    const prefix = hasShared ? `${first.content}\n${second!.content}` : first.content
+    return { prefix, hasShared }
+  }
 
   constructor(opts: LlmOptions) {
     if (!opts || typeof opts.baseUrl !== 'string' || opts.baseUrl.trim() === '') {
@@ -353,6 +461,10 @@ export class LlmClient {
     if (!Array.isArray(messages) || messages.length === 0) {
       throw new BrError('LLM_BAD_INPUT', 'chat: messages 不能为空')
     }
+    // v2.0 Prefix-First：记一次前缀复用统计。口径 = **每次实际重发前缀的 chat 请求**都记一笔
+    // （含 chatJson 的 json 重跑、续写轮）——它们同样会把同一前缀再送一遍，也同样命中缓存。
+    const sp = LlmClient.stablePrefixOf(messages)
+    if (sp) this.prefixTracker.record(sp.prefix, sp.hasShared)
     const url = this.chatUrl(o.url)
     let msgs = messages
     let accumulated = ''

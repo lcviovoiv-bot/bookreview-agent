@@ -1,7 +1,8 @@
 /**
- * src/compliance/checks.ts —— 三审防兼任 / 重大选题与审图号预警 / 书名页版权页核验（纯程序、零外联）。
+ * src/compliance/checks.ts —— 重大选题与审图号预警 / 书名页版权页核验 / 页眉一致性（纯程序、零外联）。
  *
  * 红线：涉政与重大选题类只列 `triage: risk` 待核项，不下结论；所有描述不出现报告禁语。
+ * 红线（v2.0 §3.5）：**不引入多角色审批 / 签批流**——本文件不含任何审批角色、签批或兼任检查。
  */
 import {
   FILING_NUMBER_RE,
@@ -13,82 +14,10 @@ import {
 import type {
   ComplianceRisk,
   FrontMatterResult,
+  HeaderConsistencyItem,
+  HeaderConsistencyResult,
   PublishingRiskResult,
-  ReviewRoleClaim,
-  TripleReviewResult,
 } from './types.ts'
-
-/** 标准化 actorId（NFKC + 去空白；空值视为未提供）。 */
-function normalizeActor(v: unknown): string {
-  return typeof v === 'string' ? v.normalize('NFKC').replace(/\s+/g, '') : ''
-}
-
-/** 标准化角色（兼容中文声明与契约 stage 名）。 */
-function normalizeStage(v: unknown): ReviewRoleClaim['stage'] | null {
-  if (v === 'review_1' || v === 'review_2' || v === 'review_3') return v
-  const s = typeof v === 'string' ? v.normalize('NFKC').replace(/\s+/g, '') : ''
-  if (/初审|一审|复审|二审|终审|三审/.test(s)) {
-    if (/初审|一审/.test(s)) return 'review_1'
-    if (/复审|二审/.test(s)) return 'review_2'
-    return 'review_3'
-  }
-  return null
-}
-
-const STAGE_LABEL: Readonly<Record<ReviewRoleClaim['stage'], string>> = {
-  review_1: '初审',
-  review_2: '复审',
-  review_3: '终审',
-}
-
-/**
- * 三审防兼任：同一 actorId 出现在任意两审（初审 / 复审 / 终审）即为违规；
- * 角色不齐时只列待核，不据此判断书稿质量。
- */
-export function checkTripleReview(input: readonly ReviewRoleClaim[] | undefined): TripleReviewResult {
-  const claims: readonly ReviewRoleClaim[] = Array.isArray(input) ? input : []
-  const byActor = new Map<string, Map<ReviewRoleClaim['stage'], string[]>>()
-  const declaredStages = new Set<ReviewRoleClaim['stage']>()
-  let declared = 0
-
-  for (const item of claims) {
-    const actor = normalizeActor(item?.actorId)
-    const stage = normalizeStage((item as { stage?: unknown })?.stage)
-    if (!actor || !stage) continue
-    declared += 1
-    declaredStages.add(stage)
-    let stages = byActor.get(actor)
-    if (!stages) {
-      stages = new Map()
-      byActor.set(actor, stages)
-    }
-    const src = typeof item?.source === 'string' ? item.source : ''
-    const list = stages.get(stage) ?? []
-    list.push(src)
-    stages.set(stage, list)
-  }
-
-  const overlaps: ComplianceRisk[] = []
-  for (const [actor, stages] of byActor) {
-    if (stages.size < 2) continue
-    const names = [...stages.keys()].sort((a, b) => a.localeCompare(b))
-    overlaps.push({
-      id: `COMP-T-${String(overlaps.length + 1).padStart(3, '0')}`,
-      kind: '三审兼任',
-      message: `签批人 ${actor} 同时声明${names.map(s => STAGE_LABEL[s]).join('、')}；请按三审三校制度核对签批记录。`,
-      evidence: actor,
-      triage: 'risk',
-      actionPolicy: 'risk',
-    })
-  }
-
-  return {
-    declared,
-    roleCoverage: declaredStages.size,
-    overlaps,
-    incomplete: declaredStages.size < 3,
-  }
-}
 
 /** 在阅读文本中查找关键词，返回去重后的命中列表。 */
 function matchKeywords(text: string, keywords: readonly string[]): string[] {
@@ -180,9 +109,13 @@ export function checkIsbn13(isbn: string): { valid: boolean; detail: string } | 
 /**
  * 书名页 / 版权页字段核验：缺字段列清单；ISBN-13 仅做数学验算；
  * 书名 / 作者跨部位一致性只列差异（不下结论）。
+ *
+ * **有输入依据才判**：`provided=false`（调用方未提供任何书名页 / 版权页字段）时，
+ * 缺失清单即全部必备字段（如实披露「待补齐」），但 `complete=false` **不得**被上层当作「不合格」。
  */
 export function checkFrontMatter(fields: Record<string, unknown> | undefined): FrontMatterResult {
   const f = fields && typeof fields === 'object' ? fields : {}
+  const provided = Object.keys(f).length > 0
   const missing = FRONT_MATTER_REQUIRED.filter(k => !fieldValue(f, k))
   const isbn = fieldValue(f, 'ISBN')
   const inconsistencies: string[] = []
@@ -206,9 +139,102 @@ export function checkFrontMatter(fields: Record<string, unknown> | undefined): F
   }
 
   return {
+    provided,
     missing,
-    complete: missing.length === 0 && inconsistencies.length === 0,
+    complete: provided && missing.length === 0 && inconsistencies.length === 0,
     isbnCheck: checkIsbn13(isbn),
     inconsistencies,
   }
+}
+
+/** 从页眉文本中取书名片段：去掉常见页码 / 章名后缀与空白（确定性，保守匹配）。 */
+function headerCandidates(header: string): string[] {
+  const cleaned = header.replace(/[—\-–\s]+/g, ' ').trim()
+  const out: string[] = [cleaned]
+  // 「书名 · 章名」「书名 | 章名」：取左侧段
+  for (const sep of [' · ', ' | ', '｜', '·', '|']) {
+    if (cleaned.includes(sep)) {
+      const left = cleaned.split(sep)[0]!.trim()
+      if (left) out.push(left)
+    }
+  }
+  // 去首尾页码
+  out.push(cleaned.replace(/^\d+\s*/, '').replace(/\s*\d+$/, '').trim())
+  return out.filter(x => x.length > 0)
+}
+
+/** 最长公共子序列长度（确定性的逐字相似度；仅用于短文本页眉比对）。 */
+function lcsLen(a: string, b: string): number {
+  const n = a.length
+  const m = b.length
+  if (n === 0 || m === 0) return 0
+  let prev = new Array<number>(m + 1).fill(0)
+  for (let i = 1; i <= n; i += 1) {
+    const cur = new Array<number>(m + 1).fill(0)
+    for (let j = 1; j <= m; j += 1) {
+      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1]! + 1 : Math.max(prev[j]!, cur[j - 1]!)
+    }
+    prev = cur
+  }
+  return prev[m]!
+}
+
+/** 近似变体：与规范文本同量级（≥60% 逐字相同）且长度接近——才算「页眉在写书名 / 作者但写错了」。 */
+function nearVariant(candidate: string, canonical: string): boolean {
+  const a = candidate.replace(/\s+/g, '')
+  const b = canonical.replace(/\s+/g, '')
+  if (a.length === 0 || b.length === 0) return false
+  if (a.length < 2 || b.length < 2) return false
+  const ratio = Math.min(a.length, b.length) / Math.max(a.length, b.length)
+  if (ratio < 0.6) return false
+  return lcsLen(a, b) / Math.max(a.length, b.length) >= 0.6
+}
+
+/**
+ * 页眉书名 / 作者跨部位一致性校验（M-6，v2.0 §3.7 ③）：
+ * 页眉（`header` 块文本）应与版权页 / 书名页记录的书名、作者一致；不一致按 CY/T 266
+ * 核心部位 **双倍计错**（weight = 2），并**一律 B 类逐条确认、禁止进入全文批量替换**。
+ */
+export function checkHeaderConsistency(input: {
+  headers?: readonly string[]
+  canonicalTitle?: string
+  canonicalAuthor?: string
+}): HeaderConsistencyResult {
+  const headers = (Array.isArray(input.headers) ? input.headers : [])
+    .map(h => (typeof h === 'string' ? h.replace(/\s+/g, ' ').trim() : ''))
+    .filter(h => h.length > 0)
+  const title = (input.canonicalTitle ?? '').replace(/\s+/g, '').trim()
+  const author = (input.canonicalAuthor ?? '').replace(/\s+/g, '').trim()
+  const items: HeaderConsistencyItem[] = []
+  const push = (kind: HeaderConsistencyItem['kind'], header: string, canonical: string, message: string): void => {
+    items.push({
+      id: `COMP-H-${String(items.length + 1).padStart(3, '0')}`,
+      kind,
+      header,
+      canonical,
+      message,
+      evidence: `${header} / ${canonical}`,
+      weight: 2,
+      triage: 'error',
+      actionPolicy: 'confirm',
+      batchReplaceAllowed: false,
+    })
+  }
+
+  for (const h of headers) {
+    const cands = headerCandidates(h)
+    // 只在页眉确实在写「书名 / 作者」时才比对：与规范文本有足够的字面相似（否则视为章名页眉，跳过）。
+    if (title) {
+      const exact = cands.some(c => c.replace(/\s+/g, '') === title)
+      const near = !exact && cands.some(c => nearVariant(c, title))
+      if (near) push('页眉书名', h, input.canonicalTitle ?? '', '页眉书名与版权页 / 书名页记录不一致；请逐条确认页眉用字（不得全文批量替换）。')
+    }
+    if (author) {
+      const exact = cands.some(c => c.replace(/\s+/g, '') === author)
+      const near = !exact && cands.some(c => nearVariant(c, author))
+      if (near) push('页眉作者', h, input.canonicalAuthor ?? '', '页眉作者署名与版权页 / 书名页记录不一致；请逐条确认页眉用字（不得全文批量替换）。')
+    }
+  }
+
+  return { checked: headers.length, items, policy: 'confirm-per-item', batchReplaceAllowed: false }
 }

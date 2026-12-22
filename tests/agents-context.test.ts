@@ -525,6 +525,12 @@ test('buildWindowContext：小输入不裁也不虚报；码点计数（emoji）
 
 interface FakeCall { prompt: string }
 
+/** 三段式消息（v2.0 Prefix-First）下 prompt 是 messages 拼接；TASK 契约行在 task 段首行，需按行提取。 */
+function taskLineOf(prompt: string): string {
+  const m = /^TASK:\s*\S+.*$/m.exec(prompt)
+  return m ? m[0] : ''
+}
+
 /** 可控假 LLM：每次 chatJson 记下 prompt，并按 handler 返回 value。 */
 function fakeLlm(handler: (prompt: string, index: number) => unknown): { llm: LlmClient; calls: FakeCall[] } {
   const calls: FakeCall[] = []
@@ -550,11 +556,11 @@ test('runCards：每章 1 次 CHAPTER_CARD + 1 次 BOOK_CARD + 每章 1 次 LEDG
   const bm = tinyBm()
   const blockText = bm.blocks[1]!.text
   const { llm, calls } = fakeLlm((prompt) => {
-    if (prompt.startsWith('TASK: CHAPTER_CARD')) {
+    if (taskLineOf(prompt).startsWith('TASK: CHAPTER_CARD')) {
       return { chapterId: /chapterId: (ch\d+)/.exec(prompt)![1], title: '章题', summary: '摘要', keyClaims: ['k1', 'k2'], structure: ['s1'], notes: 'n' }
     }
-    if (prompt.startsWith('TASK: BOOK_CARD')) return { title: '书', genre: '学术专著', thesis: '主旨', summary: '综述', structure: ['上编'], keyTerms: ['术语'] }
-    if (prompt.startsWith('TASK: LEDGER')) {
+    if (taskLineOf(prompt).startsWith('TASK: BOOK_CARD')) return { title: '书', genre: '学术专著', thesis: '主旨', summary: '综述', structure: ['上编'], keyTerms: ['术语'] }
+    if (taskLineOf(prompt).startsWith('TASK: LEDGER')) {
       const ch = /chapterId: (ch\d+)/.exec(prompt)![1]
       const bid = `${ch}.b002`
       return {
@@ -570,11 +576,11 @@ test('runCards：每章 1 次 CHAPTER_CARD + 1 次 BOOK_CARD + 每章 1 次 LEDG
   assert.equal(res.calls, 5)
   assert.equal(res.ran, 5)
   assert.equal(res.skipped, 0)
-  assert.equal(calls.filter((c) => c.prompt.startsWith('TASK: CHAPTER_CARD')).length, 2)
-  assert.equal(calls.filter((c) => c.prompt.startsWith('TASK: BOOK_CARD')).length, 1)
-  assert.equal(calls.filter((c) => c.prompt.startsWith('TASK: LEDGER')).length, 2)
+  assert.equal(calls.filter((c) => taskLineOf(c.prompt).startsWith('TASK: CHAPTER_CARD')).length, 2)
+  assert.equal(calls.filter((c) => taskLineOf(c.prompt).startsWith('TASK: BOOK_CARD')).length, 1)
+  assert.equal(calls.filter((c) => taskLineOf(c.prompt).startsWith('TASK: LEDGER')).length, 2)
   // 书卡提示词携带各章章卡
-  const bookPrompt = calls.find((c) => c.prompt.startsWith('TASK: BOOK_CARD'))!.prompt
+  const bookPrompt = calls.find((c) => taskLineOf(c.prompt).startsWith('TASK: BOOK_CARD'))!.prompt
   assert.ok(bookPrompt.includes('"summary":"摘要"'))
   // 章卡
   assert.equal(Object.keys(res.chapterCards).length, 2)
@@ -604,11 +610,11 @@ test('runCards：每章 1 次 CHAPTER_CARD + 1 次 BOOK_CARD + 每章 1 次 LEDG
 test('runCards：缺字段/类型不符/坏锚点 → warnings，不抛；非数组当空', async () => {
   const bm = tinyBm()
   const { llm, calls } = fakeLlm((prompt) => {
-    if (prompt.startsWith('TASK: CHAPTER_CARD')) {
+    if (taskLineOf(prompt).startsWith('TASK: CHAPTER_CARD')) {
       return { chapterId: 'ch99', title: '', summary: '有摘要', keyClaims: '单条字符串', structure: 42 } // 类型不符
     }
-    if (prompt.startsWith('TASK: BOOK_CARD')) return ['not', 'an', 'object'] // 非对象
-    if (prompt.startsWith('TASK: LEDGER')) {
+    if (taskLineOf(prompt).startsWith('TASK: BOOK_CARD')) return ['not', 'an', 'object'] // 非对象
+    if (taskLineOf(prompt).startsWith('TASK: LEDGER')) {
       return {
         terms: [
           { text: '地方文献', blockId: 'ch01.b002', charStart: 0, charEnd: 99 }, // 越界 → 去锚点保留文本

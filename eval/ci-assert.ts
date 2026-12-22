@@ -23,6 +23,14 @@
  *   etype-coverage        src/mechanical/etype-map.ts 13 项对照表覆盖率 ≥11/13，gap 恰为「译文检查/不规范名词」（方案 §4 P2 / §9.3）。
  *   artifact-no-orphan    src/spec/out-layout.spec.ts 登记的每个产物，其 consumer 模块源码中必须出现该产物键的消费
  *                        ——防 B-1 类「落盘但下游从未消费」静默漏传（v2.0 §3.5）。
+ *   spec-registry-consistency  v2.0 §3.6「Spec-as-Code」五注册表与现有实现交叉校验（不一致即失败）：
+ *                        call-budget（constants.ts 的 328/164/492、formatCallLimit:10、单窗 19,600）、
+ *                        decision-matrix（21 行 ↔ src/fuse/matrix.ts 逐字段）、
+ *                        pack-baselines（D-054 首版底线自洽 + prod-baseline 门禁真的会拦）、
+ *                        workflow-fsm（6 阶段序、format 必须在 fix 之后、format 默认关闭）。
+ *   etype-samples         13 项 etype 注册表的**每项必中样本**真实跑一遍（罗马数字漏写即失败），
+ *                        并核对覆盖数字与 src/mechanical/etype-map.ts 一致。
+ *   waiver-not-expired    spec/waivers.json 结构化豁免账本：字段齐备 + **无已到期豁免**（到期自动失效阻断门禁）。
  *
  * 用法：`node eval/ci-assert.ts`（打印 JSON 到 stdout；exit 0/1）。
  */
@@ -31,6 +39,12 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkEtypeCoverage } from '../src/mechanical/etype-map.ts'
 import { ARTIFACT_CONTRACTS } from '../src/spec/out-layout.spec.ts'
+import { checkCallBudgetConsistency } from '../src/spec/call-budget.spec.ts'
+import { diffAgainstImplementation } from '../src/spec/decision-matrix.spec.ts'
+import { checkEtypeRegistry, checkCoverageParity } from '../src/spec/etype-registry.spec.ts'
+import { checkPackBaselinesSpec } from '../src/spec/pack-baselines.spec.ts'
+import { checkWorkflowSpec } from '../src/spec/workflow-fsm.spec.ts'
+import { checkWaivers, loadWaiverLedger } from '../src/spec/waivers.spec.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SRC = join(ROOT, 'src')
@@ -297,9 +311,59 @@ export function runCiAssert(): CiCheck[] {
     checks.push({ id: 'etype-coverage', ok: r.ok, hits: r.reasons, detail: r.ok ? '11/13' : r.reasons.join('; ') })
   }
 
+  // ---- spec-registry-consistency：v2.0 §3.6 五注册表 ↔ 实现一致性（方案↔代码门禁）
+  {
+    const hits: string[] = []
+    const budget = checkCallBudgetConsistency()
+    if (!budget.ok) hits.push(...budget.reasons.map((r) => `call-budget: ${r}`))
+    const matrix = diffAgainstImplementation()
+    if (!matrix.ok) hits.push(...matrix.diffs.map((d) => `decision-matrix: ${d}`))
+    const packs = checkPackBaselinesSpec()
+    if (!packs.ok) hits.push(...packs.reasons.map((r) => `pack-baselines: ${r}`))
+    const wf = checkWorkflowSpec()
+    if (!wf.ok) hits.push(...wf.reasons.map((r) => `workflow-fsm: ${r}`))
+    checks.push({
+      id: 'spec-registry-consistency',
+      ok: hits.length === 0,
+      hits,
+      detail: hits.length ? `${hits.length} 处不一致` : '五注册表与实现一致',
+    })
+  }
+
+  // ---- etype-samples：13 项 etype 每项必中样本真实执行（杜绝「罗马数字漏写仍自称 11/13」）
+  {
+    const hits: string[] = []
+    const reg = checkEtypeRegistry()
+    if (!reg.ok) hits.push(...reg.reasons)
+    const parity = checkCoverageParity()
+    if (!parity.ok) hits.push(...parity.reasons.map((r) => `coverage-parity: ${r}`))
+    checks.push({
+      id: 'etype-samples',
+      ok: hits.length === 0,
+      hits,
+      detail: hits.length ? `${hits.length} 处样本未中 / 不一致` : '13 项样本全中',
+    })
+  }
+
+  // ---- waiver-not-expired：结构化可过期豁免账本（到期自动失效阻断门禁）
+  {
+    let hits: string[] = []
+    try {
+      const r = checkWaivers(loadWaiverLedger())
+      hits = r.reasons
+    } catch (e) {
+      hits = [`读取 spec/waivers.json 失败：${e instanceof Error ? e.message : String(e)}`]
+    }
+    checks.push({
+      id: 'waiver-not-expired',
+      ok: hits.length === 0,
+      hits,
+      detail: hits.length ? `${hits.length} 处` : '无到期豁免',
+    })
+  }
+
   return checks
 }
-
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
 if (isMain) {
   const checks = runCiAssert()

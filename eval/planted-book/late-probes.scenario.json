@@ -1,0 +1,266 @@
+{
+  "schema": "bookreview/mock-scenario/1",
+  "meta": {
+    "note": "late-probes：S6 通道回放（quote 必须逐字出现在通道 prompt 里才会被返回）"
+  },
+  "candidates": [
+    {
+      "quote": "本章称普查共登记地方文献96000件。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：本次普查共登记地方文献128000件。",
+      "bodyMarkdown": "本章陈述与第一章「本次普查共登记地方文献128000件。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "本次普查共登记地方文献128000件。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查范围覆盖半径约25km的行政区域。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：普查范围覆盖半径约10km的行政区域。",
+      "bodyMarkdown": "本章陈述与第一章「普查范围覆盖半径约10km的行政区域。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "普查范围覆盖半径约10km的行政区域。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称整理流程共分五个阶段。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：整理流程共分三个阶段。",
+      "bodyMarkdown": "本章陈述与第一章「整理流程共分三个阶段。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "整理流程共分三个阶段。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称项目组共有成员63人。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：项目组共有成员48人。",
+      "bodyMarkdown": "本章陈述与第一章「项目组共有成员48人。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "项目组共有成员48人。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查共登记地方文献64000件。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：本次普查共登记地方文献128000件。",
+      "bodyMarkdown": "本章陈述与第一章「本次普查共登记地方文献128000件。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "本次普查共登记地方文献128000件。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查范围覆盖半径约40km的行政区域。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：普查范围覆盖半径约10km的行政区域。",
+      "bodyMarkdown": "本章陈述与第一章「普查范围覆盖半径约10km的行政区域。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "普查范围覆盖半径约10km的行政区域。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称整理流程共分两个阶段。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：整理流程共分三个阶段。",
+      "bodyMarkdown": "本章陈述与第一章「整理流程共分三个阶段。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "整理流程共分三个阶段。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称项目组共有成员29人。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：项目组共有成员48人。",
+      "bodyMarkdown": "本章陈述与第一章「项目组共有成员48人。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "项目组共有成员48人。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查共登记地方文献32000件。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：本次普查共登记地方文献128000件。",
+      "bodyMarkdown": "本章陈述与第一章「本次普查共登记地方文献128000件。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "本次普查共登记地方文献128000件。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查范围覆盖半径约5km的行政区域。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：普查范围覆盖半径约10km的行政区域。",
+      "bodyMarkdown": "本章陈述与第一章「普查范围覆盖半径约10km的行政区域。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "普查范围覆盖半径约10km的行政区域。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称整理流程共分七个阶段。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：整理流程共分三个阶段。",
+      "bodyMarkdown": "本章陈述与第一章「整理流程共分三个阶段。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "整理流程共分三个阶段。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称项目组共有成员81人。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：项目组共有成员48人。",
+      "bodyMarkdown": "本章陈述与第一章「项目组共有成员48人。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "项目组共有成员48人。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查共登记地方文献16000件。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：本次普查共登记地方文献128000件。",
+      "bodyMarkdown": "本章陈述与第一章「本次普查共登记地方文献128000件。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "本次普查共登记地方文献128000件。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称普查范围覆盖半径约80km的行政区域。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：普查范围覆盖半径约10km的行政区域。",
+      "bodyMarkdown": "本章陈述与第一章「普查范围覆盖半径约10km的行政区域。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "普查范围覆盖半径约10km的行政区域。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称整理流程共分九个阶段。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：整理流程共分三个阶段。",
+      "bodyMarkdown": "本章陈述与第一章「整理流程共分三个阶段。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "整理流程共分三个阶段。"
+        }
+      ]
+    },
+    {
+      "quote": "本章称项目组共有成员12人。",
+      "task": "CHANNEL",
+      "summary": "与第一章基准事实冲突：项目组共有成员48人。",
+      "bodyMarkdown": "本章陈述与第一章「项目组共有成员48人。」不一致，请核对。",
+      "category": "consistency",
+      "suggestedTriage": "suspected",
+      "suggestedSeverity": "MAJOR",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "claim": "另一处原文",
+          "support": "项目组共有成员48人。"
+        }
+      ]
+    }
+  ],
+  "claimSuspects": [],
+  "answers": {}
+}

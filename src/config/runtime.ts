@@ -86,6 +86,26 @@ export interface RuntimeInfo {
     /** needed / available；available=0 时为 null */
     windowRatio: number | null
   }
+  /**
+   * 追加可选（v2.0 Prefix-First，§3.2.1）：三段式消息的前缀复用统计快照（由 LlmClient.prefixCache 产出）。
+   * 让「KV-Cache 命中 ≥80%」可被门禁验证；缺省视为未统计（不写该字段）。
+   */
+  prefixCache?: {
+    /** 统计过的 chat 请求数（三段式消息） */
+    calls: number
+    /** 其中带非空 shared 段的请求数 */
+    sharedCalls: number
+    /** 首次出现、必须完整 Prefill 的前缀字节数（system+shared，去重） */
+    uniquePrefixBytes: number
+    /** 重复出现、可被 KV-Cache 复用的前缀字节数 */
+    reusablePrefixBytes: number
+    /** 所有请求的前缀字节数总和 */
+    totalPrefixBytes: number
+    /** reusable / total（0..1）；Phase 1 验收「≥80%」即此值 */
+    reuseRatio: number
+    /** 出现过的不同前缀个数 */
+    distinctPrefixes: number
+  }
 }
 
 export const RUNTIME_DEFAULTS = {
@@ -180,9 +200,21 @@ export function normalizeRuntime(v: unknown): RuntimeInfo {
       windowRatio: typeof t.windowRatio === 'number' && Number.isFinite(t.windowRatio) ? t.windowRatio : null,
     }
   }
+  if (o.prefixCache && typeof o.prefixCache === 'object' && !Array.isArray(o.prefixCache)) {
+    const p = o.prefixCache as Record<string, unknown>
+    info.prefixCache = {
+      calls: numOr(p.calls, 0),
+      sharedCalls: numOr(p.sharedCalls, 0),
+      uniquePrefixBytes: numOr(p.uniquePrefixBytes, 0),
+      reusablePrefixBytes: numOr(p.reusablePrefixBytes, 0),
+      totalPrefixBytes: numOr(p.totalPrefixBytes, 0),
+      reuseRatio: numOr(p.reuseRatio, 0),
+      distinctPrefixes: numOr(p.distinctPrefixes, 0),
+    }
+  }
   // 其它未知附加字段原样保留（向前兼容）
   for (const k of Object.keys(o)) {
-    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate' || k === 'parseRefCalls') continue
+    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate' || k === 'parseRefCalls' || k === 'prefixCache') continue
     if (!(k in info)) (info as unknown as Record<string, unknown>)[k] = o[k]
   }
   return info

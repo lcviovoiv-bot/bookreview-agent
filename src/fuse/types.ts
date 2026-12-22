@@ -16,6 +16,7 @@ import type { BookMap, ModelCandidate, ReviewDocument } from '../contracts.ts'
 import type { CitationAudit, MechanicalCoverage, MechFinding } from '../mechanical/types.ts'
 import type { KbFinding } from '../mechanical/kb/types.ts'
 import type { Coverage } from '../agents/windows.ts'
+import type { AuthorityItem } from './cite-diff.ts'
 
 /** 融合裁决入参（全部为确定性输入；无时间/随机依赖）。 */
 export interface FuseInput {
@@ -44,6 +45,8 @@ export interface FuseInput {
   bookId?: string
   /** 已丢弃的未锚定候选（原样带入输出） */
   unanchored?: ModelCandidate[]
+  /** B-9：K 包权威原文条目（M-K2 / M-K3），供 cite_suspect 做 Myers 近邻逐字比对 */
+  citeAuthorities?: AuthorityItem[]
 }
 
 /** disagreement.json 单条记录（v1.7 §8B.6）。 */

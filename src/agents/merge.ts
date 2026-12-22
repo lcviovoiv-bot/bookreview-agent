@@ -30,11 +30,12 @@
  */
 import type { BookMap, Chapter, ModelCandidate } from '../contracts.ts'
 import type { LlmClient } from '../llm/index.ts'
-import { isAuthError } from '../llm/index.ts'
+import { isAuthError, prefixFirstMessages } from '../llm/index.ts'
 import { errMsg } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
 import { candidateFromRaw } from './verifier.ts'
-import { renderPrompt } from './prompts.ts'
+import { renderPromptSegments } from './prompts.ts'
+import type { PromptSegments } from './prompts.ts'
 
 /** S5 单章结果。 */
 export interface ChapterMergeResult {
@@ -92,7 +93,7 @@ function strOf(v: unknown): string {
  * 单章归并的 prompt 输入：`{{chapterId}}` / `{{chapterTitle}}` / `{{mechanicalKnown}}` / `{{windowCandidates}}`。
  * `windowCandidates` 是本章各窗候选的 JSON 数组（只带 S5 需要的字段，避免 prompt 爆炸）。
  */
-function buildPrompt(chapter: Chapter, mechText: string, chapterCandidates: readonly ModelCandidate[]): string {
+function buildPrompt(chapter: Chapter, mechText: string, chapterCandidates: readonly ModelCandidate[]): PromptSegments {
   const slim = chapterCandidates.map((c, i) => ({
     index: i,
     blockId: c.blockId ?? '',
@@ -103,7 +104,7 @@ function buildPrompt(chapter: Chapter, mechText: string, chapterCandidates: read
     suggestedSeverity: c.suggestedSeverity,
     path: c.path,
   }))
-  return renderPrompt('merge', {
+  return renderPromptSegments('merge', {
     chapterId: chapter.chapterId,
     chapterTitle: chapter.title,
     mechanicalKnown: mechText,
@@ -192,7 +193,7 @@ export async function runChapterMerge(
       }
       calls += 1
       try {
-        const r = await llm.chatJson<unknown>([{ role: 'user', content: prompt }], { temperature })
+        const r = await llm.chatJson<unknown>(prefixFirstMessages(prompt), { temperature })
         value = r.value
         ok = true
         break

@@ -2,77 +2,91 @@
  * src/compliance/index.ts —— 出版国标合规补丁模块（v2.0 §3.7）统一出口。
  *
  * 纯程序、零外联、确定性：只读入参，不读盘、不联网、无时间 / 随机。
- * 能力：
- *   ① CY/T 266—2023 差错率折算器（computeErrorRate）
- *   ② 三审防兼任（checkTripleReview）
+ * 能力（合规 4 项，**不引入多角色审批 / 签批流**）：
+ *   ① CY/T 266—2023 编校差错率折算器（computeErrorRate，只含编校类）
+ *   ② 内容质量红线（computeContentRedline，一票否决，**不计入**差错率）
  *   ③ 重大选题备案 + 地图审图号预警（checkPublishingRisks，全部 triage: risk）
- *   ④ GB/T 12450 / 12451 书名页 / 版权页核验（checkFrontMatter）
+ *   ④ GB/T 12450 / 12451 书名页 / 版权页核验（checkFrontMatter）+ 页眉一致性（checkHeaderConsistency）
  *   ⑤ userPrompt（buildUserPrompt）
  */
 import type { ComplianceInput, ComplianceResult, ComplianceLevel, ErrorRateResult } from './types.ts'
-import { computeErrorRate } from './rules.ts'
-import { checkFrontMatter, checkPublishingRisks, checkTripleReview } from './checks.ts'
+import { computeContentRedline, computeErrorRate } from './rules.ts'
+import { checkFrontMatter, checkHeaderConsistency, checkPublishingRisks } from './checks.ts'
 import { buildUserPrompt } from './prompt.ts'
 
 export * from './types.ts'
 export {
   ERROR_RATE_THRESHOLD,
+  EDITING_CATEGORIES,
+  CONTENT_CATEGORIES,
+  LEVEL3_CHARS,
   MAJOR_TOPIC_KEYWORDS,
   MAP_KEYWORDS,
   MAP_APPROVAL_RE,
   FILING_NUMBER_RE,
   computeErrorRate,
+  computeContentRedline,
+  isEditingCategory,
+  isLevel3Noise,
+  isCoreComment,
   uniqueInOrder,
 } from './rules.ts'
-export { checkTripleReview, checkPublishingRisks, checkFrontMatter, checkIsbn13, FRONT_MATTER_REQUIRED } from './checks.ts'
+export {
+  checkPublishingRisks,
+  checkFrontMatter,
+  checkHeaderConsistency,
+  checkIsbn13,
+  FRONT_MATTER_REQUIRED,
+} from './checks.ts'
 export { buildUserPrompt, neutralize } from './prompt.ts'
 export { renderComplianceSection, complianceAuditDisclosure } from './render.ts'
 
 /**
- * 由结果数组推导综合等级：任一「有输入依据」的子项不合格即「不合格」。
- * v2.0 §3.5：**不引入多角色三审审批流**——三审防兼任仅作可选提示，未提供 claims 时
- * （incomplete=true 但 declared===0）**不**据此判不合格，避免无输入时恒判「不合格」。
+ * 由结果推导综合等级（v2.0 §3.7「内容质量红线一票否决 + 编校质量差错率」两项硬判据）。
+ *
+ * 口径（「有输入依据才判」）：
+ *   - 编校差错率 > 1.0‱ → 不合格；
+ *   - 内容质量红线触发（未处理的内容类阻断级条目 > 0）→ 不合格；
+ *   - 重大选题 / 审图号待核、版权页字段缺失、页眉不一致 **只披露 / 逐条确认，不据此判「不合格」**。
  */
 export function complianceLevelOf(
   errorRate: ErrorRateResult,
-  extra: { incomplete?: boolean; overlaps?: number; risks?: number; frontMatterComplete?: boolean; tripleDeclared?: number } = {},
+  extra: { contentBlockers?: number } = {},
 ): ComplianceLevel {
   if (errorRate.level === '不合格') return '不合格'
-  if ((extra.overlaps ?? 0) > 0) return '不合格'
-  if ((extra.risks ?? 0) > 0) return '不合格'
-  if (extra.frontMatterComplete === false) return '不合格'
-  // 仅当调用方显式提供了三审声明且声明不足时才列为不合格（未提供=不作数）
-  if (extra.incomplete === true && (extra.tripleDeclared ?? 0) > 0) return '不合格'
+  if ((extra.contentBlockers ?? 0) > 0) return '不合格'
   return '合格'
 }
 
 /** 运行全部合规检查并生成 userPrompt（纯函数）。 */
 export function runCompliance(input: ComplianceInput = {}): ComplianceResult {
+  const frontMatter = checkFrontMatter(input.frontMatter)
+  const headerConsistency = checkHeaderConsistency({
+    headers: input.headers,
+    canonicalTitle: typeof input.frontMatter?.['书名'] === 'string' ? String(input.frontMatter['书名']) : undefined,
+    canonicalAuthor: typeof input.frontMatter?.['作者'] === 'string' ? String(input.frontMatter['作者']) : undefined,
+  })
   const errorRate = computeErrorRate({
     comments: input.comments ?? [],
     totalChars: input.totalChars ?? 0,
     coreBlockIds: input.coreBlockIds ?? [],
+    // 页眉不一致按 CY/T 266 核心部位双倍计错（每条 weight=2）计入加权分。
+    extraWeighted: headerConsistency.items.reduce((n, it) => n + it.weight, 0),
   })
-  const tripleReview = checkTripleReview(input.claims ?? [])
+  const contentRedline = computeContentRedline(input.comments ?? [])
   const publishingRisks = checkPublishingRisks({
     texts: input.manuscriptTexts ?? [],
     reportText: input.reportText,
     expectsMajorTopicFiling: input.expectsMajorTopicFiling,
     expectsMapApproval: input.expectsMapApproval,
   })
-  const frontMatter = checkFrontMatter(input.frontMatter)
   const partial: Omit<ComplianceResult, 'userPrompt'> = {
     errorRate,
-    tripleReview,
+    contentRedline,
     publishingRisks,
     frontMatter,
-    level: complianceLevelOf(errorRate, {
-      incomplete: tripleReview.incomplete,
-      overlaps: tripleReview.overlaps.length,
-      risks: publishingRisks.risks.length,
-      frontMatterComplete: frontMatter.complete,
-      tripleDeclared: tripleReview.declared,
-    }),
+    headerConsistency,
+    level: complianceLevelOf(errorRate, { contentBlockers: contentRedline.blockers }),
   }
   const userPrompt = buildUserPrompt(input, partial)
   return { ...partial, userPrompt }

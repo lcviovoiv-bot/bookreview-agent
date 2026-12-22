@@ -21,9 +21,11 @@
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 与仓内相对导入（带 .ts）。
  */
 import type { LlmClient } from '../llm/index.ts'
+import { prefixFirstMessages } from '../llm/index.ts'
 import { errMsg } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
-import { renderPrompt } from './prompts.ts'
+import { renderPromptSegments } from './prompts.ts'
+import type { PromptSegments } from './prompts.ts'
 
 export interface RefFields {
   author?: string
@@ -70,9 +72,9 @@ export async function parseRefWithLlmDetailed(
   const maxRetries = typeof opts.maxRetries === 'number' && opts.maxRetries >= 0 ? Math.floor(opts.maxRetries) : 1
   let calls = 0
   let retries = 0
-  let prompt: string
+  let prompt: PromptSegments
   try {
-    prompt = renderPrompt('parse-ref', { refText: rawRefText })
+    prompt = renderPromptSegments('parse-ref', { refText: rawRefText })
   } catch (e) {
     const warning = `PARSE_REF: 提示词渲染失败: ${errMsg(e)}`
     if (!opts.quiet) logger.warn(warning)
@@ -85,7 +87,7 @@ export async function parseRefWithLlmDetailed(
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     calls += 1
     try {
-      const r = await llm.chatJson<unknown>([{ role: 'user', content: prompt }], { temperature: 0 })
+      const r = await llm.chatJson<unknown>(prefixFirstMessages(prompt), { temperature: 0 })
       value = r.value
       ok = true
       break

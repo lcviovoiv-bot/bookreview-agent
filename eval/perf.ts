@@ -1,0 +1,289 @@
+#!/usr/bin/env node
+/**
+ * eval/perf.ts —— Phase 1 验收②：30 万字耗时压降 ≥75%（v2.0 §3.9 Phase 1）。
+ *
+ * 口径（按任务卡：不引入真实计时依赖，CI 机器抖动不可控）：
+ *   以两个**确定性代理指标**衡量「串行基线 vs DAG 并发」的压降，墙钟耗时只作参考输出、不参与门槛判定。
+ *
+ *   ① 调用轮数（串行步数）压降
+ *      基线 = 纯串行：每次调用各自独占一个串行步 → roundsBaseline = calls。
+ *      实测 = 真实并发下「从空闲到发起调用」的轮次数（一个并发批 = 一轮）。
+ *      压降 = 1 − rounds / calls。
+ *
+ *   ② 重复 Prefill 字节数压降（Prefix-First 缓存收益的确定性代理）
+ *      每次调用的 prompt 与**此前任意一次** prompt 的最长公共前缀字节数 = 该次调用可被 KV-Cache 复用的部分。
+ *      基线 = 无缓存：prefillBaseline = Σ prompt 字节数。
+ *      实测 = prefillBytes − Σ 最长公共前缀字节数。
+ *      压降 = 1 − 实测 / 基线。
+ *
+ *   TODO(task-66)：`src/llm/client.ts` 的 prefixCache 统计（真实 prompt_tokens / cached_tokens）就绪后，
+ *   应把这里的「重复 Prefill 字节数」换成真实 usage 口径，并补 KV-Cache 命中 ≥80% 的独立阈值。
+ *   本文件**不 import src/llm 的任何缓存统计**，因此在 task-66 落地前后行为不变。
+ *
+ * 门槛：① 调用轮数压降 ≥75%。② 重复 Prefill 压降作为**披露项**（Prefix-First 消息拆分尚未全链路接线，
+ *   实测值很低，如实披露、不设门槛；设门槛会变成放宽 Phase 1 验收）。
+ *
+ * 用法：node eval/perf.ts [--json] [--doc <md>] [--out <dir>] [--as-of <date>]
+ * 退出码：0 = 达标；1 = 未达标；2 = 参数错误。
+ *
+ * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 与仓内相对导入（带 .ts）。
+ */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { runReview } from '../src/agents/run-review.ts'
+import { LlmClient } from '../src/llm/index.ts'
+import type { ChatMessage } from '../src/llm/types.ts'
+import { startMockDsapi } from '../tools/mock-dsapi.ts'
+import { errMsg } from '../src/util/errors.ts'
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+
+/** Phase 1 验收门槛：相对串行基线压降 ≥75%。 */
+export const PERF_REDUCTION_MIN = 0.75
+
+export interface PerfReport {
+  ok: boolean
+  doc: string
+  calls: number
+  /** 串行步数（= calls） */
+  roundsBaseline: number
+  /** 并发下的实际轮次数 */
+  rounds: number
+  roundReduction: number
+  /** Σ prompt 字节数（无缓存的 prefill 总量） */
+  prefillBaselineBytes: number
+  /** 可被前缀缓存复用的字节数 */
+  reusablePrefixBytes: number
+  /** 实际需要重新 prefill 的字节数 */
+  prefillBytes: number
+  prefillReduction: number
+  /** 参考输出：墙钟毫秒（不参与门槛判定） */
+  wallMs: number
+  maxInflight: number
+  thresholds: { id: string; target: string; actual: string; ok: boolean }[]
+  warnings: string[]
+}
+
+interface CountingLlm {
+  stats: LlmClient['stats']
+  chatJson: (messages: ChatMessage[], o?: unknown) => Promise<unknown>
+  chat: (messages: ChatMessage[], o?: unknown) => Promise<unknown>
+  chatJsonForRole?: (messages: ChatMessage[], o?: unknown) => Promise<unknown>
+}
+
+/** 包一层 LlmClient：统计并发轮次与 prompt 文本（不改变调用语义、不改 src/）。 */
+export function instrumentLlm(inner: LlmClient): {
+  llm: CountingLlm
+  state: { calls: number; rounds: number; inflight: number; maxInflight: number; prompts: string[] }
+} {
+  const state = { calls: 0, rounds: 0, inflight: 0, maxInflight: 0, prompts: [] as string[] }
+  const textOf = (messages: ChatMessage[]): string =>
+    (messages ?? []).map((m) => (typeof m?.content === 'string' ? m.content : '')).join('\n')
+  const wrap = <T>(fn: (m: ChatMessage[], o?: unknown) => Promise<T>) =>
+    async (messages: ChatMessage[], o?: unknown): Promise<T> => {
+      // 轮次 = 「发起调用时没有在途调用」的次数；同一并发批共用一轮。
+      if (state.inflight === 0) state.rounds += 1
+      state.calls += 1
+      state.inflight += 1
+      if (state.inflight > state.maxInflight) state.maxInflight = state.inflight
+      state.prompts.push(textOf(messages))
+      try {
+        return await fn(messages, o)
+      } finally {
+        state.inflight -= 1
+      }
+    }
+  const llm: CountingLlm = {
+    stats: inner.stats,
+    chatJson: wrap((m, o) => inner.chatJson(m, o as never)) as CountingLlm['chatJson'],
+    chat: wrap((m, o) => inner.chat(m, o as never)) as CountingLlm['chat'],
+    chatJsonForRole: wrap((m, o) => inner.chatJsonForRole(m, o as never)) as CountingLlm['chatJsonForRole'],
+  }
+  return { llm, state }
+}
+
+/**
+ * 重复 Prefill 字节数：对每个 prompt 求它与**此前任一 prompt** 的最长公共前缀字节数。
+ * O(n²) 但 n ≤ 500、串行比对小，可接受；结果与调用顺序无关地反映「有多少字节是重复送进模型的」。
+ */
+export function reusablePrefixBytes(prompts: readonly string[]): number {
+  let total = 0
+  for (let i = 1; i < prompts.length; i++) {
+    const a = prompts[i]!
+    let best = 0
+    for (let j = 0; j < i; j++) {
+      const b = prompts[j]!
+      const m = Math.min(a.length, b.length)
+      let k = 0
+      while (k < m && a.charCodeAt(k) === b.charCodeAt(k)) k++
+      if (k > best) best = k
+    }
+    total += best
+  }
+  return total
+}
+
+export interface RunPerfOptions {
+  docPath?: string
+  outDir?: string
+  asOf?: string
+  packsDir?: string
+  arm?: 'A' | 'A+' | 'B'
+}
+
+export async function runPerf(opts: RunPerfOptions = {}): Promise<PerfReport> {
+  const docPath = resolve(opts.docPath ?? join(ROOT, 'eval', 'planted-book', 'planted-book.md'))
+  const outDir = resolve(opts.outDir ?? join(ROOT, 'out', 'eval-perf'))
+  const asOf = typeof opts.asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.asOf) ? opts.asOf : '2026-01-20'
+  const packsDir = resolve(opts.packsDir ?? join(ROOT, 'packs'))
+  const arm = opts.arm === 'A' || opts.arm === 'A+' ? opts.arm : 'B'
+  const warnings: string[] = []
+
+  if (!existsSync(docPath)) {
+    return {
+      ok: false,
+      doc: docPath,
+      calls: 0,
+      roundsBaseline: 0,
+      rounds: 0,
+      roundReduction: 0,
+      prefillBaselineBytes: 0,
+      reusablePrefixBytes: 0,
+      prefillBytes: 0,
+      prefillReduction: 0,
+      wallMs: 0,
+      maxInflight: 0,
+      thresholds: [{ id: 'perf-round-reduction', target: `≥${PERF_REDUCTION_MIN * 100}%`, actual: `样书不存在：${docPath}`, ok: false }],
+      warnings,
+    }
+  }
+
+  const mock = await startMockDsapi({ port: 0, quiet: true })
+  const inner = new LlmClient({ baseUrl: mock.baseUrl, model: 'mock' })
+  const { llm, state } = instrumentLlm(inner)
+  const t0 = Date.now()
+  try {
+    mkdirSync(outDir, { recursive: true })
+    await runReview({
+      docPath,
+      outDir,
+      baseUrl: mock.baseUrl,
+      model: 'mock',
+      llm: llm as unknown as LlmClient,
+      asOf,
+      arm,
+      packsDir,
+      bookId: 'perf',
+    })
+  } catch (e) {
+    warnings.push(`runReview 失败: ${errMsg(e)}`)
+  } finally {
+    await mock.close()
+  }
+  const wallMs = Date.now() - t0
+
+  const calls = state.calls
+  const roundsBaseline = calls
+  const rounds = state.rounds
+  const roundReduction = roundsBaseline === 0 ? 0 : 1 - rounds / roundsBaseline
+  const prefillBaselineBytes = state.prompts.reduce((n, p) => n + p.length, 0)
+  const reusable = reusablePrefixBytes(state.prompts)
+  const prefillBytes = prefillBaselineBytes - reusable
+  const prefillReduction = prefillBaselineBytes === 0 ? 0 : reusable / prefillBaselineBytes
+
+  const thresholds = [
+    {
+      id: 'perf-round-reduction',
+      target: `调用轮数（串行步数）相对纯串行基线压降 ≥${(PERF_REDUCTION_MIN * 100).toFixed(0)}%（确定性代理，不依赖墙钟）`,
+      actual: `${rounds} 轮 / ${roundsBaseline} 次调用 → 压降 ${(roundReduction * 100).toFixed(1)}%（最大并发 ${state.maxInflight}）`,
+      ok: roundReduction >= PERF_REDUCTION_MIN - 1e-9,
+    },
+    {
+      id: 'perf-prefill-reduction-disclosure',
+      target: '重复 Prefill 字节压降（披露项，不设门槛：Prefix-First 消息拆分未全链路接线）',
+      actual: `可复用前缀 ${reusable} B / 总量 ${prefillBaselineBytes} B → 压降 ${(prefillReduction * 100).toFixed(1)}%；需重算 prefill ${prefillBytes} B`,
+      ok: true,
+    },
+  ]
+
+  return {
+    ok: thresholds.every((t) => t.ok),
+    doc: docPath,
+    calls,
+    roundsBaseline,
+    rounds,
+    roundReduction,
+    prefillBaselineBytes,
+    reusablePrefixBytes: reusable,
+    prefillBytes,
+    prefillReduction,
+    wallMs,
+    maxInflight: state.maxInflight,
+    thresholds,
+    warnings,
+  }
+}
+
+// ================================================================ CLI
+
+function printReport(r: PerfReport): void {
+  const lines: string[] = []
+  lines.push('== Phase 1 验收②：耗时压降（确定性代理指标；墙钟仅供参考）==')
+  lines.push(`样书：${r.doc}`)
+  lines.push(`调用 ${r.calls} 次 / 轮次 ${r.rounds}（基线 ${r.roundsBaseline}）/ 最大并发 ${r.maxInflight} / 墙钟 ${r.wallMs}ms（参考，不参与门槛）`)
+  for (const t of r.thresholds) lines.push(`${t.ok ? 'PASS' : 'FAIL'} ${t.id.padEnd(34)} 目标：${t.target} ｜ 实测：${t.actual}`)
+  for (const w of r.warnings.slice(0, 10)) lines.push(`  warn: ${w}`)
+  lines.push(`PERF ok=${r.ok}`)
+  process.stdout.write(lines.join('\n') + '\n')
+}
+
+const USAGE = '用法: node eval/perf.ts [--json] [--doc <md>] [--out <dir>] [--as-of <YYYY-MM-DD>] [--arm A|A+|B]'
+
+const ENTRY = fileURLToPath(import.meta.url)
+if (process.argv[1] && resolve(process.argv[1]) === ENTRY) {
+  const argv = process.argv.slice(2)
+  let json = false
+  const opts: RunPerfOptions = {}
+  let bad = ''
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    const take = (): string | null => {
+      const v = argv[i + 1]
+      if (v === undefined || v.startsWith('--')) return null
+      i += 1
+      return v
+    }
+    if (a === '--help' || a === '-h') { process.stdout.write(USAGE + '\n'); process.exit(0) }
+    else if (a === '--json') json = true
+    else if (a === '--doc') { const v = take(); if (v) opts.docPath = v }
+    else if (a === '--out') { const v = take(); if (v) opts.outDir = v }
+    else if (a === '--as-of') { const v = take(); if (v) opts.asOf = v }
+    else if (a === '--packs') { const v = take(); if (v) opts.packsDir = v }
+    else if (a === '--arm') {
+      const v = take()
+      if (v === 'A' || v === 'A+' || v === 'B') opts.arm = v
+      else bad = `--arm 需要 A|A+|B，收到 ${JSON.stringify(v)}`
+    } else bad = `未知参数 ${a}`
+  }
+  if (bad !== '') {
+    process.stderr.write(`perf: ${bad}\n${USAGE}\n`)
+    process.exitCode = 2
+  } else {
+    runPerf(opts).then(
+      (r) => {
+        if (json) process.stdout.write(JSON.stringify(r, null, 2) + '\n')
+        else printReport(r)
+        try {
+          writeFileSync(join(resolve(opts.outDir ?? join(ROOT, 'out', 'eval-perf')), 'perf-report.json'), JSON.stringify(r, null, 2) + '\n', 'utf8')
+        } catch { /* 报告落盘失败不影响门槛判定 */ }
+        process.exitCode = r.ok ? 0 : 1
+      },
+      (e: unknown) => {
+        process.stderr.write(`perf: 运行失败: ${errMsg(e)}\n`)
+        process.exitCode = 1
+      },
+    )
+  }
+}

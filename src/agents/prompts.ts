@@ -170,6 +170,8 @@ function loadTemplate(spec: PromptSpec): LoadedTemplate {
 // ---------------------------------------------------------------- 变量
 
 const VAR_RE = /\{\{[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\}\}/g
+/** 行内是否含 {{变量}}（非全局副本：全局正则的 .test() 会改 lastIndex，逐行判断会漏行）。 */
+const VAR_LINE_RE = /\{\{[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\}\}/
 
 /** 模板里用到的变量名（按出现顺序去重）。 */
 export function promptVariables(task: string): string[] {
@@ -196,23 +198,9 @@ function varString(v: string | number): string {
   return typeof v === 'number' ? String(v) : v
 }
 
-/**
- * 渲染提示词：读模板 → 校验首行 TASK → 单趟替换 {{var}} → 缺失变量抛 BrError('PROMPT_VAR_MISSING')。
- *
- * - 返回文本的第一行恒为 `TASK: <NAME>`（模板首行；对通道任务追加注入 `{{channel}}` = 'C1'..'C9'）。
- * - 值 `undefined` 视为缺失；number 转字符串；字符串里的 `{{x}}` 不会再被解析。
- *
- * v2.0 Prefix-First：三段式拆分的入口是 `renderPromptSegments()`；本函数保持整串返回值不变，
- * 以兼容 D-003「首行 TASK 分派」与全部既有调用点。
- */
-export function renderPrompt(task: PromptTask | PromptTaskAlias, vars: Record<string, string | number | undefined> = {}): string {
-  const spec = resolvePromptTask(String(task))
-  const tpl = loadTemplate(spec)
-  const eff: Record<string, string | number | undefined> = { ...(vars ?? {}) }
-  if (spec.channel) eff.channel = spec.channel
-
-  const missing: string[] = []
-  const rendered = tpl.body.replace(VAR_RE, (whole, name: string) => {
+/** 单趟替换（不解析值里的 {{x}}）；缺失变量名收集到 missing。 */
+function substitute(body: string, eff: Record<string, string | number | undefined>, missing: string[]): string {
+  return body.replace(VAR_RE, (whole, name: string) => {
     const v = eff[name]
     if (v === undefined || v === null) {
       if (!missing.includes(name)) missing.push(name)
@@ -220,31 +208,100 @@ export function renderPrompt(task: PromptTask | PromptTaskAlias, vars: Record<st
     }
     return varString(v)
   })
-  if (missing.length > 0) {
-    throw new BrError('PROMPT_VAR_MISSING', `prompt ${spec.key}: missing variable(s): ${missing.join(', ')}`)
-  }
+}
 
-  return splitPromptSegments(rendered).full
+/**
+ * 渲染提示词：读模板 → 校验首行 TASK → 单趟替换 {{var}} → 缺失变量抛 BrError('PROMPT_VAR_MISSING')。
+ *
+ * - 返回文本的第一行恒为 `TASK: <NAME>`（模板首行；对通道任务追加注入 `{{channel}}` = 'C1'..'C9'）。
+ * - 值 `undefined` 视为缺失；number 转字符串；字符串里的 `{{x}}` 不会再被解析。
+ *
+ * v2.0 Prefix-First：本函数返回**整串**（= `renderPromptSegments(...).full`），以兼容 D-003
+ * 「首行 TASK 分派」与全部既有调用点；三段式消息请用 `renderPromptSegments()`。
+ */
+export function renderPrompt(task: PromptTask | PromptTaskAlias, vars: Record<string, string | number | undefined> = {}): string {
+  return renderPromptSegments(task, vars).full
 }
 
 /** Prefix-First 三段式消息（v2.0 §3.2）：稳定前缀 / 稳定上下文 / 本窗动态问题。 */
 export interface PromptSegments {
-  /** messages[0]（system）：TASK 契约行 + 角色/输出协议；跨窗口逐字节稳定。 */
+  /**
+   * messages[0]（system）：**全书静态总宪章**——与任务键 / 窗口 / 路号都无关的常量，
+   * 所有调用逐字节相同。这是 KV-Cache / Prefix Cache 能命中的根。
+   */
   system: string
-  /** messages[1]（user）：书稿稳定上下文（{{context}} 等大段内容）；同窗各路调用逐字节一致。 */
+  /**
+   * messages[1]（user）：本窗共享的大段稳定上下文（`## 上下文` / `## 全书材料` / `## 正文` … 小节正文）。
+   * 同窗各路调用（4 路 VERIFIER + DEBATE + COMPLETENESS + PROOF）逐字节一致。
+   */
   shared: string
-  /** messages[2]（user）：本窗动态问题/路号（pass/候选池等短指令）。 */
+  /**
+   * messages[2]（user）：**本窗动态段**——`TASK:` 契约行 + 任务专属角色说明 + 静态输出协议
+   * + 含 {{变量}} 的动态行（路号 / 候选池 JSON / 章号）。
+   * 每次调用都不同，故放在最后，不破坏前缀。
+   * 注意：`TASK:` 首行落在本段首行仍满足 D-003（mock-dsapi 逐条消息按 `^TASK:` 行锚定扫描）。
+   */
   task: string
   /** 三段拼接的等价整串（= renderPrompt 的返回值；首行 TASK 不变）。 */
   full: string
 }
 
 /**
- * 把渲染结果拆成 Prefix-First 三段。
+ * 全书静态总宪章（v2.0 §3.2.1「messages[0] 放全书静态总宪章」）。
  *
- * 拆法对模板结构的最小假设：模板首行 `TASK:` + 角色说明属固定前缀；`## 上下文` 到下一个 `## `
- * 标题之间属稳定上下文；其余段落（含输出规则/schema）归前缀，以保证跨窗口稳定。
- * 没有 `## 上下文` 段的模板把整篇归入 system，shared 为空。
+ * **必须逐字节恒定**：不随任务键 / 窗口 / 路号 / 时间变化——它与随后的 shared 段一起构成
+ * 同窗 7 次调用（4 VERIFIER + DEBATE + COMPLETENESS + PROOF）完全相同的缓存前缀。
+ * 改这个字符串会让全量缓存失效，只能在版本升级时改。
+ */
+export const GLOBAL_CONSTITUTION = [
+  '你是图书审读智能体 bookreview，面向出版社编辑离线运行。',
+  '总则：',
+  '- 你只产出**候选**，确定性终判由程序完成；不要自行下「已核实 / 伪造 / 不存在」类断言。',
+  '- 涉政、重要讲话、法规、辞书类内容：没有逐字依据就只作候选待核，不下结论。',
+  '- quote 必须逐字来自给定材料，禁止编造、改写、拼接或补字；无法逐字引用就不要报。',
+  '- 只输出一个 JSON 对象（可带 ```json 围栏），围栏外不要任何解释文字。',
+].join('\n')
+
+/** 「共享上下文」小节的标题（其正文进 shared 段）。 */
+const SHARED_SECTION_RE = /^##[ \t]*(?:上下文|全书材料|正文|题录原文|需求原文|反馈摘要)[ \t]*$/
+
+/**
+ * 模板按行分类：shared = 共享上下文小节正文；task = 其余全部行（保持原顺序，TASK 行仍在最前）。
+ * system 不来自模板（是 GLOBAL_CONSTITUTION 常量），故模板的每一行都必须落进 shared 或 task，
+ * 保证 `full` 的行多重集与模板渲染结果一致（不丢字、不改语义）。
+ */
+function splitTemplateLines(body: string): { shared: string; task: string } {
+  const lines = body.split('\n')
+  const shared: string[] = []
+  const task: string[] = []
+
+  // 共享上下文小节：从标题后的第一行到下一个 `## ` 标题为止（原样保留空行，不丢字节）
+  let sharedStart = -1
+  let sharedEnd = lines.length
+  for (let i = 1; i < lines.length; i++) {
+    if (sharedStart < 0 && SHARED_SECTION_RE.test(lines[i]!)) { sharedStart = i + 1; continue }
+    if (sharedStart >= 0 && /^##[ \t]+/.test(lines[i]!)) { sharedEnd = i; break }
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    if (sharedStart >= 0 && i >= sharedStart && i < sharedEnd) shared.push(line)
+    else task.push(line)
+  }
+  return { shared: shared.join('\n'), task: task.join('\n') }
+}
+
+/**
+ * Prefix-First 三段式渲染（v2.0 §3.2.1）。
+ *
+ * 拆法（对模板结构的最小假设，全部确定性）：
+ *   - `system` = `GLOBAL_CONSTITUTION` 常量（跨任务 / 跨窗口 / 跨路号逐字节恒定）；
+ *   - `shared` = 第一个「共享上下文」小节（`## 上下文` / `## 全书材料` / `## 正文` …）的正文；
+ *   - `task`   = 模板其余全部行（`TASK:` 首行 + 角色说明 + 输出协议 + 含变量的动态行）。
+ *
+ * 缓存前缀 = `system + shared`，同窗各路调用逐字节一致 → KV-Cache 命中。
+ * `full` 始终等于 `renderPrompt()` 的返回值（逐字节）；三段只是同一批字节的**重排**（外加常量宪章），
+ * 不改语义、不丢字。
  */
 export function renderPromptSegments(task: PromptTask | PromptTaskAlias, vars: Record<string, string | number | undefined> = {}): PromptSegments {
   const spec = resolvePromptTask(String(task))
@@ -253,22 +310,26 @@ export function renderPromptSegments(task: PromptTask | PromptTaskAlias, vars: R
   if (spec.channel) eff.channel = spec.channel
 
   const missing: string[] = []
-  const rendered = tpl.body.replace(VAR_RE, (whole, name: string) => {
-    const v = eff[name]
-    if (v === undefined || v === null) {
-      if (!missing.includes(name)) missing.push(name)
-      return whole
-    }
-    return varString(v)
-  })
+  const full = substitute(tpl.body, eff, missing)
   if (missing.length > 0) {
     throw new BrError('PROMPT_VAR_MISSING', `prompt ${spec.key}: missing variable(s): ${missing.join(', ')}`)
   }
-
-  return splitPromptSegments(rendered)
+  const parts = splitTemplateLines(tpl.body)
+  const none: string[] = []
+  return {
+    system: GLOBAL_CONSTITUTION,
+    shared: substitute(parts.shared, eff, none),
+    task: substitute(parts.task, eff, none),
+    full,
+  }
 }
 
-/** 纯函数：整串提示词 → 三段；首行 TASK 始终落在 system 段（mock-dsapi 逐段扫描仍认）。 */
+/**
+ * 纯函数：整串提示词 → 三段（**无模板信息**时的回退口径）。
+ * 首行 TASK 始终落在 system 段（mock-dsapi 逐段扫描仍认）；`## 上下文` 小节正文进 shared；
+ * task 恒为空（不知道哪些字节来自变量，不做猜测）。`full` 原样返回。
+ * 运行时调用点请用 `renderPromptSegments()`（模板感知，system 逐字节稳定）。
+ */
 export function splitPromptSegments(full: string): PromptSegments {
   const body = String(full ?? '').replace(/\r\n?/g, '\n')
   const lines = body.split('\n')
@@ -282,8 +343,6 @@ export function splitPromptSegments(full: string): PromptSegments {
     if (contextStart >= 0 && contextEnd === lines.length && /^##\s+/.test(line)) { contextEnd = i; break }
   }
   if (contextStart < 0) return { system: body, shared: '', task: '', full }
-  // 模板里 `## 上下文` 后可能紧跟 `## 任务` 等固定小节；跳过它们之间的空行/固定标题，
-  // 真正的稳定上下文从第一个非空且非 `## ` 标题的行开始，直到下一个非空 `## ` 标题结束。
   while (contextStart < lines.length && (lines[contextStart]!.trim() === '' || /^##\s+/.test(lines[contextStart]!))) contextStart++
   contextEnd = lines.length
   for (let i = contextStart; i < lines.length; i++) {

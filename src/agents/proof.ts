@@ -30,11 +30,11 @@
 import type { BookMap, ModelCandidate } from '../contracts.ts'
 import { PROFILE } from '../config/constants.ts'
 import type { LlmClient } from '../llm/index.ts'
-import { isAuthError } from '../llm/index.ts'
+import { isAuthError, prefixFirstMessages } from '../llm/index.ts'
 import type { ClaimSuspect } from '../structure/claims.ts'
 import { errMsg } from '../util/errors.ts'
 import type { WindowContextInput } from './context.ts'
-import { renderPrompt } from './prompts.ts'
+import { renderPromptSegments } from './prompts.ts'
 import type { Window } from './windows.ts'
 import { anchorQuote, candidateFromRaw, isRecord, numericScoreOf, strOf } from './verifier.ts'
 
@@ -43,6 +43,8 @@ export interface ProofOptions {
   precision?: 'accurate' | 'recall'
   /** 单次逻辑调用失败后的重试次数（默认 1） */
   maxRetries?: number
+  /** B-7：编辑额外要求（由 userPromptSection 格式化，追加到 dynamicTask 保持 Prefix-First） */
+  userPrompt?: string
 }
 
 export interface ProofResult {
@@ -99,7 +101,12 @@ export async function runProof(
   // 组上下文（与 VERIFIER 同一份窗口上下文：正文 / 书卡 / 前后章卡 / 本章台账 / 机械已知项 / 时政）
   const { buildWindowContext } = await import('./context.ts')
   const wctx = buildWindowContext(bm, win, ctxInput)
-  const prompt = renderPrompt('proof', { context: wctx.text })
+  const prompt = renderPromptSegments('proof', { context: wctx.text })
+  if (typeof opts.userPrompt === 'string' && opts.userPrompt.trim() !== '') {
+    prompt.task = prompt.task ? `${prompt.task}\n\n${opts.userPrompt.trim()}` : opts.userPrompt.trim()
+  }
+  // v2.0 Prefix-First（§3.2.1）：三段式 [system, shared?, task?]；首行 TASK: PROOF 契约不变。
+  const messages = prefixFirstMessages(prompt)
 
   let ok = false
   let value: unknown = undefined
@@ -107,7 +114,7 @@ export async function runProof(
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     calls += 1
     try {
-      const r = await llm.chatJson<unknown>([{ role: 'user', content: prompt }], { temperature: PROFILE.proofTemperature })
+      const r = await llm.chatJson<unknown>(messages, { temperature: PROFILE.proofTemperature })
       value = r.value
       ok = true
       break

@@ -395,10 +395,10 @@ const NORMS: KbSpec[] = [
   { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-NORM', quote: '帐号', expect: 'rule_k', reason: 'M-K1 规范词命中（帐号→账号）', ruleTag: 'norm_word', template: '登录需输入{QUOTE}与密码。' },
   { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-NORM', quote: '百分之百', expect: 'rule_k', reason: 'M-K1 规范词命中（百分之百→100%）', ruleTag: 'norm_word', template: '核对完成率{QUOTE}。' },
   { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-NORM', quote: 'Km', expect: 'rule_k', reason: 'M-K1 单位符号大小写命中（Km→km）', ruleTag: 'norm_word', template: '路程约 3 {QUOTE}。' },
-  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '觊觎', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中（非权威，强制待核）', ruleTag: 'definition_non_authoritative', template: '该批文献引来不少{QUOTE}。' },
-  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '斡旋', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中', ruleTag: 'definition_non_authoritative', template: '经多方{QUOTE}，达成一致。' },
-  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '菁华', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中', ruleTag: 'definition_non_authoritative', template: '此卷为全书{QUOTE}所在。' },
-  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '踌躇', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中', ruleTag: 'definition_non_authoritative', template: '他在两种方案间{QUOTE}。' },
+  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '觊觎', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中（非权威，强制待核）', ruleTag: 'definition_non_authoritative', template: '所谓“{QUOTE}”是指对财物或地位的非分企求。' },
+  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '斡旋', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中', ruleTag: 'definition_non_authoritative', template: '“{QUOTE}”指的是从中调解、使双方达成一致。' },
+  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '菁华', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中', ruleTag: 'definition_non_authoritative', template: '“{QUOTE}”定义为全书中最精粹的部分。' },
+  { group: 'norms', ruleId: 'M-K1', kbRuleId: 'KB-MK1-DEFINITION', quote: '踌躇', expect: 'rule_k', reason: 'M-K1 辞书释义基线命中', ruleTag: 'definition_non_authoritative', template: '“{QUOTE}”意指在两种方案之间迟疑不决。' },
 ]
 
 // ------------------------------------------------------------------ 书稿组装

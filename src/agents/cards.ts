@@ -25,6 +25,7 @@
  */
 import type { BookMap, Chapter } from '../contracts.ts'
 import type { LlmClient, ChatMessage } from '../llm/index.ts'
+import { prefixFirstMessages } from '../llm/index.ts'
 import { BrError } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
 import { resolveQuote } from '../structure/anchors.ts'
@@ -36,7 +37,9 @@ import {
   type LedgerKind,
   type LedgerStore,
 } from '../structure/ledger.ts'
-import { renderPrompt } from './prompts.ts'
+import { renderPromptSegments, splitPromptSegments } from './prompts.ts'
+import type { PromptSegments } from './prompts.ts'
+import { mapBounded } from './verifier.ts'
 
 // ---------------------------------------------------------------- 类型
 
@@ -79,6 +82,12 @@ export interface RunCardsOptions {
   resume?: CheckpointStoreLike
   /** 单章送入提示词的最大字符数（默认 0 = 不截断） */
   maxChapterChars?: number
+  /**
+   * v2.0 DAG 并发（M-14）：章卡 / 台账的**通道内**有界并发度。缺省 1 = 纯串行（既有行为逐字节不变）。
+   * 并发只影响「发出顺序 / 墙钟」，结果合并仍严格按 `bm.chapters` 序（章卡对象、台账 appendEntries 顺序、
+   * warnings 顺序都与串行一致），调用账（calls / skipped / ran）口径不变。
+   */
+  concurrency?: number
 }
 
 /** 只需 CheckpointStore 的 run/load/save 子集（便于测试注入）。 */
@@ -134,9 +143,13 @@ export function chapterTextFor(bm: BookMap, chapter: Chapter, maxChars = 0): str
   return text
 }
 
-/** 一次逻辑调用 = 一条 user 消息（首行 `TASK: <NAME>`，D-003）。 */
-export function promptMessages(prompt: string): ChatMessage[] {
-  return [{ role: 'user', content: prompt }]
+/**
+ * 一次逻辑调用 = Prefix-First 三段式消息（v2.0 §3.2.1；首行 `TASK: <NAME>` 契约不变，D-003）。
+ * system = 静态总宪章（同任务键逐字节稳定）；shared = 本窗大段稳定上下文；task = 本窗动态指令。
+ * shared / task 为空时省略该条。
+ */
+export function promptMessages(prompt: string | PromptSegments): ChatMessage[] {
+  return prefixFirstMessages(typeof prompt === 'string' ? splitPromptSegments(prompt) : prompt)
 }
 
 function emptyChapterCard(chapterId: string, title: string): ChapterCard {
@@ -324,6 +337,8 @@ interface LedgerBatch { terms: LedgerEntryInput[]; claims: LedgerEntryInput[]; c
 export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOptions = {}): Promise<CardsResult> {
   const cp = opts.resume
   const maxChars = typeof opts.maxChapterChars === 'number' && opts.maxChapterChars > 0 ? opts.maxChapterChars : 0
+  // v2.0 DAG 并发（M-14）：缺省 1 = 纯串行（既有行为不变）；run-review 传 6。
+  const concurrency = typeof opts.concurrency === 'number' && opts.concurrency > 0 ? Math.floor(opts.concurrency) : 1
   const warnings: string[] = []
   const chapters: Chapter[] = (bm.chapters ?? []).filter((c): c is Chapter => !!c && typeof c.chapterId === 'string')
   let ran = 0
@@ -354,20 +369,22 @@ export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOption
 
   // ---- 1) 章卡 × N
   const chapterCards: Record<string, ChapterCard> = {}
-  for (const ch of chapters) {
+  // 并发下 alerts 按章各自收集，mapBounded 返回后再按章序并入 warnings（与串行顺序一致 → 产物确定性）
+  const cardWarns: string[][] = chapters.map(() => [])
+  const chapterCardResults = await mapBounded(chapters, concurrency, async (ch, idx) => {
     if (authDead()) throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止 S2')
     const key = `S2/chapter-card/${ch.chapterId}`
     const card = await callOnce<ChapterCard>(key, async () => {
-      const prompt = renderPrompt('chapter-card', {
+      const prompt = renderPromptSegments('chapter-card', {
         chapterId: ch.chapterId,
         chapterTitle: ch.title,
         chapterText: chapterTextFor(bm, ch, maxChars),
       })
       const { value } = await llm.chatJson<unknown>(promptMessages(prompt), { temperature: 0 })
-      return normalizeChapterCard(value, ch, warnings)
+      return normalizeChapterCard(value, ch, cardWarns[idx]!)
     })
     // 续跑命中时 value 是上次归一化后的章卡；仍做一次对象完整性兜底
-    const safe: ChapterCard = isRecord(card)
+    return isRecord(card)
       ? {
           chapterId: ch.chapterId,
           title: typeof card.title === 'string' && card.title ? card.title : ch.title,
@@ -377,15 +394,17 @@ export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOption
           ...(typeof card.notes === 'string' ? { notes: card.notes } : {}),
         }
       : emptyChapterCard(ch.chapterId, ch.title)
-    chapterCards[ch.chapterId] = safe
-  }
+  })
+  // 章卡对象按 bm.chapters 序写入（键序确定）；warnings 按章序并入
+  for (let i = 0; i < chapters.length; i++) chapterCards[chapters[i]!.chapterId] = chapterCardResults[i]!
+  for (const w of cardWarns) warnings.push(...w)
 
   // ---- 2) 书卡 × 1（输入 = 目录 + 各章章卡）
   const toc = chapters.map((c) => `${c.chapterId} ${c.title}（${c.charCount} 字）`).join('\n')
   const cardsJson = JSON.stringify(chapters.map((c) => chapterCards[c.chapterId]))
   if (authDead()) throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止 S2')
   const bookCardRaw = await callOnce<BookCard>('S2/book-card', async () => {
-    const prompt = renderPrompt('book-card', {
+    const prompt = renderPromptSegments('book-card', {
       bookTitle: bm.title,
       toc,
       chapterCards: cardsJson,
@@ -407,25 +426,32 @@ export async function runCards(llm: LlmClient, bm: BookMap, opts: RunCardsOption
   // ---- 3) 三本台账 × N（每章 1 次，三本合出）
   const ledger: LedgerStore = createLedger()
   let ledgerAdded = 0
-  for (const ch of chapters) {
+  const ledgerWarns: string[][] = chapters.map(() => [])
+  const ledgerBatches = await mapBounded(chapters, concurrency, async (ch, idx) => {
     if (authDead()) throw new BrError('LLM_AUTH', 'LLM 端点凭证已失效，中止 S2')
     const key = `S2/ledger/${ch.chapterId}`
     const batch = await callOnce<LedgerBatch>(key, async () => {
-      const prompt = renderPrompt('ledger', {
+      const prompt = renderPromptSegments('ledger', {
         chapterId: ch.chapterId,
         chapterTitle: ch.title,
         chapterText: chapterTextFor(bm, ch, maxChars),
       })
       const { value } = await llm.chatJson<unknown>(promptMessages(prompt), { temperature: 0 })
-      return normalizeLedgerResponse(value, ch, bm, warnings)
+      return normalizeLedgerResponse(value, ch, bm, ledgerWarns[idx]!)
     })
-    const b: LedgerBatch = isRecord(batch)
+    return isRecord(batch)
       ? {
           terms: Array.isArray(batch.terms) ? batch.terms : [],
           claims: Array.isArray(batch.claims) ? batch.claims : [],
           crossRefs: Array.isArray(batch.crossRefs) ? batch.crossRefs : [],
         }
       : { terms: [], claims: [], crossRefs: [] }
+  })
+  // 台账按章序逐章 appendEntries（去重「首次出现优先」的语义与串行完全一致），warnings 按章序并入
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i]!
+    const b = ledgerBatches[i]!
+    warnings.push(...ledgerWarns[i]!)
     try {
       ledgerAdded += appendEntries(ledger, 'S2', b)
     } catch (e) {

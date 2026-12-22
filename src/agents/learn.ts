@@ -14,8 +14,9 @@ import { join, resolve } from 'node:path'
 import type { ActionRecord } from '../contracts.ts'
 import type { ChangeRecord } from '../edit/types.ts'
 import type { LlmClient } from '../llm/index.ts'
+import { prefixFirstMessages } from '../llm/index.ts'
 import { appendJsonl } from '../util/json.ts'
-import { renderPrompt } from './prompts.ts'
+import { renderPromptSegments } from './prompts.ts'
 
 export type LearnKind = 'whitelist' | 'lexicon' | 'rule'
 
@@ -174,12 +175,12 @@ export async function runLearn(input: RunLearnInput): Promise<RunLearnResult> {
           new: c.new,
         })),
       })
-      const prompt = renderPrompt('LEARN', {
+      const prompt = renderPromptSegments('LEARN', {
         feedback,
         actions: JSON.stringify(actions),
         changes: JSON.stringify(changes),
       })
-      const res = await input.llm.chatJson<unknown>([{ role: 'user', content: prompt }], { temperature: 0 })
+      const res = await input.llm.chatJson<unknown>(prefixFirstMessages(prompt), { temperature: 0 })
       calls = res?.result?.calls ?? 1
       const parsed = parseCandidates(res?.value)
       if (parsed === null) {

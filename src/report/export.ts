@@ -16,6 +16,8 @@
  *   exportReportFiles(doc, formats, ctx?): { name: string; content: string }[]
  */
 import type { ReviewComment } from '../contracts.ts'
+import { zipWrite } from '../util/zip.ts'
+import type { ZipEntry } from '../util/zip.ts'
 import type { ReportContext, ReportDoc } from './types.ts'
 import { authorLabel, authorOrigin, authorTriage, categoryLabel, editorLabel, editorOrigin, editorTriage } from './labels.ts'
 import {
@@ -259,3 +261,101 @@ export function exportReportFiles(
 
 // re-export 常用 helper（便于 CLI / audit 层引用）
 export { renderAuthorListMarkdown, renderAuthorReport, renderReport, renderVerdictBlock }
+
+// ---------------------------------------------------------------- v2.0 §3.5 ③：导出与交付物
+
+/**
+ * 交付物束（v2.0 §3.5 ③）：内交付含审计明细，外交付只含对外稿。
+ * 两种交付物都是**文件清单 + 是否含内部信息**，实际落盘由 CLI / 工作台负责。
+ */
+export interface DeliveryArtifacts {
+  kind: 'internal' | 'external'
+  files: { name: string; content: string | Uint8Array }[]
+}
+
+/** 交付物文件名（相对 out 目录；确定性）。 */
+export const DELIVERY_FILE_NAMES = {
+  fullReviewReport: '全书严审报告.md',
+  authorNoteList: '作者退改沟通清单.md',
+  authorNoteZip: '作者退改沟通清单.zip',
+  internalDocx: '审校合成稿-内部.docx',
+  externalDocx: '审校合成稿-对外.docx',
+} as const
+
+/**
+ * 《全书严审报告》—— 内交付物（编辑用）：§0 判定 + 12 节完整报告 + 审稿意见书 + 勘误表。
+ * 与既有 `renderReport` / `renderReviewLetter` 同源；本函数只做拼装与标题，**不改任何判定口径**。
+ */
+export function renderFullReviewReport(doc: ReportDoc, ctx: ReportContext = {}): string {
+  const out: string[] = []
+  out.push(`# 全书严审报告：${safeText(oneLine(doc.bookTitle || '（未命名书稿）'))}`)
+  out.push('')
+  out.push(`- 书稿编号：${safeText(oneLine(doc.bookId || '—'))}`)
+  out.push(`- 基准日：${doc.asOf || ctx.asOf || '—'}`)
+  out.push(`- 问题条目合计：${(doc.comments ?? []).length} 条`)
+  out.push('')
+  out.push('---')
+  out.push('')
+  out.push(renderReport(doc, ctx))
+  out.push('')
+  out.push('---')
+  out.push('')
+  out.push(renderReviewLetter(doc, ctx))
+  return (out.join('\n').endsWith('\n') ? out.join('\n') : out.join('\n') + '\n')
+}
+
+/**
+ * 《作者退改沟通清单》—— 外交付物（给作者）：只含作者版编辑语与逐条修改请求，
+ * **不含**任何内部枚举、内部置信、审计明细或 commentId 之外的内部标识。
+ */
+export function renderAuthorReturnList(doc: ReportDoc, ctx: ReportContext = {}): string {
+  const out: string[] = []
+  out.push(`# 作者退改沟通清单：${safeText(oneLine(doc.bookTitle || '（未命名书稿）'))}`)
+  out.push('')
+  out.push(`- 基准日：${doc.asOf || ctx.asOf || '—'}`)
+  out.push('')
+  out.push('请按下列意见修改后返稿；返稿后本系统会做增量复核（只复核改动章节）。')
+  out.push('')
+  out.push(renderAuthorListMarkdown(doc, ctx, { withHeading: true }))
+  out.push('')
+  out.push('---')
+  out.push('')
+  // 外稿**不带 §12 附录**（覆盖账本 / 未锚定 / 内部账属内交付物）——只保留作者版正文。
+  out.push(renderReport(doc, ctx, { variant: 'author', appendix: false }))
+  const md = out.join('\n')
+  return md.endsWith('\n') ? md : md + '\n'
+}
+
+/**
+ * 内外双交付物清单（纯函数；不落盘）。
+ *  - internal：全书严审报告 + 审稿意见书 + 勘误表（**含审计明细**）
+ *  - external：作者退改沟通清单（只对外稿，0 内部枚举）
+ */
+export function buildDeliveryArtifacts(doc: ReportDoc, ctx: ReportContext = {}): DeliveryArtifacts[] {
+  const internal: DeliveryArtifacts = {
+    kind: 'internal',
+    files: [
+      { name: DELIVERY_FILE_NAMES.fullReviewReport, content: renderFullReviewReport(doc, ctx) },
+      { name: exportFileName('review_letter'), content: renderReviewLetter(doc, ctx) },
+      { name: exportFileName('errata'), content: errataCsv(doc, ctx) },
+    ],
+  }
+  const external: DeliveryArtifacts = {
+    kind: 'external',
+    files: [{ name: DELIVERY_FILE_NAMES.authorNoteList, content: renderAuthorReturnList(doc, ctx) }],
+  }
+  return [internal, external]
+}
+
+/**
+ * 把交付物清单打成 zip（外交付《作者退改沟通清单.zip》）。
+ * 只用 `src/util/zip.ts`（零第三方依赖）；内容确定性（条目按给定顺序）。
+ */
+export function zipDeliveryArtifacts(artifacts: DeliveryArtifacts): Uint8Array {
+  const entries: ZipEntry[] = []
+  for (const f of artifacts.files) {
+    const data = typeof f.content === 'string' ? Buffer.from(f.content, 'utf8') : Buffer.from(f.content)
+    entries.push({ name: f.name, data, method: 'deflate' })
+  }
+  return zipWrite(entries)
+}

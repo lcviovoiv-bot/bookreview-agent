@@ -46,14 +46,15 @@ import type { BookMap, Confidence, Evidence, ModelCandidate, Severity, Suggested
 import { SEVERITIES, TRIAGES } from '../contracts.ts'
 import { PROFILE } from '../config/constants.ts'
 import type { LlmClient } from '../llm/index.ts'
-import { isAuthError } from '../llm/index.ts'
+import { isAuthError, prefixFirstMessages } from '../llm/index.ts'
 import { BrError } from '../util/errors.ts'
 import { blockById, resolveQuote } from '../structure/anchors.ts'
 import { logger } from '../util/logger.ts'
 import { errMsg } from '../util/errors.ts'
 import { buildWindowContext } from './context.ts'
 import type { WindowContextInput, WindowContext } from './context.ts'
-import { renderPrompt } from './prompts.ts'
+import { renderPrompt, renderPromptSegments, splitPromptSegments } from './prompts.ts'
+import type { PromptSegments } from './prompts.ts'
 import type { Window } from './windows.ts'
 
 // ---------------------------------------------------------------- 小工具（导给 proof.ts / channels 复用）
@@ -327,11 +328,15 @@ interface CallOutcome {
 
 async function callOnce(
   llm: LlmClient,
-  prompt: string,
+  prompt: string | PromptSegments,
   temperature: number,
   maxRetries: number,
   role?: string,
 ): Promise<CallOutcome> {
+  // v2.0 Prefix-First（§3.2.1）：三段式消息 [system, shared?, task?]。
+  // 传 PromptSegments 时用其分段；传整串（兼容旧调用点）时按 `## 上下文` 小节回退拆分。
+  const seg: PromptSegments = typeof prompt === 'string' ? splitPromptSegments(prompt) : prompt
+  const messages = prefixFirstMessages(seg)
   let calls = 0
   let retries = 0
   let lastErr = ''
@@ -343,7 +348,6 @@ async function callOnce(
     }
     calls += 1
     try {
-      const messages = [{ role: 'user' as const, content: prompt }]
       const r = role
         ? await llm.chatJsonForRole<unknown>(messages, { role, temperature })
         : await llm.chatJson<unknown>(messages, { temperature })
@@ -500,7 +504,7 @@ export async function runWindowReview(
   const passResults = await mapBounded(Array.from({ length: passes }, (_, i) => i + 1), concurrency, async (pass) => {
     const lens = opts.lenses === true ? VERIFIER_LENSES[(pass - 1) % VERIFIER_LENSES.length]! : 'verifier'
     lensesUsed[pass - 1] = lens
-    const prompt = renderPrompt(assertLensTask(lens), { pass, passes, context: contextText })
+    const prompt = renderPromptSegments(assertLensTask(lens), { pass, passes, context: contextText })
     // v2.0 角色入口：VERIFIER 槽位（默认同一 dsapi，temperature 与 PROFILE 一致）。
     const out = await callOnce(llm, prompt, PROFILE.verifierTemperature, maxRetries, 'VERIFIER')
     if (!out.ok) {
@@ -567,7 +571,7 @@ export async function runWindowReview(
       suggestedSeverity: e.suggestedSeverity,
       paths: e.paths,
     }))
-    const debatePrompt = renderPrompt('debate', {
+    const debatePrompt = renderPromptSegments('debate', {
       context: contextText,
       candidates: JSON.stringify(poolPayload),
     })
@@ -663,7 +667,7 @@ export async function runWindowReview(
   const brief = survived
     .map((c, i) => ({ index: i, blockId: c.blockId, quote: c.quote, summary: c.summary }))
     .slice(0, 80)
-  const completenessPrompt = renderPrompt('completeness', {
+  const completenessPrompt = renderPromptSegments('completeness', {
     context: contextText,
     candidates: JSON.stringify(brief),
   })

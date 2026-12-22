@@ -89,7 +89,7 @@ export function myersDiff(a: string, b: string, opts: DiffOptions = {}): MyersDi
       }
       if (left[i - 1] === right[j - 1]) {
         lcs[at] = lcs[(i - 1) * width + (j - 1)]! + 1
-        chains[at] = chains[(i - 1) * width + (j - 1)]!
+        chains[at] = appendOp(chains[(i - 1) * width + (j - 1)]!, 'equal', i - 1, i, j - 1, j, left[i - 1]!)
       } else {
         const up = lcs[(i - 1) * width + j]!
         const leftVal = lcs[i * width + (j - 1)]!

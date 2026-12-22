@@ -58,6 +58,14 @@ import { blockById, makeBookLocation, resolveQuote, verifyLocation } from '../st
 import { makeCommentId } from '../util/ids.ts'
 import { shortHash } from '../util/hash.ts'
 import { clusterByAnchor } from './cluster.ts'
+import {
+  authorityItemFromKbFinding,
+  bestCiteDiffHit,
+  citeDiffBodyMarkdown,
+  citeDiffSuggestedEdit,
+  citeDiffSummary,
+  type AuthorityItem,
+} from './cite-diff.ts'
 import type { AnchorCluster, AnchorSpan } from './cluster.ts'
 import {
   LONGTAIL_TYPES,
@@ -995,13 +1003,60 @@ interface Ctx {
 }
 
 /** risk 簇 → 草稿列表（主风险取首条，其余合并 evidence）。 */
-function buildRiskDrafts(risks: Unit[], anchor: AnchorSpan | null): CommentDraft[] {
+function planCiteDiff(
+  c: ModelCandidate,
+  anchor: AnchorSpan | null,
+  blockMap: Map<string, { text: string }>,
+  authorities: readonly AuthorityItem[],
+): CommentDraft | null {
+  if (authorities.length === 0) return null
+  let quote = ''
+  if (anchor) {
+    const blk = blockMap.get(anchor.blockId)
+    if (blk) quote = blk.text.slice(anchor.charStart, anchor.charEnd)
+  }
+  if (!quote && typeof c.quote === 'string') quote = c.quote
+  if (quote.trim().length < 4) return null
+  const blkText = anchor ? (blockMap.get(anchor.blockId)?.text ?? '') : ''
+  const hit = bestCiteDiffHit({ windowText: blkText || quote, quote, authorities }, { force: true })
+  if (!hit) return null
+  const ch = channelOf(c)
+  const summary = citeDiffSummary(hit)
+  return {
+    anchor,
+    origin: 'rule_k',
+    lane: 'proofreading',
+    triage: 'suspected',
+    severity: 'MAJOR',
+    category: c.category || 'compliance',
+    confidence: 'certain',
+    summary,
+    bodyMarkdown: citeDiffBodyMarkdown(hit),
+    evidence: [{ claim: summary, support: hit.authority.text }],
+    basis: { pack: hit.basis, ruleId: 'KB-CITE-DIFF' },
+    suggestedEdit: citeDiffSuggestedEdit(hit),
+    advice: null,
+    actionPolicy: 'confirm',
+    confirmState: 'pending',
+    relatedCommentIds: [],
+    source: { passes: 1, agreed: 1, ...(ch ? { channel: ch } : {}) },
+  }
+}
+
+function buildRiskDrafts(
+  risks: Unit[],
+  anchor: AnchorSpan | null,
+  blockMap: Map<string, { text: string }>,
+  citeAuthorities: readonly AuthorityItem[],
+): CommentDraft[] {
   const drafts: CommentDraft[] = []
   if (risks.length === 0) return drafts
   const first = risks[0]!
   let plan: CommentDraft | null = null
   if (first.kind === 'krisk' && first.k) plan = planKbRisk(first.k, anchor)
-  else if ((first.kind === 'mrisk' || first.kind === 'cite') && first.model) plan = planModelRisk(first.model, anchor)
+  else if (first.kind === 'cite' && first.model) {
+    plan = planCiteDiff(first.model, anchor, blockMap, citeAuthorities) ?? planModelRisk(first.model, anchor)
+  } else if (first.kind === 'mrisk' && first.model) plan = planModelRisk(first.model, anchor)
   if (!plan) return drafts
   const extraEv: Evidence[] = []
   for (const other of risks.slice(1)) {
@@ -1043,6 +1098,16 @@ export function arbitrate(input: FuseInput): FuseOutput {
   const units: Unit[] = []
   const unanchored: ModelCandidate[] = [...(input.unanchored ?? [])]
   const built: BuiltComment[] = []
+  // B-9：汇总 K 包权威原文池（调用方显式传 citeAuthorities 优先，同时吸收 kb / kbRisk 的 basis.refText）
+  const citeAuthorityPool: AuthorityItem[] = [...(input.citeAuthorities ?? [])]
+  const seenAuth = new Set(citeAuthorityPool.map(a => `${a.packId}::${a.entryId}::${a.text}`))
+  for (const kb of [...(input.kb ?? []), ...(input.kbRisk ?? [])]) {
+    if (!kb) continue
+    const item = authorityItemFromKbFinding(kb)
+    if (!item) continue
+    const k = `${item.packId}::${item.entryId}::${item.text}`
+    if (!seenAuth.has(k)) { seenAuth.add(k); citeAuthorityPool.push(item) }
+  }
 
   // ---- 1) 机械 / 规则（G0）
   for (const f of input.mechanical ?? []) {
@@ -1143,7 +1208,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
       const b = buildComment(plan, bm, ctx.taken)
       if (b) built.push(b)
       // rule_k 命中已覆盖同锚点的 cite_suspect（不再单列 risk）；其它 risk 仍照常出条目
-      for (const d of buildRiskDrafts(risks.filter(u => u.kind !== 'cite'), clRiskAnchor)) {
+      for (const d of buildRiskDrafts(risks.filter(u => u.kind !== 'cite'), clRiskAnchor, blockMap, citeAuthorityPool)) {
         const rb = buildComment(d, bm, ctx.taken)
         if (rb) built.push(rb)
       }
@@ -1178,7 +1243,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
         built.push(b)
         if (bothModelPlan) pushDisagreement(bothModelPlan, cl, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
       }
-      for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
+      for (const d of buildRiskDrafts(risks, clRiskAnchor, blockMap, citeAuthorityPool)) {
         const rb = buildComment(d, bm, ctx.taken)
         if (rb) built.push(rb)
       }
@@ -1197,7 +1262,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
           built.push(b)
         }
       }
-      for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
+      for (const d of buildRiskDrafts(risks, clRiskAnchor, blockMap, citeAuthorityPool)) {
         const rb = buildComment(d, bm, ctx.taken)
         if (rb) built.push(rb)
       }
@@ -1206,7 +1271,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
 
     // 6.4 risk 待核
     if (risks.length > 0) {
-      for (const d of buildRiskDrafts(risks, clRiskAnchor)) {
+      for (const d of buildRiskDrafts(risks, clRiskAnchor, blockMap, citeAuthorityPool)) {
         const b = buildComment(d, bm, ctx.taken)
         if (b) built.push(b)
       }

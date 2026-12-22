@@ -428,8 +428,8 @@ test('M-K1 规范词 / 异形词：命中 → newText 为推荐写法，confirmS
   assert.equal(weiyi.ruleTag, 'heteronym')
 })
 
-test('M-K1 辞书 definition 基线：suspected + MINOR + single_pass + 「非权威释义，待核辞书」强制，不得 error/BLOCKER', () => {
-  const blocks = [mkBlock(0, '他对奖项觊觎已久。')]
+test('M-K1 辞书 definition 基线（按需点查）：显式定义句式 → suspected + MINOR + single_pass + 「非权威释义，待核辞书」强制，不得 error/BLOCKER', () => {
+  const blocks = [mkBlock(0, '本章所谓觊觎，是指非分地希望得到不应得到的东西。')]
   const bm = mkBm(blocks)
   const r = checkKb(bm, [k1Pack()], OPTS)
   assertInvariants(bm, r)
@@ -457,14 +457,18 @@ test('M-K1 辞书 definition 基线：suspected + MINOR + single_pass + 「非�
   assert.equal(d.newText, undefined)
 })
 
-test('M-K1 辞书 definition：反例（未出现词条 → 0 命中）；非 non_authoritative 标仍带强制文案', () => {
-  const r0 = run([mkBlock(0, '这里没有那个词。')], [k1Pack()])
+test('M-K1 辞书 definition（按需点查）：反例（词条出现但无定义句式 / 无 concept 候选 → 0 命中）；非 non_authoritative 标仍带强制文案', () => {
+  // 普通行文里出现词条：不再触发（这正是 5 万+ 噪音的来源）
+  const r0 = run([mkBlock(0, '他对奖项觊觎已久。')], [k1Pack()])
   assert.equal(r0.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION').length, 0)
+  // 词条压根不出现：0 命中
+  const r00 = run([mkBlock(0, '这里没有那个词。')], [k1Pack()])
+  assert.equal(r00.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION').length, 0)
 
   const pack = mkPack('M-K1', [
     mkEntry('mk1:definition:x', 'M-K1', 'definition', '踌躇', '犹豫不决。', { definition: '犹豫不决。' }), // 未标 non_authoritative
   ])
-  const r1 = run([mkBlock(0, '他踌躇不前。')], [pack])
+  const r1 = run([mkBlock(0, '“踌躇”指的是犹豫不决。')], [pack])
   const d = r1.findings.find((f) => f.ruleId === 'KB-MK1-DEFINITION')!
   assert.ok(d.message.includes('非权威释义，待核辞书'))
   assert.equal(d.severity, 'MINOR')
@@ -472,8 +476,11 @@ test('M-K1 辞书 definition：反例（未出现词条 → 0 命中）；非 no
 })
 
 test('M-5：辞书 definition 独立非确认路径（origin rule / suspected / MINOR / 无 confirmState / 无 suggestedEdit）', () => {
-  const r = run([mkBlock(0, '他对奖项觊觎已久。')], [k1Pack()])
-  const d = r.findings.find((f) => f.ruleId === 'KB-MK1-DEFINITION')!
+  const r = run([mkBlock(0, '版本学，即研究文献版本差异的学科。')], [k1Pack()])
+  // 「版本学」不在 mock 包里 → 不出候选（点查落空）
+  assert.equal(r.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION').length, 0)
+  const r2 = run([mkBlock(0, '觊觎，即非分地希望得到。')], [k1Pack()])
+  const d = r2.findings.find((f) => f.ruleId === 'KB-MK1-DEFINITION')!
   assert.equal(d.origin, 'rule')
   assert.equal(d.triage, 'suspected')
   assert.equal(d.severity, 'MINOR')
@@ -481,7 +488,87 @@ test('M-5：辞书 definition 独立非确认路径（origin rule / suspected / 
   assert.ok(!('confirmSeverity' in d))
   assert.equal(d.newText, undefined)
   assert.ok(d.message.includes('非权威释义，待核辞书'))
-  assert.equal(r.stats.byTriage.error, 0)
+  assert.equal(r2.stats.byTriage.error, 0)
+})
+
+test('炸弹#6：definition 按需触发——三种显式定义句式 + concept 候选，各自出 1 条 advice；普通提及不出', () => {
+  const blocks = [
+    mkBlock(0, '“觊觎”是指非分地希望得到不应得到的东西。'), // 句式①
+    mkBlock(1, '斡旋，即调解争端。'), // 句式②（包内无此词条 → 点查落空，不出）
+    mkBlock(2, '所谓踌躇，指犹豫不决。'), // 句式③（包内无此词条 → 不出）
+    mkBlock(3, '他在两种方案间踌躇，对奖项觊觎已久。'), // 普通提及 → 0
+  ]
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [k1Pack()], { ...OPTS, conceptCandidates: [] } as never)
+  assertInvariants(bm, r)
+  const def = r.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION')
+  assert.equal(def.length, 1)
+  assert.equal(def[0]!.blockId, 'ch01.b001')
+  assert.equal(def[0]!.old, '觊觎')
+  assert.equal(def[0]!.charStart, blocks[0]!.text.indexOf('觊觎'))
+
+  // concept 候选（S4/PROOF）触发：词条全书首次出现处出 1 条；包内没有的词条点查落空不出
+  const r2 = checkKb(mkBm(blocks), [k1Pack()], { ...OPTS, conceptCandidates: ['觊觎', '觊觎', '  ', '踌躇'] } as never)
+  assertInvariants(mkBm(blocks), r2)
+  const def2 = r2.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION')
+  assert.equal(def2.length, 1) // 觊觎：句式①与 concept 同锚点去重；踌躇不在包内 → 点查落空
+  assert.equal(def2[0]!.old, '觊觎')
+  assert.ok(def2.every((f) => f.origin === 'rule' && f.severity === 'MINOR' && f.confirmState === undefined))
+
+  // 包内含踌躇时：concept 候选在**普通提及**处（无任何定义句式）触发 1 条
+  const pack2 = mkPack('M-K1', [
+    mkEntry('mk1:definition:c1', 'M-K1', 'definition', '踌躇', '犹豫不决。', { definition: '犹豫不决。', source: 'non_authoritative' }),
+  ])
+  const plain = [mkBlock(0, '他在两种方案间踌躇不前。'), mkBlock(1, '他又踌躇了一次。')]
+  const r3 = checkKb(mkBm(plain), [pack2], { ...OPTS, conceptCandidates: ['踌躇'] } as never)
+  const def3 = r3.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION')
+  assert.equal(def3.length, 1)
+  assert.equal(def3[0]!.old, '踌躇')
+  assert.equal(def3[0]!.blockId, 'ch01.b001') // 全书首次出现
+  assert.ok((def3[0]!.note ?? '').includes('trigger=concept'))
+  assert.ok(def3[0]!.message.includes('非权威释义，待核辞书'))
+  // 不给 concept 候选 → 普通提及 0 条（按需，不做全书扫描）
+  const r4 = checkKb(mkBm(plain), [pack2], OPTS)
+  assert.equal(r4.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION').length, 0)
+})
+
+test('炸弹#6 噪音硬门禁：200 definition × 100 块 —— 按需模式 < 50 条，线性扫描 > 1000 条', async () => {
+  const { buildIndexSqlite, openIndexSqlite } = await import('../src/pack/index-sqlite.ts')
+  const N = 200
+  const BLOCKS = 100
+  const entries: PackEntry[] = []
+  for (let i = 1; i <= N; i++) {
+    const word = `词条${String(i).padStart(3, '0')}`
+    entries.push(mkEntry(`mk1:definition:${i}`, 'M-K1', 'definition', word, `释义 ${i}。`, { definition: `释义 ${i}。`, source: 'non_authoritative', authority: 'non_authoritative' }))
+  }
+  // 100 块，每块都把 200 个词条全部普通提及一遍（无任何定义句式）
+  const blocks: BookBlock[] = []
+  for (let b = 0; b < BLOCKS; b++) blocks.push(mkBlock(b, entries.map((e) => e.text).join('、') + '，皆为普通行文提及。'))
+  const pack = mkPack('M-K1', entries)
+  pack.index = openIndexSqlite(buildIndexSqlite(entries)) // 走 index.sqlite 点查（不暴力遍历）
+
+  const bm = mkBm(blocks)
+  const r = checkKb(bm, [pack], OPTS)
+  assertInvariants(bm, r)
+  const defCount = r.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION').length
+  assert.ok(defCount < 50, `按需模式批注数必须 < 50，实测 ${defCount}`)
+  assert.equal(defCount, 0, '无定义句式 / 无 concept 候选 → 0 条噪音')
+
+  // 对照：旧的全书无条件字面扫描 = N × BLOCKS
+  let linear = 0
+  for (const { block } of bm.blocks.map((block, index) => ({ block, index }))) {
+    for (const e of entries) linear += block.text.split(e.text!).length - 1
+  }
+  assert.ok(linear > 1000, `线性扫描基线应 > 1000，实测 ${linear}`)
+
+  // 按需点查走 SQLite：2 个定义句式 → 恰好 2 条（与词条总数 / 块数无关）
+  const b2 = [mkBlock(0, '“词条007”是指某个概念。'), mkBlock(1, '词条123，即某个概念。'), mkBlock(2, '其余词条照常普通提及词条001与词条200。')]
+  const r2 = checkKb(mkBm(b2), [pack], OPTS)
+  assertInvariants(mkBm(b2), r2)
+  const def2 = r2.findings.filter((f) => f.ruleId === 'KB-MK1-DEFINITION')
+  assert.equal(def2.length, 2)
+  assert.deepEqual(def2.map((f) => f.old).sort(), ['词条007', '词条123'].sort())
+  assert.ok(def2.every((f) => f.origin === 'rule' && f.severity === 'MINOR' && f.ruleTag === 'definition_non_authoritative' && f.confirmState === undefined))
 })
 
 // ================================================================ 4. M-K1 纪年 / 地名
@@ -948,7 +1035,7 @@ test('全量：混合 4 个包 + 各类条目 → 逐条不变量成立（old ==
     mkBlock(0, '张建国在某大学担任某大学校长，他强调“坚持把立德树人作为根本任务”。'),
     mkBlock(1, '依据《中华人民共和国著作权法》第二十四条，这属于其它情形，见第五十七条。'),
     mkBlock(2, '乾隆四十年（1770年）与光绪二十四年（1898年）的北平，还有浦东省。'),
-    mkBlock(3, '文章觊觎已久，并写出「又快又好发展」。'),
+    mkBlock(3, '所谓觊觎，指非分地希望得到；并写出「又快又好发展」。'),
   ]
   const bm = mkBm(blocks)
   const r = checkKb(bm, [k1Pack(), k2Pack(), k3Pack(), k2nPack()], { asOf: '2026-01-20', effectiveNow: '2026-01-20', claims: [] })
@@ -996,6 +1083,7 @@ test('真包冒烟：buildMockPacks(临时目录) → loadPack → checkKb 不�
     mkBlock(1, '依据《中华人民共和国著作权法》第二十四条，这属于其它情形。'),
     mkBlock(2, '乾隆四十年（1770年）的北平，还有觊觎一词。'),
     mkBlock(3, '王明任某大学校长，文章仍用「又快又好发展」。'),
+    mkBlock(4, '所谓觊觎，是指非分地希望得到不应得到的东西。'),
   ]
   const bm = mkBm(blocks)
   const r = checkKb(bm, packs, { asOf: '2026-01-20', effectiveNow: '2026-01-20', claims: [] })

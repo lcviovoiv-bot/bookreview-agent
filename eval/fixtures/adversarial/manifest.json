@@ -1,0 +1,91 @@
+{
+  "schema": "bookreview/eval-adversarial/1",
+  "note": "Tier-1 对抗误报陷阱集（v2.0 §3.4.3）：12 类高误报正确语料，机械 + K 误报硬门槛 ≤0.8 条/万字。",
+  "categories": [
+    {
+      "id": "adv-01",
+      "slug": "nested-quotes",
+      "nameZh": "嵌套引号",
+      "file": "adv-01-nested-quotes.md",
+      "chars": 6723
+    },
+    {
+      "id": "adv-02",
+      "slug": "latin-abbrev",
+      "nameZh": "iOS / pH / mRNA 等西文缩写",
+      "file": "adv-02-latin-abbrev.md",
+      "chars": 7918
+    },
+    {
+      "id": "adv-03",
+      "slug": "stats-notation",
+      "nameZh": "t=2.31, p<0.05 等统计记号",
+      "file": "adv-03-stats-notation.md",
+      "chars": 6722
+    },
+    {
+      "id": "adv-04",
+      "slug": "ancient-variant",
+      "nameZh": "古籍异体引文",
+      "file": "adv-04-ancient-variant.md",
+      "chars": 5269
+    },
+    {
+      "id": "adv-05",
+      "slug": "two-char-name-verb",
+      "nameZh": "双字人名接动词",
+      "file": "adv-05-two-char-name-verb.md",
+      "chars": 3680
+    },
+    {
+      "id": "adv-06",
+      "slug": "en-abbrev",
+      "nameZh": "e.g. / i.e. 等英文缩写",
+      "file": "adv-06-en-abbrev.md",
+      "chars": 5550
+    },
+    {
+      "id": "adv-07",
+      "slug": "decimal",
+      "nameZh": "小数（3.14 等）",
+      "file": "adv-07-decimal.md",
+      "chars": 5086
+    },
+    {
+      "id": "adv-08",
+      "slug": "url",
+      "nameZh": "网址",
+      "file": "adv-08-url.md",
+      "chars": 6913
+    },
+    {
+      "id": "adv-09",
+      "slug": "year",
+      "nameZh": "年份（四位年份数字）",
+      "file": "adv-09-year.md",
+      "chars": 4959
+    },
+    {
+      "id": "adv-10",
+      "slug": "phone",
+      "nameZh": "电话号码",
+      "file": "adv-10-phone.md",
+      "chars": 5055
+    },
+    {
+      "id": "adv-11",
+      "slug": "version",
+      "nameZh": "版本号（v1.2.3 等）",
+      "file": "adv-11-version.md",
+      "chars": 5439
+    },
+    {
+      "id": "adv-12",
+      "slug": "roman-chapter",
+      "nameZh": "罗马数字章节号",
+      "file": "adv-12-roman-chapter.md",
+      "chars": 6155
+    }
+  ],
+  "totalChars": 69469
+}

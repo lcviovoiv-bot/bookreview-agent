@@ -1,0 +1,124 @@
+{
+  "schema": "bookreview/eval-late-probes/1",
+  "note": "Phase 1 验收①：只出现在后半段章节（ch05–ch08）的跨章矛盾探针；ch01 给出基准事实。",
+  "baseFacts": [
+    "本次普查共登记地方文献128000件。",
+    "普查范围覆盖半径约10km的行政区域。",
+    "整理流程共分三个阶段。",
+    "项目组共有成员48人。"
+  ],
+  "probes": [
+    {
+      "id": "late-ch05-1",
+      "chapterId": "ch05",
+      "late": true,
+      "quote": "本章称普查共登记地方文献96000件。",
+      "baseFact": "本次普查共登记地方文献128000件。"
+    },
+    {
+      "id": "late-ch05-2",
+      "chapterId": "ch05",
+      "late": true,
+      "quote": "本章称普查范围覆盖半径约25km的行政区域。",
+      "baseFact": "普查范围覆盖半径约10km的行政区域。"
+    },
+    {
+      "id": "late-ch05-3",
+      "chapterId": "ch05",
+      "late": true,
+      "quote": "本章称整理流程共分五个阶段。",
+      "baseFact": "整理流程共分三个阶段。"
+    },
+    {
+      "id": "late-ch05-4",
+      "chapterId": "ch05",
+      "late": true,
+      "quote": "本章称项目组共有成员63人。",
+      "baseFact": "项目组共有成员48人。"
+    },
+    {
+      "id": "late-ch06-1",
+      "chapterId": "ch06",
+      "late": true,
+      "quote": "本章称普查共登记地方文献64000件。",
+      "baseFact": "本次普查共登记地方文献128000件。"
+    },
+    {
+      "id": "late-ch06-2",
+      "chapterId": "ch06",
+      "late": true,
+      "quote": "本章称普查范围覆盖半径约40km的行政区域。",
+      "baseFact": "普查范围覆盖半径约10km的行政区域。"
+    },
+    {
+      "id": "late-ch06-3",
+      "chapterId": "ch06",
+      "late": true,
+      "quote": "本章称整理流程共分两个阶段。",
+      "baseFact": "整理流程共分三个阶段。"
+    },
+    {
+      "id": "late-ch06-4",
+      "chapterId": "ch06",
+      "late": true,
+      "quote": "本章称项目组共有成员29人。",
+      "baseFact": "项目组共有成员48人。"
+    },
+    {
+      "id": "late-ch07-1",
+      "chapterId": "ch07",
+      "late": true,
+      "quote": "本章称普查共登记地方文献32000件。",
+      "baseFact": "本次普查共登记地方文献128000件。"
+    },
+    {
+      "id": "late-ch07-2",
+      "chapterId": "ch07",
+      "late": true,
+      "quote": "本章称普查范围覆盖半径约5km的行政区域。",
+      "baseFact": "普查范围覆盖半径约10km的行政区域。"
+    },
+    {
+      "id": "late-ch07-3",
+      "chapterId": "ch07",
+      "late": true,
+      "quote": "本章称整理流程共分七个阶段。",
+      "baseFact": "整理流程共分三个阶段。"
+    },
+    {
+      "id": "late-ch07-4",
+      "chapterId": "ch07",
+      "late": true,
+      "quote": "本章称项目组共有成员81人。",
+      "baseFact": "项目组共有成员48人。"
+    },
+    {
+      "id": "late-ch08-1",
+      "chapterId": "ch08",
+      "late": true,
+      "quote": "本章称普查共登记地方文献16000件。",
+      "baseFact": "本次普查共登记地方文献128000件。"
+    },
+    {
+      "id": "late-ch08-2",
+      "chapterId": "ch08",
+      "late": true,
+      "quote": "本章称普查范围覆盖半径约80km的行政区域。",
+      "baseFact": "普查范围覆盖半径约10km的行政区域。"
+    },
+    {
+      "id": "late-ch08-3",
+      "chapterId": "ch08",
+      "late": true,
+      "quote": "本章称整理流程共分九个阶段。",
+      "baseFact": "整理流程共分三个阶段。"
+    },
+    {
+      "id": "late-ch08-4",
+      "chapterId": "ch08",
+      "late": true,
+      "quote": "本章称项目组共有成员12人。",
+      "baseFact": "项目组共有成员48人。"
+    }
+  ]
+}

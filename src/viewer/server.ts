@@ -27,9 +27,17 @@ import { nowIso } from '../util/date.ts'
 import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
-import { renderWorkspaceHtml } from './render.ts'
-import { MAX_UPLOAD_BYTES, ReviewJobRunner, UPLOAD_EXTS, expectedCheckpoints, saveUpload } from './upload.ts'
-import type { ViewerState } from './state.ts'
+import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
+import {
+  MAX_UPLOAD_BYTES, ReviewJobRunner, SPEC_UPLOAD_EXTS, UPLOAD_EXTS,
+  compileSpecToFormatRequest, expectedCheckpoints, listHistory, normalizeUserPrompt,
+  q0Summary, saveSpecUpload, saveUpload, userPromptSection,
+} from './upload.ts'
+import { lastUndoTarget, uiSnapshot } from './state.ts'
+import { readRuntime, writeRuntime } from '../config/runtime.ts'
+import type { RuntimeInfo } from '../config/runtime.ts'
+import { ensureWorkflowState, loadWorkflowState, saveWorkflowState, advanceStage, registerDelivery, describeWorkflow } from '../store/workflow.ts'
+import type { ViewerState } from './render.ts'
 
 export interface ViewerServerOptions {
   outDir: string
@@ -210,7 +218,31 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     outDir: paths.root,
     format: loaded ? state.format : null,
     loaded,
+    // v2.0 R2-03：PDF 离线原版校样坐标表（p3-pdf 落盘；缺失 → 纯文本流）
+    pdfBbox: loaded && existsSync(paths.pdfBbox) ? readJson(paths.pdfBbox) : null,
+    // v2.0 §3.5 ①：首页「本机历史书稿」列表 + 断点续跑入口
+    history: listHistory(workspaceDir),
   })
+
+  /**
+   * v2.0 AUDIT-B B-6：每次写动作后返回的「局部增量更新快照」。
+   * 前端 applyUi 用它在不重载整页的前提下更新统计 / 卡片 / 左栏块 / 撤销目标。
+   */
+  const uiOf = () => uiSnapshot(viewerState())
+
+  /** B-7：读工作区 runtime.json 里的 userPrompt（viewer 侧产出 → 随 /api/review 透传给 runReview）。 */
+  const workspaceUserPrompt = (): { text: string; section: string; tagIds: string[] } => {
+    try {
+      const rt = readRuntime(join(workspaceDir, 'runtime.json'))
+      const r = rt as unknown as { userPrompt?: unknown; userPromptTags?: unknown }
+      const text = typeof r?.userPrompt === 'string' ? r.userPrompt : ''
+      const tagIds = Array.isArray(r?.userPromptTags) ? (r.userPromptTags as unknown[]).filter((x): x is string => typeof x === 'string') : []
+      const norm = normalizeUserPrompt({ text, tags: [] })
+      return { text, section: userPromptSection(norm), tagIds }
+    } catch {
+      return { text: '', section: '', tagIds: [] }
+    }
+  }
 
   const meta = () => ({
     loaded,
@@ -235,8 +267,14 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   }
 
   /** 追加一条动作并重放；先干跑（不写盘）校验，通过才落盘。 */
-  const applyInput = (input: Record<string, unknown>): { rec: ActionRecord; effective: EffectiveDocument } => {
+  const applyInput = (input: Record<string, unknown>): {
+    rec: ActionRecord
+    effective: EffectiveDocument
+    /** B-6：局部增量更新载荷（ui 快照 + 受影响的卡片/块 HTML，不重载整页） */
+    patch: ReturnType<typeof localUpdatePayload>
+  } => {
     requireLoaded()
+    const prevComments = state.effective.comments
     const seq = state.actions.length + 1
     const draft = {
       ...input,
@@ -256,7 +294,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     if (sha256(readFileSync(paths.review, 'utf8')) !== state.reviewSha256) {
       throw new BrError('INTERNAL', 'review.json 在写入有效视图期间被改动')
     }
-    return { rec, effective: state.effective }
+    const changed = changedCommentIds(prevComments, state.effective.comments)
+    return { rec, effective: state.effective, patch: localUpdatePayload(viewerState(), changed) }
   }
 
   const actionInputFrom = (body: Record<string, unknown>): Record<string, unknown> => {
@@ -391,8 +430,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       ...(llmApiKey ? { apiKey: llmApiKey } : {}),
       packsDir,
       total,
+      // B-7：把首页 userPrompt（runtime.json 里的编辑补充指令）透传给 runReview（S4/S6 提示词注入）
+      ...(workspaceUserPrompt().text ? { userPrompt: workspaceUserPrompt().text } : {}),
     })
-    sendJson(res, 202, { ok: true, job })
+    sendJson(res, 202, { ok: true, job, userPrompt: workspaceUserPrompt().text })
   }
 
   /** 轮询作业状态；`done` 时顺带把服务端切到新书的产物目录（前端刷新即进工作台）。 */
@@ -429,8 +470,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         if (typeof body.action !== 'string' || !body.action) throw bad('ACTION_INVALID', 'action 必填')
         // edit 动作必须走 /api/edit 的同一套校验（块原文比对 + 服务端补算 offsetsAfter），
         // 否则通用端点会绕过它、把锚点写歪（rev-b5d 缺陷 2）。
-        const { rec, effective } = applyInput(body.action === 'edit' ? editInputFrom(body) : actionInputFrom(body))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(body.action === 'edit' ? editInputFrom(body) : actionInputFrom(body))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
         return
       }
       case '/api/batch_adopt': {
@@ -441,31 +482,32 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           const c = findComment(id)
           if (c.actionPolicy !== 'auto') throw bad('BATCH_FORBIDDEN', `批量修改只接受 A 类条目（${c.commentId} 的 actionPolicy=${c.actionPolicy}）`)
         }
-        const { rec, effective } = applyInput(actionInputFrom({ ...body, action: 'batch_adopt', commentIds: ids }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(actionInputFrom({ ...body, action: 'batch_adopt', commentIds: ids }))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
         return
       }
       case '/api/undo': {
         let target = typeof body.targetActionId === 'string' && body.targetActionId ? body.targetActionId : ''
         if (!target) {
-          const last = [...state.actions].reverse().find(a => a.action !== 'undo')
-          if (!last) throw bad('UNDO_TARGET_MISSING', '没有可撤销的动作')
-          target = last.actionId
+          // B-4②：跳过 undo 自身 + 已被撤销的动作，找「未被 undo 的最后一个动作」
+          const t = lastUndoTarget(state.actions)
+          if (!t) throw bad('UNDO_TARGET_MISSING', '没有可撤销的动作')
+          target = t
         }
-        const { rec, effective } = applyInput(actionInputFrom({ targetActionId: target, action: 'undo' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(actionInputFrom({ targetActionId: target, action: 'undo' }))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
         return
       }
       case '/api/edit': {
-        const { rec, effective } = applyInput(editInputFrom(body))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(editInputFrom(body))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
         return
       }
       case '/api/seen': {
         const c = findComment(body.commentId)
         if (c.triage !== 'risk') throw bad('SEEN_INVALID', `seen 仅适用于 risk 待核条目（${c.commentId} 的 triage=${c.triage}）`)
-        const { rec, effective } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'seen' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'seen' }))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
         return
       }
       case '/api/override_severity': {
@@ -476,8 +518,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const view = state.effective.comments.find(x => x.commentId === c.commentId)!
         const chk = canOverrideSeverity(view, next)
         if (!chk.ok) throw bad('OVERRIDE_FORBIDDEN', chk.reason ?? '不允许调级')
-        const { rec, effective } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'override_severity', severityOverride: next, reason }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'override_severity', severityOverride: next, reason }))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
         return
       }
       case '/api/mark_needs_fix': {
@@ -485,8 +527,161 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         if (!(c.origin === 'rule_k' && c.ruleTag === 'banned_word_legit_quote' && c.triage === 'hint')) {
           throw bad('MARK_NEEDS_FIX_INVALID', 'mark_needs_fix 仅适用于初始 hint 的 rule_k 禁用词合理引用行')
         }
-        const { rec, effective } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'mark_needs_fix' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective })
+        const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'mark_needs_fix' }))
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        return
+      }
+      case '/api/q0': {
+        // v2.0 §3.5 ①：上传后先做 Q0 体检摘要（只解析，不审阅、不调 LLM）
+        const fileName = typeof body.fileName === 'string' ? basename(body.fileName) : ''
+        if (!fileName) throw new BrError('UPLOAD_BAD_NAME', '缺少 fileName（先调 /api/upload）')
+        const docPath = join(workspaceDir, 'uploads', fileName)
+        if (!existsSync(docPath)) throw new BrError('UPLOAD_NOT_FOUND', `未找到已上传的文件：${fileName}`)
+        const { parseDocument } = (await import('../doc/index.ts')) as unknown as {
+          parseDocument: (p: string) => Promise<unknown>
+        }
+        const parsed = await parseDocument(docPath)
+        sendJson(res, 200, q0Summary(parsed as never, fileName))
+        return
+      }
+      case '/api/spec': {
+        // v2.0 §3.5 ①：格式修改规范上传栏 → 编译为 §8C 同源格式规则请求
+        const saved = saveSpecUpload(workspaceDir, body.fileName, body.contentBase64)
+        // B-8：.docx 是二进制 ZIP，直接 utf8 读会得到乱码 → 必须走 parseDocument() 取正文文本。
+        // .md / .txt / .json 仍按纯文本读（parseDocument 对 .json 不识别；.json 规范是直接当 FormatRequest）。
+        let text: string
+        if (saved.fileName.toLowerCase().endsWith('.docx')) {
+          const { parseDocument } = (await import('../doc/index.ts')) as unknown as {
+            parseDocument: (p: string) => Promise<{ blocks?: { text?: string }[]; chapters?: { title?: string }[] }>
+          }
+          const parsed = await parseDocument(saved.path)
+          const blocks = Array.isArray(parsed?.blocks) ? parsed.blocks : []
+          text = blocks.map(b => (typeof b?.text === 'string' ? b.text : '')).filter(Boolean).join('\n')
+          if (text.trim() === '') throw new BrError('FORMAT_REQUEST_INVALID', '规范 .docx 解析后没有文本内容')
+        } else {
+          text = readFileSync(saved.path, 'utf8')
+        }
+        const requestId = `spec-${saved.sha256.slice(0, 8)}`
+        let compiled
+        try {
+          compiled = compileSpecToFormatRequest(text, { requestId, sourceFile: saved.fileName })
+        } catch (e) {
+          throw e instanceof BrError ? e : new BrError('FORMAT_REQUEST_INVALID', e instanceof Error ? e.message : String(e))
+        }
+        // 编译结果落 <workspace>/specs/<requestId>.request.json（供 CLI format --request 消费）
+        writeJson(join(workspaceDir, 'specs', `${requestId}.request.json`), compiled.request)
+        sendJson(res, 200, {
+          ok: true,
+          fileName: saved.fileName,
+          bytes: saved.bytes,
+          sha256: saved.sha256,
+          requestId,
+          ruleIds: compiled.ruleIds,
+          warnings: compiled.warnings,
+        })
+        return
+      }
+      case '/api/user-prompt': {
+        // v2.0 §3.5 ①：userPrompt「对文稿的额外修改建议」→ 记入 runtime.json（注入 S4/S6 提示词）
+        const norm = normalizeUserPrompt({ text: body.text, tags: body.tags })
+        const file = join(workspaceDir, 'runtime.json')
+        const cur = readRuntime(file)
+        const base: RuntimeInfo = cur ?? {
+          baseUrl: llmBaseUrl,
+          model: llmModel,
+          contextWindow: 32768,
+          maxOutputTokens: 4096,
+          jsonMode: false,
+          reasoningEffort: null,
+          throughputIn: 0,
+          throughputOut: 0,
+          probedAt: nowIso(),
+          source: 'live',
+          arm: 'B',
+          formatRequestId: null,
+          formatCalls: 0,
+          contextBudget: { totalChars: 19600, level: 0, cuts: [] },
+        }
+        // runtime.json 允许追加可选字段（normalizeRuntime 会原样保留未知键）
+        const next = { ...base, userPrompt: norm.text, userPromptTags: norm.tagIds, userPromptAt: nowIso() } as RuntimeInfo
+        writeRuntime(file, next)
+        sendJson(res, 200, { ok: true, chars: norm.chars, truncated: norm.truncated, tagIds: norm.tagIds, warnings: norm.warnings })
+        return
+      }
+      case '/api/open':
+      case '/api/resume': {
+        // v2.0 §3.5 ①：历史书稿打开 / 断点续跑入口
+        const bookId = typeof body.bookId === 'string' ? basename(body.bookId) : ''
+        if (!bookId) throw bad('ACTION_INVALID', 'bookId 必填')
+        const dir = join(workspaceDir, 'runs', bookId)
+        if (!existsSync(join(dir, 'review.json'))) throw new BrError('NO_REVIEW', `该书稿还没有审阅产物：${bookId}`)
+        loadInto(dir)
+        sendJson(res, 200, { ok: true, loaded: true, outDir: paths.root, resumed: path === '/api/resume', checkpoints: listHistory(workspaceDir).find(h => h.bookId === bookId)?.checkpoints ?? 0 })
+        return
+      }
+      case '/api/workflow': {
+        // v2.0 §3.5 ③：读取 / 推进单编辑工作流状态（format 必须在 fix 之后）
+        requireLoaded()
+        const bookId = state.snapshot.bookId ?? state.bm.bookId ?? ''
+        const cur = ensureWorkflowState(paths.root, bookId)
+        const stage = typeof body.stage === 'string' ? body.stage : ''
+        if (!stage) { sendJson(res, 200, { ok: true, workflow: cur, summary: describeWorkflow(cur) }); return }
+        const next = advanceStage(cur, stage as never, { formatEnabled: body.formatEnabled === true })
+        saveWorkflowState(paths.root, next)
+        sendJson(res, 200, { ok: true, workflow: next, summary: describeWorkflow(next) })
+        return
+      }
+      case '/api/recheck': {
+        // v2.0 §3.5 ③ + B-13：返稿增量复核（默认出计划；body.execute=true 时真正按 reviewChapterIds 执行 runRecheck）
+        requireLoaded()
+        const { planRecheck, runRecheck } = (await import('../agents/recheck.ts')) as unknown as {
+          planRecheck: (oldBm: unknown, newBm: unknown, req: unknown) => unknown
+          runRecheck: (input: Record<string, unknown>) => Promise<unknown>
+        }
+        const oldBm = body.oldBookmap && typeof body.oldBookmap === 'object' ? body.oldBookmap : state.bm
+        const request = {
+          scope: body.scope === 'chapters' ? 'chapters' : 'all',
+          mode: body.mode === 'full' ? 'full' : 'incremental',
+          ...(Array.isArray(body.chapterIds) ? { chapterIds: body.chapterIds } : {}),
+          ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+        }
+        if (body.execute === true) {
+          const docPath = typeof body.docPath === 'string' && body.docPath.trim()
+            ? body.docPath.trim()
+            : state.bm.sourcePath
+          const result = await runRecheck({
+            oldBm,
+            newBm: state.bm,
+            outDir: paths.root,
+            docPath,
+            baseUrl: llmBaseUrl,
+            model: llmModel,
+            apiKey: llmApiKey,
+            packsDir,
+            arm: typeof body.arm === 'string' ? body.arm : 'A',
+            request,
+          })
+          sendJson(res, 200, { ok: true, plan: result, executed: true })
+          return
+        }
+        const plan = planRecheck(oldBm, state.bm, request)
+        sendJson(res, 200, { ok: true, plan })
+        return
+      }
+      case '/api/delivery': {
+        // v2.0 §3.5 ③：内外双交付物登记（内容生成由 CLI export 负责；此处只登记 DeliveryBundle）
+        requireLoaded()
+        const kind = body.kind === 'external' ? 'external' : 'internal'
+        const artifacts = Array.isArray(body.artifacts) ? (body.artifacts as unknown[]).filter((x): x is string => typeof x === 'string') : []
+        const cur = ensureWorkflowState(paths.root, state.snapshot.bookId ?? state.bm.bookId ?? '')
+        const next = registerDelivery(cur, {
+          kind,
+          generatedAt: nowIso(),
+          artifacts,
+          includesInternal: kind === 'internal',
+        })
+        saveWorkflowState(paths.root, next)
+        sendJson(res, 200, { ok: true, workflow: next, summary: describeWorkflow(next) })
         return
       }
       case '/api/format/decision': {
@@ -527,6 +722,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               loaded,
               effective: loaded ? state.effective : null,
               actions: loaded ? state.actions : [],
+              // v2.0 AUDIT-B B-6：局部增量更新快照（与 action 响应同形）
+              ui: loaded ? uiOf() : null,
               meta: meta(),
               upload: { maxBytes: MAX_UPLOAD_BYTES, exts: UPLOAD_EXTS, job: jobs.refresh() },
             })

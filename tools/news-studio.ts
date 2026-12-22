@@ -12,6 +12,7 @@
  *   → seal（回写 enteredBy/reviewedBy/reviewedAt 并过 validateNews）→ signoff.json 可直接给
  *   build-news-pack.ts 的 sidecar。
  */
+import { verify as cryptoVerify } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -357,11 +358,15 @@ export function extractCandidates(text: string, opts: { source: string; kind: 'f
       const key = `${type}:${raw}`
       if (seen.has(key)) continue
       seen.add(key)
-      const sourceOffset = offsets[start] ?? start
-      const original = text.slice(sourceOffset, (offsets[end - 1] ?? sourceOffset) + 1)
+      const sourceOffset = offsets[start]
+      const sourceLast = offsets[end - 1]
+      // M-13：无法回定位到原文的候选一律硬丢弃（不以 raw 臆造回填）
+      if (sourceOffset === undefined || sourceLast === undefined || sourceLast < sourceOffset) continue
+      const original = text.slice(sourceOffset, sourceLast + 1)
+      if (!original || original.trim().length < 4) continue
       candidates.push({
         type,
-        text: original || raw,
+        text: original,
         start,
         end,
         sourceOffset,
@@ -434,7 +439,12 @@ function parseTime(t: unknown): number {
   return typeof t === 'string' ? Date.parse(t) : Number.NaN
 }
 
-function signRecord(input: SignoffInput, now: string | undefined, signMode: boolean): SignoffRecord {
+function signRecord(
+  input: SignoffInput & { signature?: string; publicKeyPem?: string },
+  now: string | undefined,
+  signMode: boolean,
+  requireSignature = false,
+): SignoffRecord {
   const enteredBy = firstNonEmpty(input.enteredBy)
   const reviewedBy = firstNonEmpty(input.reviewedBy)
   const enteredAt = firstNonEmpty(input.enteredAt)
@@ -455,6 +465,22 @@ function signRecord(input: SignoffInput, now: string | undefined, signMode: bool
     else if (Number.isFinite(REVIEW_WINDOW_MS) && durationMs > REVIEW_WINDOW_MS) reasons.push(`review window exceeded (${durationMs}ms > ${REVIEW_WINDOW_MS}ms)`)
   }
   if (!isIsoDateTime(reviewedAt)) reasons.push('reviewedAt must be ISO datetime')
+  // M-13：双签私钥签名校验（Ed25519；提供 signature/publicKeyPem 或启用 requireSignature 时强制验签）
+  const sig = typeof input.signature === 'string' ? input.signature.trim() : ''
+  const pub = typeof input.publicKeyPem === 'string' ? input.publicKeyPem.trim() : ''
+  if (requireSignature || sig || pub) {
+    if (!sig || !pub) {
+      reasons.push('signature or publicKeyPem missing (双签私钥验签失败)')
+    } else {
+      try {
+        const payload = Buffer.from(`${firstNonEmpty(input.eventId)}|${enteredBy}|${reviewedBy}|${enteredAt}|${reviewedAt}`, 'utf8')
+        const okSig = cryptoVerify(null, payload, pub, Buffer.from(sig, 'base64'))
+        if (!okSig) reasons.push('invalid cryptographic signature (双签验签不通过)')
+      } catch {
+        reasons.push('malformed cryptographic signature or publicKeyPem')
+      }
+    }
+  }
   return {
     version: 1,
     eventId: firstNonEmpty(input.eventId),
@@ -474,15 +500,15 @@ function signRecord(input: SignoffInput, now: string | undefined, signMode: bool
  * 拒绝项不产出可直接入包的条目；输入 now 可保持确定性。
  */
 export function signoffEntries(
-  entries: readonly SignoffInput[],
-  opts: { now?: string; mode?: 'sign' | 'validate' } = {},
+  entries: readonly (SignoffInput & { signature?: string; publicKeyPem?: string })[],
+  opts: { now?: string; mode?: 'sign' | 'validate'; requireSignature?: boolean } = {},
 ): SignoffResult {
   const now = opts.now ?? new Date().toISOString()
   const signMode = opts.mode !== 'validate'
   const records: SignoffRecord[] = []
   const rejected: string[] = []
   for (const input of entries) {
-    const rec = signRecord(input, now, signMode)
+    const rec = signRecord(input, now, signMode, opts.requireSignature === true)
     records.push(rec)
     if (!rec.accepted) rejected.push(`${rec.eventId || '(unknown)'}: ${rec.reasons.join('; ')}`)
   }
@@ -509,8 +535,10 @@ export interface SealResult {
   ok: boolean
   errors: string[]
   entries: StudioEntry[]
-  /** 可直接交给 build-news-pack.ts 的 signedOffBy/countersignedBy/signedOffAt。 */
+  /** 可直接交给 build-news-pack.ts 的 signedOffBy/countersignedBy/signedOffAt（多签核人合并披露，不丢人）。 */
   signoff: { signedOffBy: string; countersignedBy: string; signedOffAt: string } | null
+  /** M-13：完整逐条双签账本（多签核人不相互覆盖）。 */
+  signoffs?: { eventId: string; signedOffBy: string; countersignedBy: string; signedOffAt: string }[]
 }
 
 /**
@@ -525,12 +553,23 @@ export function sealEntries(entries: readonly StudioEntry[], result: SignoffResu
   const missingSign = new Set(attached.filter((e) => e.signed !== true).map((e) => e.eventId))
   for (const id of missingSign) if (!errors.some((e) => e.includes(id))) errors.push(`event ${id}: 未通过双签台，拒绝入包`)
   if (errors.length > 0) return { ok: false, errors: [...new Set(errors)], entries: [], signoff: null }
-  const first = records[0]
+  const signoffs = records.map((r) => ({
+    eventId: r.eventId,
+    signedOffBy: r.enteredBy,
+    countersignedBy: r.reviewedBy,
+    signedOffAt: r.reviewedAt,
+  }))
+  const enteredList = [...new Set(records.map((r) => r.enteredBy))]
+  const reviewedList = [...new Set(records.map((r) => r.reviewedBy))]
+  const latestAt = records.map((r) => r.reviewedAt).sort().pop() ?? ''
   return {
     ok: true,
     errors: [],
     entries: attached,
-    signoff: first ? { signedOffBy: first.enteredBy, countersignedBy: first.reviewedBy, signedOffAt: first.reviewedAt } : null,
+    signoff: records.length > 0
+      ? { signedOffBy: enteredList.join(', '), countersignedBy: reviewedList.join(', '), signedOffAt: latestAt }
+      : null,
+    signoffs,
   }
 }
 

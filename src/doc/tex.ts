@@ -8,8 +8,9 @@
  *
  * 本模块只依赖 node:* 内置模块 + src/util，遵循 Node 24 可擦除 TS 语法。
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { dirname, relative, resolve } from 'node:path'
 import { BrError } from '../util/errors.ts'
 import { isReferenceHeading } from './assemble.ts'
 import type { DocDiagnostics, DocParseResult, RawBlock } from './types.ts'
@@ -501,22 +502,80 @@ export function exportTexPatch(actions: TexEditAction[], opts: TexPatchOptions =
     }
   }
 
-  const patch = renderTexPatch(sorted, fileName)
+  const patch = renderTexPatch(sorted, fileName, sourceText)
   return { patch, hunks: sorted, rejected }
 }
 
-/** 生成统一 diff 风格 patch（确定性：hunk 顺序由 start 升序决定）。 */
-function renderTexPatch(hunks: TexPatchResult['hunks'], fileName: string): string {
+/**
+ * M-11：安全展开本地 `\input{...}` / `\include{...}`（仅限 baseDir 内部，防路径穿越、防循环引用、最大深度 8）。
+ * 未找到目标文件时保留原指令并记录在 warnings。
+ */
+export function expandTexIncludes(
+  sourceText: string,
+  baseDir: string,
+  opts: { maxDepth?: number } = {},
+): { text: string; includedFiles: string[]; warnings: string[] } {
+  const root = resolve(baseDir)
+  const maxDepth = opts.maxDepth ?? 8
+  const includedFiles: string[] = []
+  const warnings: string[] = []
+
+  const walk = (src: string, curDir: string, stack: Set<string>, depth: number): string => {
+    if (depth > maxDepth) {
+      warnings.push(`\\input/\\include 嵌套深度超过 ${maxDepth}，已停止展开`)
+      return src
+    }
+    return src.replace(/(^|\n)([ \t]*)\\(input|include)\s*\{([^}\n]+)\}/g, (full, nl, indent, cmd, rawTarget) => {
+      const target = String(rawTarget).trim()
+      if (!target || target.includes('..')) {
+        warnings.push(`跳过不安全的 \\${cmd}{${target}}`)
+        return full
+      }
+      const candidates = target.endsWith('.tex')
+        ? [resolve(curDir, target)]
+        : [resolve(curDir, `${target}.tex`), resolve(curDir, target)]
+      const hit = candidates.find((p) => {
+        const rel = relative(root, p)
+        return rel !== '' && !rel.startsWith('..') && existsSync(p)
+      })
+      if (!hit) {
+        warnings.push(`未找到 \\${cmd}{${target}} 对应的本地文件`)
+        return full
+      }
+      if (stack.has(hit)) {
+        warnings.push(`检测到循环引用 \\${cmd}{${target}}，已跳过`)
+        return full
+      }
+      const nextStack = new Set(stack)
+      nextStack.add(hit)
+      includedFiles.push(relative(root, hit))
+      const body = readFileSync(hit, 'utf8')
+      const expanded = walk(body, dirname(hit), nextStack, depth + 1)
+      return `${nl}${indent}% [expanded \\${cmd}{${target}}]\n${expanded}`
+    })
+  }
+
+  return { text: walk(sourceText, root, new Set(), 0), includedFiles, warnings }
+}
+
+/** 生成统一 diff 风格 patch（M-11：真实 1-based 行号，兼容标准 patch / git apply）。 */
+function renderTexPatch(hunks: TexPatchResult['hunks'], fileName: string, sourceText?: string): string {
   if (hunks.length === 0) return ''
-  const srcLines = 0 // patch 头里的行号由 start 字符偏移近似（tex 源按行定位见 applyTexPatch）
-  void srcLines
   const lines: string[] = [`--- a/${fileName}`, `+++ b/${fileName}`]
+  let lineDelta = 0
   for (const h of hunks) {
-    const oldLine = h.before.split('\n').length
-    const newLine = h.after.split('\n').length
-    lines.push(`@@ -${h.start + 1},${oldLine} +${h.start + 1},${newLine} @@`)
-    for (const l of h.before.split('\n')) lines.push(`-${l}`)
-    for (const l of h.after.split('\n')) lines.push(`+${l}`)
+    const oldLines = h.before.split('\n')
+    const newLines = h.after.split('\n')
+    const oldCount = oldLines.length
+    const newCount = newLines.length
+    const oldStart = typeof sourceText === 'string'
+      ? sourceText.slice(0, h.start).split('\n').length
+      : h.start + 1
+    const newStart = Math.max(1, oldStart + lineDelta)
+    lines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`)
+    for (const l of oldLines) lines.push(`-${l}`)
+    for (const l of newLines) lines.push(`+${l}`)
+    lineDelta += newCount - oldCount
   }
   return lines.join('\n') + '\n'
 }

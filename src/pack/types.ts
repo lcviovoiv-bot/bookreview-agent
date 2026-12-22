@@ -42,6 +42,14 @@ export interface PackManifest {
   sha: Record<string, string>
   /** 可选：包形态标记（如 'mock' / 'affairs'） */
   kind?: string
+  /**
+   * 可选：包数据档位（v2.0 §3.6 pack-baselines 注册表）。
+   *   - 'dev-mock'（缺省）：开发期程序化合成数据，非权威，未达首版底线也不阻断打包；
+   *     运行期检出时报告首页红框警示，`eval/gate.ts --prod` 硬阻断。
+   *   - 'prod-baseline'：生产基线包，必须达 `src/spec/pack-baselines.spec.ts` 的首版底线，否则拒打包。
+   * 只增不改：缺省 'dev-mock'（安全默认，老包与 mock 包都不冒充生产基线）。
+   */
+  profile?: 'dev-mock' | 'prod-baseline'
   /** 可选：签名密钥 id（trust.keys 的 key，仅供审计；验签只用 trust.current） */
   keyId?: string
   /** 审签人（A 角）——M-K2N 必填，缺则视为未审签包 */
