@@ -19,6 +19,10 @@
 **权威方案已更新**：`docs/plan/bookreview_v2_upgrade_plan.md`（2026-12-21 版，§3.5 明确单编辑两栏工作台、不做多角色三审审批流）。
 **Phase 1 验收①达标（2026-12-22，D-060）**：`eval/latechapter.ts` 默认模式（32k 微摘要）**16/16 = 100%**（门槛 ≥85%）——`chapterMicroSummary` 改跳过 heading 取章内正文块（此前取到的是标题块本身 → 0/16）。
 **v2.0 审查清零 DONE（2026-12-22，D-058 / D-059）**：`docs/AUDIT-SPEC-v2.0.md` 全部 13 项 BLOCKER 与 15 项 MAJOR 已闭环修复，随后经 4 路并行穿透审查（Gemini Carbon High + Helium Medium × 3）再清零 16 项深层 P0/P1 运行时 Bug 与方案偏差（D-059）；门禁 `tools/typecheck.ts` **0 错**、`eval/ci-assert.ts` **15/15 OK**、核心回归测试全绿。
+**真库灌库 + DeepSeek API 接入 + 原型工作台直连后端 DONE（2026-12-22）**：
+- **合规真库灌库（`tools/kb-ingest/` → `packs-prod/`，零合成条目）**：`M-K1` **76,604 条**（`place 44,722` + `definition 30,895` + 混淆对/异形词/历史年号 → `prod-baseline` ✅）、`M-K3` **45,170 部**（含 `flk.npc.gov.cn` 全集 + `gov.cn` 12,841 件部委规章，现行有效 **30,572 ≥ 28,387**、已废止 3,385 → `prod-baseline` ✅）、`M-K4` **20 项出版国标/行标**（`prod-baseline` ✅）、`M-K2` **153 条法定机构全称**（待 `news-studio.ts` 人工 A/B 双签补齐领导人与讲话）；修复 `ftsMatch` 含 `/` 标准号语法错与 `law.ts` 未提及法规刷屏告警。
+- **真实 DeepSeek API 实测**：`https://api.deepseek.com/v1`（`deepseek-chat`）探活通过（`jsonMode: true`，64.8 tok/s），真库 + 真实 API 端到端审校 `retryCalls: 0`、`audit-review` **21/21 PASS**。
+- **原型工作台直连后端（`src/viewer/prototype-render.ts`）**：完整落地三页签（`① 首页 · 上传书稿` / `② 审校结果（两栏）` / `③ 导出与返稿`）、拖拽上传、格式修改规范上传栏（含 `公式解析/OCR` 与 `版权页/ISBN/地图审图号`）、`对文稿的额外修改建议`、固定最高强度审查（`arm: 'B'` + `precision: 'recall'`）、双向水平对齐与 `actions.jsonl` 实时审计流；零外链 CDN、零硬编码色、零 `innerHTML`；`typecheck` 0 错、`ci-assert` 15/15 OK。
 
 ---
 
