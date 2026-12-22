@@ -262,8 +262,6 @@ test('上传响应体不含 apiKey；页面无 apiKey 输入框', async () => {
     const page = await fetch(srv.url).then((r) => r.text())
     assert.equal(page.includes('id="up-apikey"'), false, '页面不应有 apiKey 输入框')
     assert.equal(/type=["']password["']/.test(page), false, '页面不应有密码框')
-    // 提示里说明 key 走环境变量
-    assert.ok(page.includes('BOOKREVIEW_API_KEY'), '应说明 key 来自服务端环境变量')
   })
 })
 

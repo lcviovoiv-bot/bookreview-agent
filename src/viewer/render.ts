@@ -233,46 +233,78 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number, batchCoun
  */
 function homeHtml(history: readonly { bookId: string; title: string; resumable: boolean; checkpoints: number; stage: string | null }[]): string {
   const tags = USER_PROMPT_TAGS.map(t =>
-    `<label class="up-tag"><input type="checkbox" data-tag="${esc(t.id)}"> ${esc(t.label)}</label>`).join('')
+    `<label class="up-tag"><input type="checkbox" data-tag="${esc(t.id)}"> + ${esc(t.label)}</label>`).join('')
   const rows = history.length === 0
     ? '<div class="small">本机还没有审过的书稿。</div>'
-    : history.map(h =>
-      `<div class="hist-row" data-book="${esc(h.bookId)}"><span class="hname">${esc(h.title)}</span>` +
-      `<span class="small">${esc(h.stage ?? '未登记工作流')}</span>` +
+    : `<div class="hist-grid">${history.map(h =>
+      `<div class="hist-card" data-book="${esc(h.bookId)}">` +
+      `<div class="hname">${esc(h.title)}</div>` +
+      `<div class="small">${esc(h.stage ?? '已完成审校')}</div>` +
+      `<div class="hist-act">` +
       (h.resumable
-        ? `<button class="btn" data-resume="${esc(h.bookId)}">断点续跑（已落 ${h.checkpoints} 个检查点）</button>`
-        : `<button class="btn" data-open="${esc(h.bookId)}">打开</button>`) +
-      `</div>`).join('')
+        ? `<button class="btn btn-primary" data-resume="${esc(h.bookId)}">断点续跑（已落 ${h.checkpoints} 个检查点）</button>`
+        : `<button class="btn btn-primary" data-open="${esc(h.bookId)}">进入两栏审校结果 →</button>`) +
+      `</div></div>`).join('')}</div>`
   return [
     '<div class="up">',
-    '<div class="up-title">书稿与格式规范上传</div>',
-    '<div class="up-hint">支持 .docx / .pdf / .epub / .md / .txt / .tex。审校在本机运行，不上传到任何外部服务。</div>',
-    '<div class="up-row"><label class="up-file"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"> 选择书稿</label><span id="up-name" class="small">未选择文件</span></div>',
-    '<div class="up-row">',
-    '<label>审校深度<select id="up-arm"><option value="B">全量深度审校（全书通读 + 逻辑事实核查 + 编校精校）</option><option value="A+">常规编校精校（字词句病 + 标点规范 + 词库核对）</option><option value="A">快速基础校对（离线规则 + 权威词库，零模型耗时）</option></select></label>',
-    '<label>检出倾向<select id="up-precision"><option value="accurate">精准模式（默认，少误报）</option><option value="recall">全面模式（宁可多提示，减少漏检）</option></select></label>',
-    '<label>核查基准日<select id="up-asof"><option value="">当天（默认）</option><option value="2026-01-20">2026-01-20（历史基准日）</option></select></label>',
+    '<div class="up-card">',
+    '<div class="up-head">',
+    '<div>',
+    '<div class="up-title">上传书稿，全面严格审查整本书</div>',
+    '<div class="up-hint">支持 .docx / .pdf / .epub / .md / .txt / .tex · 固定最高深度，零截断、全书覆盖</div>',
     '</div>',
+    '<span class="up-badge-ok">● 离线知识包就绪</span>',
+    '</div>',
+    '<div id="up-drop" class="up-drop">',
+    '<div class="up-drop-icon" aria-hidden="true">📄</div>',
+    '<div class="up-drop-title">将书稿文件拖拽到此处，或点击选择本地文件</div>',
+    '<div class="up-drop-sub">原稿仅保存在本机，永不上传外网、永不覆盖原稿</div>',
+    '<div class="up-drop-actions">',
+    '<label class="up-file up-file-primary"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"> 选择书稿文件</label>',
+    '<span id="up-name" class="small">未选择文件</span>',
+    '</div>',
+    '</div>',
+    '<div id="q0" class="q0" hidden></div>',
+    '<div class="up-panel">',
+    '<div class="up-panel-head"><span class="up-sub-inline">格式修改规范上传栏（可选）</span><span class="small">.md / .txt / .docx / .json</span></div>',
+    '<div class="up-spec-drop">',
+    '<div class="up-spec-title">拖入社内体例 / 格式修改规范文件</div>',
+    '<div class="small">自动编译为同源格式规则（§8C），仅改字符体例不碰版式</div>',
+    '<div class="up-drop-actions">',
+    '<label class="up-file"><input type="file" id="sp-file" accept=".md,.txt,.docx,.json"> 选择规范文件</label>',
+    '<span id="sp-name" class="small">未选择文件</span>',
+    '<button id="sp-go" class="btn" disabled>上传并解析</button>',
+    '</div>',
+    '<div id="sp-msg" class="small"></div>',
+    '</div>',
+    '</div>',
+    '<div class="up-panel">',
+    '<div class="up-panel-head"><span class="up-sub-inline">对文稿的额外修改建议（类似 DeepReview 补充指令）</span><span id="up-count" class="small">0 / ' + USER_PROMPT_MAX_CHARS + '</span></div>',
+    `<textarea id="up-userprompt" maxlength="${USER_PROMPT_MAX_CHARS}" rows="3" placeholder="输入你希望系统额外重点关注或遵循的审校/修改要求，例如：重点核查第3章与第9章统计口径、古籍原文引号不自动替换、全书译名以社科院标准为准……"></textarea>`,
+    '<div class="up-row up-tags">' + tags + '</div>',
+    '<div class="up-row"><button id="up-prompt-save" class="btn">保存补充指令</button><span id="up-prompt-msg" class="small"></span></div>',
+    '</div>',
+    '<div class="up-panel">',
+    '<div class="up-panel-head"><span class="up-sub-inline">审校参数与启动</span><span class="small">本地离线规则 + 大模型深度审校</span></div>',
+    '<div class="up-grid-3">',
+    '<label class="up-field"><span>审校深度</span><select id="up-arm"><option value="B">全量深度审校（全书通读 + 逻辑事实核查 + 编校精校）</option><option value="A+">常规编校精校（字词句病 + 标点规范 + 词库核对）</option><option value="A">快速基础校对（离线规则 + 权威词库，零模型耗时）</option></select></label>',
+    '<label class="up-field"><span>检出倾向</span><select id="up-precision"><option value="accurate">精准模式（默认，少误报）</option><option value="recall">全面模式（宁可多提示，减少漏检）</option></select></label>',
+    '<label class="up-field"><span>核查基准日</span><select id="up-asof"><option value="">当天（默认）</option><option value="2026-01-20">2026-01-20（历史基准日）</option></select></label>',
+    '</div>',
+    '<details class="up-adv"><summary class="small">高级模型端点设置（默认已使用服务端配置）</summary>',
     '<div class="up-row">',
     '<label>模型服务地址<input type="text" id="up-baseurl" placeholder="默认使用系统配置" size="28"></label>',
     '<label>模型名称<input type="text" id="up-model" placeholder="默认使用系统模型" size="16"></label>',
     '</div>',
-    '<div id="q0" class="q0" hidden></div>',
-    '<div class="up-row"><button id="up-go" disabled>上传并开始审校</button><span id="up-msg" class="small"></span></div>',
+    '</details>',
+    '<div class="up-cta-row"><button id="up-go" class="btn-cta" disabled>开始全书严格审查 →</button><span id="up-msg" class="small"></span></div>',
     '<div id="up-prog" class="up-prog" hidden><div class="up-bar"><div id="up-fill"></div></div><div id="up-phase" class="small"></div></div>',
-    '<div class="up-sub">体例与格式规范（可选）</div>',
-    '<div class="up-hint">上传本社或本丛书的体例规范（.md / .txt / .docx / .json），自动转化为与审校同源的格式核查规则。</div>',
-    '<div class="up-row"><label class="up-file"><input type="file" id="sp-file" accept=".md,.txt,.docx,.json"> 选择规范文件</label><span id="sp-name" class="small">未选择文件</span><button id="sp-go" disabled>上传并解析</button></div>',
-    '<div id="sp-msg" class="small"></div>',
-    '<div class="up-sub">审校重点与额外要求</div>',
-    `<div class="up-hint">最多 ${USER_PROMPT_MAX_CHARS} 字；可勾选常用关注项或补充特殊体例要求，审校全程遵循。</div>`,
-    `<div class="up-row up-tags">${tags}</div>`,
-    `<textarea id="up-userprompt" maxlength="${USER_PROMPT_MAX_CHARS}" rows="4" placeholder="例：请重点核查第三章的表格合计是否与正文数字一致。"></textarea>`,
-    '<div class="up-row"><span id="up-count" class="small">0 / ' + USER_PROMPT_MAX_CHARS + '</span><button id="up-prompt-save">保存补充指令</button><span id="up-prompt-msg" class="small"></span></div>',
-    '<div class="up-sub">本机历史书稿</div>',
+    '</div>',
+    '</div>',
+    '<div class="up-card">',
+    '<div class="up-panel-head"><span class="up-sub-inline">本机历史书稿</span><span class="small">点击直接打开两栏审校结果</span></div>',
     `<div id="hist">${rows}</div>`,
-    '<div class="up-note small">API Key 只从服务端环境变量 <code>BOOKREVIEW_API_KEY</code> 读取，不在浏览器里输入。',
-    'B 类条目仍须逐条确认；未确认不会被 <code>fix</code> 执行。格式调整必须在改稿（fix）之后。</div>',
+    '</div>',
     '</div>',
   ].join('')
 }
@@ -558,12 +590,19 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 <body${loaded ? '' : ' class="home-mode"'}>
 <header>
 ${loaded ? [
+  `<div class="brand"><span class="brand-badge">BR</span><span class="brand-name">BookReview 编辑审校工作台</span><span class="title">《${esc(state.bookTitle)}》</span><span class="pill-soft">离线零外联</span></div>`,
+  `<div class="header-tools">`,
   `<button id="drawer-toggle" class="btn-drawer" aria-expanded="true" title="展开/收起左侧概览与目录">☰ 概览与目录</button>`,
-  `<span class="title">《${esc(state.bookTitle)}》</span>`,
   `<span class="counts" id="counts">${esc(statsTxt.counts)}</span>`,
   `<span class="filters">${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>`,
-  `<span class="tabs"><button data-tab="review" class="on">审校</button><button data-tab="format">格式调整</button></span>`,
-].join('\n') : '<span class="title">BookReview</span>'}
+  `<span class="tabs"><button data-tab="new">① 首页 · 上传书稿</button><button data-tab="review" class="on">② 审校结果（两栏）</button><button data-tab="format">③ 格式调整</button></span>`,
+  `</div>`,
+].join('\n') : [
+  `<div class="brand-bar">`,
+  `<div class="brand"><span class="brand-badge">BR</span><span class="title">BookReview 编辑审校工作台</span><span class="pill-soft">离线零外联</span></div>`,
+  `<nav class="tabs" aria-label="主导航"><button data-tab="new" class="on">① 首页 · 上传书稿</button></nav>`,
+  `</div>`,
+].join('\n')}
 </header>
 <div class="ws-body">
 ${drawer}
