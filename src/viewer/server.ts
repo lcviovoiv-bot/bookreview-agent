@@ -30,6 +30,7 @@ import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
 import { batchGroups, lastUndoTarget, uiSnapshot, viewerStats } from './state.ts'
 import { exportFromActions } from '../edit/export-from-actions.ts'
+import { zipWrite } from '../util/zip.ts'
 import { renderPrototypeHtml } from './prototype-render.ts'
 import {
   MAX_UPLOAD_BYTES, ReviewJobRunner, SPEC_UPLOAD_EXTS, UPLOAD_EXTS,
@@ -827,37 +828,96 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           }
           if (path === '/api/download-manuscript') {
             if (!loaded) { send(res, 409, 'application/json; charset=utf-8', errBody('NO_REVIEW', '尚未载入审阅结果')); return }
-            const fmt = url.searchParams.get('format') ?? 'auto'
+            const fmt = (url.searchParams.get('format') ?? 'docx').toLowerCase()
             const srcPath = state.bm.sourcePath ?? ''
             const isDocx = /\.docx$/i.test(srcPath) && existsSync(srcPath)
-            if (fmt === 'tracked' || (fmt === 'auto' && isDocx)) {
-              if (!isDocx) {
-                send(res, 400, 'application/json; charset=utf-8', errBody('NOT_DOCX', '当前书稿原件不是 .docx，请下载修改后 .md 书稿或勘误表 .xlsx'))
-                return
+            const safeTitle = (state.bm.title || 'revised-manuscript').replace(/[^\u4e00-\u9fffA-Za-z0-9._-]+/g, '_')
+
+            // 计算修改后全文块（把所有已采纳/已确认/手改条目按偏移倒序应用）
+            const computeRevisedBlocks = (): { isHeading: boolean; text: string }[] => {
+              const editsByBlock = new Map<string, { start: number; end: number; text: string }[]>()
+              for (const c of state.effective.comments ?? []) {
+                const adopted = c.editorState === 'adopted' || c.editorState === 'edited' || c.confirmState === 'confirmed'
+                if (!adopted || !c.suggestedEdit) continue
+                const loc = c.location?.work ?? c.location?.book
+                if (!loc || typeof loc.blockId !== 'string') continue
+                const arr = editsByBlock.get(loc.blockId) ?? []
+                arr.push({ start: loc.charStart, end: loc.charEnd, text: c.suggestedEdit.kind === 'delete' ? '' : c.suggestedEdit.text })
+                editsByBlock.set(loc.blockId, arr)
               }
-              const exp = await exportFromActions({
-                effective: state.effective,
-                actions: state.actions,
-                bm: state.bm,
-                sourcePath: srcPath,
-                outDir: paths.root,
-                mode: 'tracked',
-              })
-              const outPath = exp.outputFiles.find((f) => /\.docx$/i.test(f)) ?? exp.outputFiles.find((f) => /\.xlsx$/i.test(f))
-              if (!outPath || !existsSync(outPath)) {
-                send(res, 500, 'application/json; charset=utf-8', errBody('EXPORT_FAILED', '未能生成修订版 .docx'))
-                return
+              const out: { isHeading: boolean; text: string }[] = []
+              for (const blk of state.bm.blocks ?? []) {
+                let txt = String(blk.text ?? '')
+                const edits = (editsByBlock.get(blk.blockId) ?? []).sort((a, b) => b.start - a.start)
+                let lastStart = txt.length + 1
+                for (const ed of edits) {
+                  if (ed.end > lastStart || ed.start < 0 || ed.end > txt.length || ed.end < ed.start) continue
+                  txt = txt.slice(0, ed.start) + ed.text + txt.slice(ed.end)
+                  lastStart = ed.start
+                }
+                out.push({ isHeading: blk.type === 'heading', text: txt })
               }
-              const buf = readFileSync(outPath)
-              const fname = basename(outPath)
+              return out
+            }
+
+            if (fmt === 'docx' || fmt === 'tracked') {
+              if (isDocx) {
+                const exp = await exportFromActions({
+                  effective: state.effective,
+                  actions: state.actions,
+                  bm: state.bm,
+                  sourcePath: srcPath,
+                  outDir: paths.root,
+                  mode: 'tracked',
+                })
+                const outPath = exp.outputFiles.find((f) => /\.docx$/i.test(f))
+                if (outPath && existsSync(outPath)) {
+                  const buf = readFileSync(outPath)
+                  res.writeHead(200, {
+                    'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(outPath))}`,
+                    'cache-control': 'no-store',
+                  })
+                  res.end(buf)
+                  return
+                }
+              }
+              // 非 .docx 原稿（.md/.txt/.pdf/.tex）：零依赖生成标准 Word .docx（Microsoft Word / WPS 直接打开）
+              const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+              const revised = computeRevisedBlocks()
+              const paras = revised.map((b) =>
+                b.isHeading
+                  ? `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">${xmlEsc(b.text)}</w:t></w:r></w:p>`
+                  : `<w:p><w:r><w:t xml:space="preserve">${xmlEsc(b.text)}</w:t></w:r></w:p>`,
+              ).join('')
+              const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paras}<w:sectPr/></w:body></w:document>`
+              const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
+              const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
+              const docxBuf = zipWrite([
+                { name: '[Content_Types].xml', data: Buffer.from(contentTypes, 'utf8') },
+                { name: '_rels/.rels', data: Buffer.from(rels, 'utf8') },
+                { name: 'word/document.xml', data: Buffer.from(docXml, 'utf8') },
+              ])
               res.writeHead(200, {
                 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`,
+                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${safeTitle}-修改后.docx`)}`,
                 'cache-control': 'no-store',
               })
-              res.end(buf)
+              res.end(docxBuf)
               return
             }
+
+            if (fmt === 'pdf') {
+              const htmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+              const revised = computeRevisedBlocks()
+              const bodyHtml = revised.map((b) =>
+                b.isHeading ? `<h2>${htmlEsc(b.text)}</h2>` : `<p>${htmlEsc(b.text)}</p>`,
+              ).join('\n')
+              const printPage = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${htmlEsc(state.bm.title || '修改后书稿')}</title><style>@page{size:A4;margin:22mm 20mm}body{font-family:"Source Han Serif SC","Noto Serif CJK SC","Songti SC",serif;font-size:12pt;line-height:1.9;max-width:720px;margin:0 auto;padding:24px}h2{font-size:15pt;margin:22px 0 10px;page-break-after:avoid}p{text-indent:2em;margin:0 0 10px}.bar{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;margin-bottom:20px;border:1px solid currentColor;border-radius:8px;font-family:sans-serif;font-size:13px}.bar button{padding:6px 14px;border-radius:6px;border:1px solid currentColor;cursor:pointer;font-size:13px}@media print{.bar{display:none}}</style></head><body><div class="bar"><span>已按 A4 图书版式排版，请在弹出的打印对话框中选择「存储为 PDF」。</span><button onclick="window.print()">保存为 PDF</button></div>${bodyHtml}<script>setTimeout(function(){window.print()},300)</script></body></html>`
+              send(res, 200, 'text/html; charset=utf-8', printPage)
+              return
+            }
+
             if (fmt === 'errata') {
               const exp = await exportFromActions({
                 effective: state.effective,
@@ -873,47 +933,26 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
                 return
               }
               const buf = readFileSync(outPath)
-              const fname = basename(outPath)
               res.writeHead(200, {
                 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`,
+                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(outPath))}`,
                 'cache-control': 'no-store',
               })
               res.end(buf)
               return
             }
-            // revised（默认非 docx 或显式请求）：把所有已采纳/已确认/手改条目按偏移倒序应用到全文，导出修改后 .md 书稿
-            const editsByBlock = new Map<string, { start: number; end: number; text: string }[]>()
-            for (const c of state.effective.comments ?? []) {
-              const adopted = c.editorState === 'adopted' || c.editorState === 'edited' || c.confirmState === 'confirmed'
-              if (!adopted || !c.suggestedEdit) continue
-              const loc = c.location?.work ?? c.location?.book
-              if (!loc || typeof loc.blockId !== 'string') continue
-              const arr = editsByBlock.get(loc.blockId) ?? []
-              arr.push({ start: loc.charStart, end: loc.charEnd, text: c.suggestedEdit.kind === 'delete' ? '' : c.suggestedEdit.text })
-              editsByBlock.set(loc.blockId, arr)
-            }
-            const lines: string[] = []
-            for (const blk of state.bm.blocks ?? []) {
-              let txt = String(blk.text ?? '')
-              const edits = (editsByBlock.get(blk.blockId) ?? []).sort((a, b) => b.start - a.start)
-              let lastStart = txt.length + 1
-              for (const ed of edits) {
-                if (ed.end > lastStart || ed.start < 0 || ed.end > txt.length || ed.end < ed.start) continue
-                txt = txt.slice(0, ed.start) + ed.text + txt.slice(ed.end)
-                lastStart = ed.start
-              }
-              if (blk.type === 'heading') lines.push(`# ${txt}`)
-              else lines.push(txt)
-            }
-            const mdText = lines.join('\n\n') + '\n'
-            const fname = `${(state.bm.title || 'revised-manuscript').replace(/[^\u4e00-\u9fffA-Za-z0-9._-]+/g, '_')}-修改后.md`
+
+            // md / txt 清洁版修改后书稿
+            const revised = computeRevisedBlocks()
+            const isTxt = fmt === 'txt'
+            const outText = revised.map((b) => (!isTxt && b.isHeading ? `# ${b.text}` : b.text)).join('\n\n') + '\n'
+            const ext = isTxt ? 'txt' : 'md'
             res.writeHead(200, {
-              'content-type': 'text/markdown; charset=utf-8',
-              'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`,
+              'content-type': isTxt ? 'text/plain; charset=utf-8' : 'text/markdown; charset=utf-8',
+              'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${safeTitle}-修改后.${ext}`)}`,
               'cache-control': 'no-store',
             })
-            res.end(mdText)
+            res.end(outText)
             return
           }
           if (path === '/api/download') {

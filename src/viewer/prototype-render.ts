@@ -628,9 +628,12 @@ const PROTO_SCRIPT = `(function(){
   });
 
   // Export downloads
-  $('exportManuscriptBtn').addEventListener('click', function(){ window.location.href = '/api/download-manuscript?format=auto'; toast('正在生成并下载修改后书稿…'); });
-  $('exportRevisedMdBtn').addEventListener('click', function(){ window.location.href = '/api/download-manuscript?format=revised'; toast('正在下载修改后纯文本书稿 (.md)…'); });
-  $('exportErrataBtn').addEventListener('click', function(){ window.location.href = '/api/download-manuscript?format=errata'; toast('正在生成并下载勘误表 (.xlsx)…'); });
+  $('exportManuscriptBtn').addEventListener('click', function(){
+    var fmt = ($('exportFormatSelect') && $('exportFormatSelect').value) || 'docx';
+    var url = '/api/download-manuscript?format=' + encodeURIComponent(fmt);
+    if(fmt === 'pdf'){ window.open(url, '_blank'); toast('已打开 A4 PDF 导出视图，请选择「存储为 PDF」'); }
+    else { window.location.href = url; toast('正在生成并下载修改后书稿（.' + (fmt==='errata'?'xlsx':fmt) + '）…'); }
+  });
   $('exportReportBtn').addEventListener('click', function(){ window.open('/api/download?file=report.html', '_blank'); });
   $('exportMdBtn').addEventListener('click', function(){ window.open('/api/download?file=report.md', '_blank'); });
   $('exportActionsBtn').addEventListener('click', function(){ window.open('/api/download?file=actions.jsonl', '_blank'); });
@@ -821,10 +824,23 @@ export function renderPrototypeHtml(): string {
     <div class="col-6 panel home-stack">
       <span class="pane-title">一键导出交付物</span>
       <div id="exportGateHint" class="inner-box"></div>
+      <div class="subbox">
+        <div class="subbox-head">
+          <span class="subbox-title">下载修改后的书稿</span>
+          <span class="m-muted">支持选择导出格式</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="exportFormatSelect" class="sel-input" style="flex:1 1 220px">
+            <option value="docx">Word 书稿（.docx，原稿为 Word 时带修订痕迹）</option>
+            <option value="pdf">PDF 排版版（.pdf，A4 图书版式）</option>
+            <option value="md">Markdown 清洁版（.md）</option>
+            <option value="txt">纯文本清洁版（.txt）</option>
+            <option value="errata">编校勘误表（.xlsx）</option>
+          </select>
+          <button id="exportManuscriptBtn" class="btn btn-primary">下载修改后书稿</button>
+        </div>
+      </div>
       <div class="export-btns">
-        <button id="exportManuscriptBtn" class="btn btn-primary">下载修改后书稿（.docx 修订版 / .md）</button>
-        <button id="exportRevisedMdBtn" class="btn">下载修改后正文 (.md)</button>
-        <button id="exportErrataBtn" class="btn">下载勘误表 (.xlsx)</button>
         <button id="exportReportBtn" class="btn">查看全书审校报告 (.html)</button>
         <button id="exportMdBtn" class="btn">下载 Markdown 报告 (.md)</button>
         <button id="exportActionsBtn" class="btn">下载操作审计流 (.jsonl)</button>
