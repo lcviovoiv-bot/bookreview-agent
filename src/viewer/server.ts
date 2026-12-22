@@ -29,6 +29,7 @@ import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
 import { batchGroups, lastUndoTarget, uiSnapshot, viewerStats } from './state.ts'
+import { exportFromActions } from '../edit/export-from-actions.ts'
 import { renderPrototypeHtml } from './prototype-render.ts'
 import {
   MAX_UPLOAD_BYTES, ReviewJobRunner, SPEC_UPLOAD_EXTS, UPLOAD_EXTS,
@@ -822,6 +823,97 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               stats: st ? { totalChars: st.chars, errorRate: st.errorRate } : null,
               batchGroups: bMap,
             })
+            return
+          }
+          if (path === '/api/download-manuscript') {
+            if (!loaded) { send(res, 409, 'application/json; charset=utf-8', errBody('NO_REVIEW', '尚未载入审阅结果')); return }
+            const fmt = url.searchParams.get('format') ?? 'auto'
+            const srcPath = state.bm.sourcePath ?? ''
+            const isDocx = /\.docx$/i.test(srcPath) && existsSync(srcPath)
+            if (fmt === 'tracked' || (fmt === 'auto' && isDocx)) {
+              if (!isDocx) {
+                send(res, 400, 'application/json; charset=utf-8', errBody('NOT_DOCX', '当前书稿原件不是 .docx，请下载修改后 .md 书稿或勘误表 .xlsx'))
+                return
+              }
+              const exp = await exportFromActions({
+                effective: state.effective,
+                actions: state.actions,
+                bm: state.bm,
+                sourcePath: srcPath,
+                outDir: paths.root,
+                mode: 'tracked',
+              })
+              const outPath = exp.trackedDocx ?? exp.errataXlsx
+              if (!outPath || !existsSync(outPath)) {
+                send(res, 500, 'application/json; charset=utf-8', errBody('EXPORT_FAILED', '未能生成修订版 .docx'))
+                return
+              }
+              const buf = readFileSync(outPath)
+              const fname = basename(outPath)
+              res.writeHead(200, {
+                'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`,
+                'cache-control': 'no-store',
+              })
+              res.end(buf)
+              return
+            }
+            if (fmt === 'errata') {
+              const exp = await exportFromActions({
+                effective: state.effective,
+                actions: state.actions,
+                bm: state.bm,
+                sourcePath: srcPath,
+                outDir: paths.root,
+                mode: 'errata',
+              })
+              const outPath = exp.errataXlsx
+              if (!outPath || !existsSync(outPath)) {
+                send(res, 500, 'application/json; charset=utf-8', errBody('EXPORT_FAILED', '未能生成勘误表 .xlsx'))
+                return
+              }
+              const buf = readFileSync(outPath)
+              const fname = basename(outPath)
+              res.writeHead(200, {
+                'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`,
+                'cache-control': 'no-store',
+              })
+              res.end(buf)
+              return
+            }
+            // revised（默认非 docx 或显式请求）：把所有已采纳/已确认/手改条目按偏移倒序应用到全文，导出修改后 .md 书稿
+            const editsByBlock = new Map<string, { start: number; end: number; text: string }[]>()
+            for (const c of state.effective.comments ?? []) {
+              const adopted = c.editorState === 'adopted' || c.editorState === 'edited' || c.confirmState === 'confirmed'
+              if (!adopted || !c.suggestedEdit) continue
+              const loc = c.location?.work ?? c.location?.book
+              if (!loc || typeof loc.blockId !== 'string') continue
+              const arr = editsByBlock.get(loc.blockId) ?? []
+              arr.push({ start: loc.charStart, end: loc.charEnd, text: c.suggestedEdit.kind === 'delete' ? '' : c.suggestedEdit.text })
+              editsByBlock.set(loc.blockId, arr)
+            }
+            const lines: string[] = []
+            for (const blk of state.bm.blocks ?? []) {
+              let txt = String(blk.text ?? '')
+              const edits = (editsByBlock.get(blk.blockId) ?? []).sort((a, b) => b.start - a.start)
+              let lastStart = txt.length + 1
+              for (const ed of edits) {
+                if (ed.end > lastStart || ed.start < 0 || ed.end > txt.length || ed.end < ed.start) continue
+                txt = txt.slice(0, ed.start) + ed.text + txt.slice(ed.end)
+                lastStart = ed.start
+              }
+              if (blk.kind === 'heading') lines.push(`# ${txt}`)
+              else lines.push(txt)
+            }
+            const mdText = lines.join('\n\n') + '\n'
+            const fname = `${(state.bm.title || 'revised-manuscript').replace(/[^\u4e00-\u9fffA-Za-z0-9._-]+/g, '_')}-修改后.md`
+            res.writeHead(200, {
+              'content-type': 'text/markdown; charset=utf-8',
+              'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`,
+              'cache-control': 'no-store',
+            })
+            res.end(mdText)
             return
           }
           if (path === '/api/download') {

@@ -67,6 +67,7 @@ body{margin:0;padding:0;background:var(--paper-3);color:var(--ink);font-family:v
 .col-3{grid-column:span 3}
 .col-6{grid-column:span 6}
 .col-7{grid-column:span 7}
+.col-12{grid-column:span 12}
 @media(max-width:1024px){.col-4,.col-5,.col-3,.col-6,.col-7{grid-column:span 12}}
 .subbox{padding:14px;border-radius:12px;background:var(--paper-3);border:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
 .subbox-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -627,9 +628,24 @@ const PROTO_SCRIPT = `(function(){
   });
 
   // Export downloads
+  $('exportManuscriptBtn').addEventListener('click', function(){ window.location.href = '/api/download-manuscript?format=auto'; toast('正在生成并下载修改后书稿…'); });
+  $('exportRevisedMdBtn').addEventListener('click', function(){ window.location.href = '/api/download-manuscript?format=revised'; toast('正在下载修改后纯文本书稿 (.md)…'); });
+  $('exportErrataBtn').addEventListener('click', function(){ window.location.href = '/api/download-manuscript?format=errata'; toast('正在生成并下载勘误表 (.xlsx)…'); });
   $('exportReportBtn').addEventListener('click', function(){ window.open('/api/download?file=report.html', '_blank'); });
   $('exportMdBtn').addEventListener('click', function(){ window.open('/api/download?file=report.md', '_blank'); });
   $('exportActionsBtn').addEventListener('click', function(){ window.open('/api/download?file=actions.jsonl', '_blank'); });
+
+  // Collapsible left manuscript pane
+  function setLeftCollapsed(collapsed){
+    var lp = $('leftManuscriptPane'), rp = $('rightCardsPane'), showBtn = $('expandLeftBtn');
+    if(!lp || !rp) return;
+    lp.classList.toggle('hidden', collapsed);
+    rp.classList.toggle('col-5', !collapsed);
+    rp.classList.toggle('col-12', collapsed);
+    if(showBtn) showBtn.classList.toggle('hidden', !collapsed);
+  }
+  $('collapseLeftBtn').addEventListener('click', function(){ setLeftCollapsed(true); });
+  $('expandLeftBtn').addEventListener('click', function(){ setLeftCollapsed(false); });
 
   loadWorkbench(true).then(function(d){
     setTab(d && d.loaded ? 'workbench' : 'home');
@@ -772,9 +788,9 @@ export function renderPrototypeHtml(): string {
     </div>
   </section>
 
-  <!-- TAB 2: 审校结果（严格两栏） -->
+  <!-- TAB 2: 审校结果（严格两栏，左栏原稿可收起/展开） -->
   <section id="tab-workbench" class="wb-grid hidden">
-    <main class="col-7 panel">
+    <main id="leftManuscriptPane" class="col-7 panel">
       <div class="pane-head">
         <div class="legend">
           <span class="pane-title">原稿与错误高亮</span>
@@ -783,13 +799,17 @@ export function renderPrototypeHtml(): string {
           <span class="mark-fixed">已修改</span>
           <span class="mark-skipped">已跳过</span>
         </div>
+        <button id="collapseLeftBtn" class="btn btn-sm" title="收起左侧原稿">◀ 收起原稿</button>
       </div>
       <div id="chapterJumpBar" class="jump-bar"></div>
       <div id="manuscriptTextView" class="ms-scroll"></div>
     </main>
-    <aside class="col-5 panel">
+    <aside id="rightCardsPane" class="col-5 panel">
       <div class="pane-head">
-        <span class="pane-title">审校意见与处置 (<span id="visibleCount">0</span>)</span>
+        <div class="legend">
+          <button id="expandLeftBtn" class="btn btn-sm hidden" title="展开左侧原稿">▶ 展开原稿</button>
+          <span class="pane-title">审校意见与处置 (<span id="visibleCount">0</span>)</span>
+        </div>
         <span class="m-muted" style="font-size:12px">点击左/右任一处双栏自动水平对齐</span>
       </div>
       <div id="cardsContainer" class="cards-scroll"></div>
@@ -802,7 +822,10 @@ export function renderPrototypeHtml(): string {
       <span class="pane-title">一键导出交付物</span>
       <div id="exportGateHint" class="inner-box"></div>
       <div class="export-btns">
-        <button id="exportReportBtn" class="btn btn-primary">查看/导出全书审校报告 (HTML)</button>
+        <button id="exportManuscriptBtn" class="btn btn-primary">下载修改后书稿（.docx 修订版 / .md）</button>
+        <button id="exportRevisedMdBtn" class="btn">下载修改后正文 (.md)</button>
+        <button id="exportErrataBtn" class="btn">下载勘误表 (.xlsx)</button>
+        <button id="exportReportBtn" class="btn">查看全书审校报告 (.html)</button>
         <button id="exportMdBtn" class="btn">下载 Markdown 报告 (.md)</button>
         <button id="exportActionsBtn" class="btn">下载操作审计流 (.jsonl)</button>
       </div>
