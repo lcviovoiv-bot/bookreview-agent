@@ -271,6 +271,8 @@ function homeHtml(history: readonly { bookId: string; title: string; resumable: 
     '<div class="up-row"><span id="up-count" class="small">0 / ' + USER_PROMPT_MAX_CHARS + '</span><button id="up-prompt-save">保存补充指令</button><span id="up-prompt-msg" class="small"></span></div>',
     '<div class="up-sub">本机历史书稿</div>',
     `<div id="hist">${rows}</div>`,
+    '<div class="up-note small">API Key 只从服务端环境变量 <code>BOOKREVIEW_API_KEY</code> 读取，不在浏览器里输入。',
+    'B 类条目仍须逐条确认；未确认不会被 <code>fix</code> 执行。格式调整必须在改稿（fix）之后。</div>',
     '</div>',
   ].join('')
 }

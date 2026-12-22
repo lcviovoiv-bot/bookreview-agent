@@ -90,12 +90,14 @@ test('viewer/app.ts：提取的 CSS/JS 与 HTML 模板均零外链', () => {
 })
 
 test('viewer/render.ts：仍输出单文件 HTML（内联 style/script、零外链），与 app.ts 抽取前等价', () => {
+  // loaded: true —— v2.0 单编辑工作台改版后，未载入（home-mode）只出封面标题 BookReview，
+  // 书名仅在载入后的工作台里渲染；此处要验证的正是「书名 HTML 转义」，故用载入态。
   const state: ViewerState = {
     bookTitle: '<script>注入</script>',
     bm: { bookId: 'b', chapters: [], blocks: [] },
     effective: { comments: [] },
     actions: [],
-    loaded: false,
+    loaded: true,
   } as unknown as ViewerState
   const html = renderWorkspaceHtml(state)
   assert.match(html, /^<!DOCTYPE html>/)

@@ -53,7 +53,7 @@ const b64docx = (): string => readFileSync(DOCX).toString('base64')
 test('空目录起服务：默认「新建审阅」页签、审校页签隐藏、loaded=false', async () => {
   await withServer({}, async (srv, _dir, _post) => {
     const page = await fetch(srv.url).then((r) => r.text())
-    assert.ok(page.includes('新建审阅'), '页面应有「新建审阅」页签')
+    assert.ok(page.includes('书稿与格式规范上传'), '页面应有首页上传面板标题（旧「新建审阅」页签已并入首页首屏）')
     assert.match(page, /<body class="home-mode">/, '默认打开极简铺满首页')
     assert.match(page, /<div id="tab-new">/, '默认展示首页上传面板')
     assert.match(page, /<div id="tab-review" hidden>/, '审校页签默认隐藏（未载入）')
