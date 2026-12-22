@@ -4,5 +4,7 @@ packs/
 packs-prod/
 data-cache/
 state/
+.env
+.env.*
 *.log
 .DS_Store
