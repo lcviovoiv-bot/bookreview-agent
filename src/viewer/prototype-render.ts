@@ -170,6 +170,8 @@ const PROTO_SCRIPT = `(function(){
     var loaded = !!(S.data && S.data.loaded);
     var mb = $('metricsBar');
     if(mb) mb.classList.toggle('hidden', !loaded || t==='home');
+    var pill = $('currentBookPill');
+    if(pill) pill.classList.toggle('hidden', !loaded || t==='home');
   }
 
   function renderHeader(){
@@ -180,7 +182,7 @@ const PROTO_SCRIPT = `(function(){
       if(loaded){
         var chars = d.stats && d.stats.totalChars ? (d.stats.totalChars>=10000 ? (d.stats.totalChars/10000).toFixed(1)+'万字' : d.stats.totalChars+'字') : '';
         pill.textContent = '《'+(d.bookTitle||'未命名书稿')+'》'+(chars ? ' · '+chars : '');
-        pill.classList.remove('hidden');
+        pill.classList.toggle('hidden', S.tab === 'home');
       } else {
         pill.classList.add('hidden');
       }
@@ -651,7 +653,6 @@ export function renderPrototypeHtml(): string {
         <div class="brand-logo">BR</div>
         <h1 class="brand-title">BookReview 编辑审校工作台</h1>
         <span id="currentBookPill" class="pill hidden"></span>
-        <span class="pill-outline">离线零外联</span>
       </div>
       <div class="nav-row">
         <nav aria-label="主导航" class="nav-tabs">
