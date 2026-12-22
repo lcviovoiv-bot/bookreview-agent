@@ -149,9 +149,11 @@ export function checkLaw(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
       const known = knownArticles(entry)
 
       // 1) 法规名称
+      let lawNameMatched = false
       if (lawName.length > 0) {
         for (const { block } of blocks) {
           for (const hit of scanLiterals(block.text, lawName)) {
+            lawNameMatched = true
             const baseTag = repealed ? 'law_repealed' : supBy !== null ? 'law_superseded' : 'law_name'
             out.candidates.push(ruleKCandidate({
               packId: 'M-K3',
@@ -201,7 +203,10 @@ export function checkLaw(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
       //    D-1：条款号就近归属（只判归属到本条目法规名称的「第…条」；归属不明跳过）。
       //    D-2：known 为空（条目无条款元数据）→ 不做存在性判定，只 warn。
       if (known.length === 0) {
-        warnOnce(ctx, `M-K3 ${String(entry.entryId ?? '')}: 条目没有条款元数据（meta.articles / meta.article 为空）→ 跳过条款号存在性判定`)
+        // 仅当稿件实际命中该法规名称时才告警，避免 3 万+ 条全量 M-K3 包对未提及法规刷屏告警
+        if (lawNameMatched) {
+          warnOnce(ctx, `M-K3 ${String(entry.entryId ?? '')}: 条目没有条款元数据（meta.articles / meta.article 为空）→ 跳过条款号存在性判定`)
+        }
         continue
       }
       const knownLower = known.join('、')
