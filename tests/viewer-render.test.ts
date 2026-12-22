@@ -188,11 +188,9 @@ test('renderWorkspaceHtml：mark / 块数 / 按钮文案 / 批量 / 格式空态
   assert.ok(advice.includes('data-act="dismiss"'))
   assert.ok(card('c-a1').includes('data-act="adopt"') && card('c-b1').includes('data-act="adopt"'))
 
-  // 顶部与批量
-  assert.ok(html.includes('批量修改 (1)'), '批量只计 A 类 open 条目')
-  assert.ok(html.includes('B 类 2 条须逐条确认'))
-  assert.ok(html.includes('bookreview export'))
+  // 顶部统计（批量按钮已收敛到右侧卡片；顶栏不渲染技术提示）
   assert.ok(html.includes('已处理 2 / 待处理 5 / 待核 1'))
+  assert.ok(html.includes('全文修改 (1处)'), 'A 类 open 条目在卡片内显示同类全文修改计数')
 
   // 格式调整空态
   assert.ok(html.includes('未提供格式需求单，本页不做任何修改'))
@@ -237,9 +235,8 @@ test('防御式取值：location / book / 偏移缺键或为 null → 不崩页�
     // 正常条目照常标黄（<mark> 上的 data-cid；卡片 div 也有 data-cid，故只数 mark）
     assert.ok(html.includes('<mark data-cid="c-c-good"'), `${name}: 正常条目仍标黄`)
     if (name !== '只有 work（book 缺键）') {
-      // 偏移不合法 → 不标黄，并在顶部披露未定位条数
+      // 偏移不合法 → 不标黄，卡片仍在且 unlocatable 准确计数
       assert.equal(html.includes('<mark data-cid="c-c-bad"'), false, `${name}: 未定位条目不标黄`)
-      assert.ok(html.includes('未定位 1 条'), `${name}: 顶部披露未定位条数`)
       assert.equal(panes.unlocatable, 1, `${name}: unlocatable 计数`)
     }
   }

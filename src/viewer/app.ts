@@ -51,7 +51,7 @@ export const VIEWER_STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
  sup.ix{font-size:var(--fs-11);color:var(--mark-ix)}
  .card{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-2);margin:var(--sp-2) 0;background:var(--paper-2)}
  .card.on{border-color:var(--accent);box-shadow:var(--sh-pop)}
- .seg{margin:2px 0}.seg.why{white-space:pre-wrap;color:var(--ink-2)}.state{color:var(--ink-3);font-size:var(--fs-12)}
+ .seg{margin:2px 0}.seg.why{white-space:pre-wrap;color:var(--ink-2)}.seg.states{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-1)}.state{color:var(--ink-3);font-size:var(--fs-12)}
  .sev-line{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap;margin:var(--sp-1) 0}
  .btn[disabled]{color:var(--ink-4);border-color:var(--line);cursor:not-allowed}
  .empty{padding:var(--sp-4);color:var(--ink-3)}
@@ -80,14 +80,23 @@ export const VIEWER_STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
  .q0 .q0-warn{color:var(--notice-text);background:var(--notice-bg);border:1px solid var(--notice-border);border-radius:var(--r-xs);padding:2px var(--sp-1);margin:2px 0;display:block}
  .hist-row{display:flex;gap:var(--sp-2);align-items:center;padding:var(--sp-1) 0;border-bottom:1px solid var(--line-2)}
  .hist-row .hname{font-weight:var(--fw-medium)}
- /* v2.0 §3.5 ② 顶栏：红线与差错率**分立** */
- .topbar{display:flex;gap:var(--sp-2);flex-wrap:wrap;width:100%;font-size:var(--fs-12)}
- .tb{border:1px solid var(--line);border-radius:var(--r-pill);padding:2px var(--sp-2);background:var(--paper)}
+ /* v2.0 §3.5 ② 左侧可折叠概览与章节目录栏 */
+ .ws-body{display:flex;height:calc(100vh - 52px);overflow:hidden}
+ .ws-body>main{flex:1 1 auto;min-width:0;height:100%}
+ .drawer{flex:0 0 280px;max-width:280px;overflow:auto;border-right:1px solid var(--line);background:var(--paper-3);padding:var(--sp-3);display:flex;flex-direction:column;gap:var(--sp-3)}
+ .drawer[hidden]{display:none}
+ .drawer-head{display:flex;align-items:center;justify-content:space-between;font-weight:var(--fw-medium);font-size:var(--fs-13);color:var(--ink-2);padding-bottom:var(--sp-1);border-bottom:1px solid var(--line)}
+ .drawer-sec{display:flex;flex-direction:column;gap:var(--sp-2)}
+ .drawer-label{font-size:var(--fs-12);font-weight:var(--fw-medium);color:var(--ink-3)}
+ .btn-drawer{cursor:pointer;font-size:var(--fs-12);padding:3px var(--sp-2)}
+ .topbar{display:flex;flex-direction:column;gap:var(--sp-2);width:100%;font-size:var(--fs-12)}
+ .tb{border:1px solid var(--line);border-radius:var(--r-sm);padding:var(--sp-1) var(--sp-2);background:var(--paper);line-height:1.45}
  .tb-red{border-color:var(--danger);color:var(--danger-on-container);background:var(--danger-container)}
+ .tb-ok{border-color:var(--success);color:var(--success-on-container);background:var(--success-container)}
  .tb-rate{border-color:var(--accent);color:var(--accent-on-container);background:var(--accent-container)}
- .chnav-bar{display:flex;gap:var(--sp-1);flex-wrap:wrap;width:100%;padding:var(--sp-1) 0}
- .chnav{font-size:var(--fs-12);padding:1px var(--sp-2);border:1px solid var(--line);border-radius:var(--r-pill);background:var(--paper);color:var(--ink-2);cursor:pointer}
- .chnav:hover{border-color:var(--accent);color:var(--accent)}
+ .chnav-bar{display:flex;flex-direction:column;gap:var(--sp-1);width:100%}
+ .chnav{text-align:left;font-size:var(--fs-12);padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--r-sm);background:var(--paper);color:var(--ink-2);cursor:pointer;line-height:1.4}
+ .chnav:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
  /* v2.0 §3.5 ②：纯两栏（左 62% / 右 38%）+ 按章分片 */
  #left{flex:0 0 62%;max-width:62%}
  #right{flex:0 0 38%;max-width:38%}
@@ -95,9 +104,17 @@ export const VIEWER_STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
  .chtitle{font-size:var(--fs-16);font-weight:var(--fw-medium);margin:var(--sp-2) 0;padding-bottom:var(--sp-1);border-bottom:1px solid var(--line-2)}
  .cardchunk[data-lazy="1"]{display:none}
  .cardchunk.mounted{display:block}
- .btn-all{margin-left:var(--sp-1)}
+ .btn-all{margin-left:var(--sp-1);border-color:var(--accent);color:var(--accent);background:var(--accent-soft);cursor:pointer}
  .card{scroll-margin-top:var(--sp-4)}
- mark{scroll-margin-top:35%}`
+ mark{scroll-margin-top:35%}
+ /* 首页（未载入书稿）：顶栏仅居中展示 BookReview，下方上传面板铺满整个页面 */
+ body.home-mode header{justify-content:center;padding:var(--sp-3) var(--sp-4)}
+ body.home-mode .title{font-size:var(--fs-22);letter-spacing:.04em}
+ body.home-mode .ws-body{height:calc(100vh - 56px)}
+ body.home-mode main{height:100%}
+ body.home-mode #left{display:none}
+ body.home-mode #right{flex:1 1 100%;max-width:100%;padding:var(--sp-4)}
+ body.home-mode .up{max-width:none;width:100%;box-sizing:border-box;padding:var(--sp-3) var(--sp-4)}`
 // v2.0 R2-03：PDF 坐标高亮（离线原版校样视图）。颜色只用 design token（ci-assert no-hardcoded-colors）。
 export const PDF_OVERLAY_CSS = `
  .viewtabs{display:flex;gap:var(--sp-1);margin:0 0 var(--sp-2) 0}
@@ -146,7 +163,7 @@ function applyUi(u){
   if(u.lastActionId!==undefined)DATA.lastActionId=u.lastActionId;
   if(typeof u.batchIds!=='undefined')DATA.batchIds=u.batchIds;
   if(u.countsText){var e=document.getElementById('counts');if(e)e.textContent=u.countsText}
-  if(u.redlineText){var e2=document.getElementById('tb-redline');if(e2)e2.textContent=u.redlineText}
+  if(u.redlineText){var e2=document.getElementById('tb-redline');if(e2){e2.textContent=u.redlineText;var trig=u.redlineText.indexOf('未触发')<0;e2.classList.toggle('tb-red',trig);e2.classList.toggle('tb-ok',!trig)}}
   if(u.errorrateText){var e3=document.getElementById('tb-errorrate');if(e3)e3.textContent=u.errorrateText}
   if(u.riskText){var e4=document.getElementById('tb-risk');if(e4)e4.textContent=u.riskText}
   if(u.batchButtonText){var e5=document.getElementById('batch');if(e5)e5.textContent=u.batchButtonText}
@@ -169,19 +186,51 @@ function focusPdf(cid){if(!cid)return;var v=document.getElementById('pdfview'),t
   var all=v.querySelectorAll('.pdfbox'),o=null,wantRaw=rawCid(cid),wantNorm=normCid(cid);
   for(var i=0;i<all.length;i++){all[i].classList.remove('on');var dc=all[i].dataset.cid||'';if(dc===cid||dc===wantRaw||dc===wantNorm)o=all[i]}
   if(o){o.classList.add('on');o.scrollIntoView({block:'center'})}}
-/* ---- v2.0 §3.5 ②：双栏双向水平自动对齐（M-5：只滚对侧栏，不滚被点击侧，避免视觉抖动） ----
-   点击左栏高亮或右栏卡片 → 对侧对应项滚到同一条水平视线（同一 anchorRatio）。
-   纯 DOM 读取 + scrollTop 赋值，不写任何 HTML 字符串。 */
+/* ---- v2.0 §3.5 ②：双栏双向水平自动对齐（点击 + 滚动均只滚对侧栏，精确对齐到同一水平线） ---- */
 var ALIGN_RATIO=0.3;
+var SYNC_LOCK=0;
 function contentTop(el,pane){var t=0,n=el;while(n&&n!==pane){t+=n.offsetTop||0;n=n.offsetParent}return t}
 function alignPanes(sourceEl,targetEl){
   var L=document.getElementById('left'),R=document.getElementById('right');
-  if(!L||!R||!sourceEl||!targetEl)return;
+  if(!L||!R||!sourceEl||!targetEl||sourceEl===targetEl)return;
   var srcPane=sourceEl.closest('#left')?L:R,tgtPane=srcPane===L?R:L;
+  var relY;
+  if(sourceEl.getBoundingClientRect&&srcPane.getBoundingClientRect&&targetEl.getBoundingClientRect&&tgtPane.getBoundingClientRect){
+    relY=sourceEl.getBoundingClientRect().top-srcPane.getBoundingClientRect().top;
+    var curTgtY=targetEl.getBoundingClientRect().top-tgtPane.getBoundingClientRect().top;
+    var nextTop=Math.max(0,tgtPane.scrollTop+(curTgtY-relY));
+    SYNC_LOCK=Date.now()+220;
+    tgtPane.scrollTop=nextTop;
+    return;
+  }
   var vh=tgtPane.clientHeight||window.innerHeight||0;
   var tgtTop=contentTop(targetEl,tgtPane);
-  var anchor=ALIGN_RATIO*vh;
-  tgtPane.scrollTop=Math.max(0,tgtTop-anchor);
+  SYNC_LOCK=Date.now()+220;
+  tgtPane.scrollTop=Math.max(0,tgtTop-ALIGN_RATIO*vh);
+}
+function syncScrollFrom(side){
+  if(Date.now()<SYNC_LOCK)return;
+  var L=document.getElementById('left'),R=document.getElementById('right');
+  if(!L||!R||L.hidden)return;
+  var pane=side==='left'?L:R,pRect=pane.getBoundingClientRect();
+  var anchorY=pRect.top+Math.min(120,pRect.height*0.25);
+  var sel=side==='left'?'mark[data-cid]:not([hidden])':'.card:not([hidden])';
+  var els=pane.querySelectorAll(sel),best=null,bestDist=1e9;
+  for(var i=0;i<els.length;i++){
+    var r=els[i].getBoundingClientRect();
+    if(r.bottom<pRect.top||r.top>pRect.bottom)continue;
+    var d=Math.abs(r.top-anchorY);
+    if(d<bestDist){bestDist=d;best=els[i]}
+  }
+  if(!best)return;
+  var cid=best.dataset.cid;
+  var target=side==='left'?ensureCardMounted(cid):document.querySelector('mark[data-cid="'+normCid(cid)+'"]');
+  if(!target)return;
+  var pm=document.querySelector('mark.on');if(pm)pm.classList.remove('on');
+  var pc=cur();if(pc)pc.classList.remove('on');
+  if(side==='left'){best.classList.add('on');target.classList.add('on')}
+  else{best.classList.add('on');target.classList.add('on')}
+  alignPanes(best,target);
 }
 /* 右栏按章分片：滚到已挂载片的末尾时挂下一片（不做条数截断，只是延后挂载） */
 function mountChunk(chunk){if(!chunk)return;chunk.dataset.lazy='';chunk.classList.add('mounted')}
@@ -201,10 +250,12 @@ function ensureCardMounted(cid){
   for(var i=0;i<lazy.length;i++){mountChunk(lazy[i]);c=document.getElementById('card-'+want)||document.getElementById('card-'+cid);if(c)return c}
   return document.getElementById('card-'+want)||document.getElementById('card-'+cid);
 }
-function focusCard(el){if(!el)return;var p=cur();if(p)p.classList.remove('on');el.classList.add('on');
+function focusCard(el,fromEl){if(!el)return;var p=cur();if(p)p.classList.remove('on');el.classList.add('on');
+  var pm=document.querySelector('mark.on');if(pm)pm.classList.remove('on');
   var m=document.querySelector('mark[data-cid="'+el.dataset.cid+'"]');
-  alignPanes(el,m||el);
   if(m){m.classList.add('on')}
+  if(fromEl&&fromEl.closest&&fromEl.closest('#left')){alignPanes(fromEl,el)}
+  else if(m){alignPanes(el,m)}
   focusPdf(el.dataset.cid)}
 function move(d){var cs=[].slice.call(document.querySelectorAll('.card:not([hidden])'));var c=cur();var i=cs.indexOf(c);var n=cs[Math.max(0,Math.min(cs.length-1,(i<0?0:i)+d))];if(n)ensureCardMounted(n.dataset.cid);focusCard(n)}
 /* M-1：全文修改 — 按后端统计的真实 N 处（同 ruleId + 同 old→new 的可批量 A 类条目）整组提交 */
@@ -230,22 +281,32 @@ function openHistory(bookId,resume){
 function swapPage(){return fetch('/').then(function(r){return r.text()}).then(function(html){
   try{
     var doc=new DOMParser().parseFromString(html,'text/html');
-    var nh=doc.querySelector('header'),nm=doc.querySelector('main'),nd=doc.getElementById('cua-data');
-    var oh=document.querySelector('header'),om=document.querySelector('main');
+    if(doc.body)document.body.className=doc.body.className||'';
+    var nh=doc.querySelector('header'),nb=doc.querySelector('.ws-body'),nd=doc.getElementById('cua-data');
+    var oh=document.querySelector('header'),ob=document.querySelector('.ws-body');
     if(nh&&oh&&oh.parentNode)oh.parentNode.replaceChild(document.importNode(nh,true),oh);
-    if(nm&&om&&om.parentNode)om.parentNode.replaceChild(document.importNode(nm,true),om);
+    if(nb&&ob&&ob.parentNode)ob.parentNode.replaceChild(document.importNode(nb,true),ob);
     if(nd){var cd=document.getElementById('cua-data');if(cd)cd.textContent=nd.textContent;DATA=JSON.parse(cd.textContent)}
     bindAll();
     return true;
   }catch(e){notice('切换工作台失败：'+e.message);return false}
 })}
 function bindAll(){bindBlocks();bindFilters();bindScroll();bindFormat()}
-/* 右栏滚动到末尾 → 挂下一片（按章分片的延后挂载，不做条数截断） */
-function bindScroll(){var R=document.getElementById('right');if(!R)return;
-  R.addEventListener('scroll',function(){
-    if(R.scrollTop+R.clientHeight<R.scrollHeight-200)return;
-    var lazy=document.querySelector('.cardchunk[data-lazy="1"]');
-    if(lazy)mountNextChunk(lazy)})}
+/* 右栏懒挂载 + 左右双栏滚动自动水平对齐 */
+function bindScroll(){
+  var L=document.getElementById('left'),R=document.getElementById('right');
+  var rafL=0,rafR=0;
+  if(L){L.addEventListener('scroll',function(){
+    if(rafL)return;rafL=requestAnimationFrame(function(){rafL=0;syncScrollFrom('left')});
+  },{passive:true})}
+  if(R){R.addEventListener('scroll',function(){
+    if(R.scrollTop+R.clientHeight>=R.scrollHeight-200){
+      var lazy=document.querySelector('.cardchunk[data-lazy="1"]');
+      if(lazy)mountNextChunk(lazy);
+    }
+    if(rafR)return;rafR=requestAnimationFrame(function(){rafR=0;syncScrollFrom('right')});
+  },{passive:true})}
+}
 function bindFilters(){[].forEach.call(document.querySelectorAll('select[data-filter]'),function(s){s.addEventListener('change',applyFilter)})}
 /* B-4③：format 组勾选 → 整组全部 ids 各发一条 decision（不再只传首条 id） */
 function bindFormat(){[].forEach.call(document.querySelectorAll('.fgroup input[type=checkbox]'),function(cb){cb.addEventListener('change',function(){
@@ -264,8 +325,8 @@ document.addEventListener('click',function(e){var b=e.target.closest?e.target.cl
   var hb=e.target.closest?e.target.closest('button[data-open],button[data-resume]'):null;
   if(hb){openHistory(hb.dataset.open||hb.dataset.resume,!!hb.dataset.resume);return}
   var t=e.target.closest?e.target.closest('.tabs button'):null;if(t){show(t.dataset.tab);return}
-  var m=e.target.closest?e.target.closest('mark'):null;if(m){var c=ensureCardMounted(m.dataset.cid);if(c)focusCard(c);return}
-  var x=e.target.closest?e.target.closest('.pdfbox'):null;if(x){var c2=ensureCardMounted(x.dataset.cid);if(c2)focusCard(c2);return}
+  var m=e.target.closest?e.target.closest('mark'):null;if(m){var c=ensureCardMounted(m.dataset.cid);if(c)focusCard(c,m);return}
+  var x=e.target.closest?e.target.closest('.pdfbox'):null;if(x){var c2=ensureCardMounted(x.dataset.cid);if(c2)focusCard(c2,x);return}
   var vt=e.target.closest?e.target.closest('.viewtabs button'):null;if(vt){pdfShow(vt.dataset.pdfview==='raw');return}});
 function show(tab){document.getElementById('tab-review').hidden=tab!=='review';document.getElementById('tab-format').hidden=tab!=='format';
   var tn=document.getElementById('tab-new');if(tn)tn.hidden=tab!=='new';
@@ -274,7 +335,10 @@ function applyFilter(){var f={};[].forEach.call(document.querySelectorAll('selec
   [].forEach.call(document.querySelectorAll('.card'),function(c){var ok=(!f.chapter||c.dataset.chapter===f.chapter)&&(!f.triage||c.dataset.triage===f.triage)&&(!f.sev||c.dataset.sev===f.sev)&&(!f.cat||c.dataset.cat===f.cat);c.hidden=!ok});
   [].forEach.call(document.querySelectorAll('mark'),function(m){var c=document.getElementById('card-'+normCid(m.dataset.cid));m.hidden=!!(c&&c.hidden)});
   [].forEach.call(document.querySelectorAll('.pdfbox'),function(pb){var c=document.getElementById('card-'+normCid(pb.dataset.cid));pb.hidden=!!(c&&c.hidden)})}
-document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('#batch'):null;if(!b||b.disabled)return;
+document.addEventListener('click',function(e){
+  var dt=e.target&&e.target.closest?e.target.closest('#drawer-toggle,#drawer-close'):null;
+  if(dt){var dr=document.getElementById('drawer'),tg=document.getElementById('drawer-toggle');if(dr){var open=dr.hidden;dr.hidden=!open;if(tg)tg.setAttribute('aria-expanded',open?'true':'false')}return}
+  var b=e.target&&e.target.closest?e.target.closest('#batch'):null;if(!b||b.disabled)return;
   var ids=(DATA.ui&&DATA.ui.batchIds)||DATA.batchIds||[];if(!ids.length){notice('当前没有可批量修改的 A 类条目');return}
   post('/api/batch_adopt',{action:'batch_adopt',batchId:'ui-'+Date.now(),commentIds:ids,source:'ui',actor:'editor'})});
 document.addEventListener('keydown',function(e){var k=e.key;

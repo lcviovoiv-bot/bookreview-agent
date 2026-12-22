@@ -156,11 +156,31 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number, batchCoun
   const book = c.location?.book
   const chapter = state.bm.chapters.find(ch => ch.chapterId === book?.chapterId)
   const pos = `${chapter ? chapter.title : book?.chapterId ?? '未知章'} · ${book?.blockId ?? ''}`
-  const issue = c.summary
-  const why = [c.bodyMarkdown ?? '', `依据：${basisText(c)}`, ...(c.evidence ?? []).map(e => `证据：${e.claim} ← ${e.support}`)].filter(Boolean).join('\n')
+  const issue = (c.summary ?? '').trim()
+  const basisStr = basisText(c)
+  // 去重：剥离 bodyMarkdown 开头与 summary 完全相同的首段，跳过与 summary/依据 完全冗余的 evidence
+  let bodyRest = (c.bodyMarkdown ?? '').trim()
+  if (issue && bodyRest === issue) {
+    bodyRest = ''
+  } else if (issue && bodyRest.startsWith(issue)) {
+    bodyRest = bodyRest.slice(issue.length).replace(/^[\s\n：:；;。]+/, '').trim()
+  }
+  const extraEv = (c.evidence ?? []).flatMap((e) => {
+    const cl = (e.claim ?? '').trim()
+    const sup = (e.support ?? '').trim()
+    if (!cl && !sup) return []
+    if (cl === issue && (!sup || basisStr.includes(sup))) return []
+    if (cl === issue) return [`证据：${sup}`]
+    return [sup ? `证据：${cl} ← ${sup}` : `证据：${cl}`]
+  })
+  const why = [bodyRest, basisStr ? `依据：${basisStr}` : '', ...extraEv].filter(Boolean).join('\n')
   const sug = c.suggestedEdit
-    ? `建议：${c.suggestedEdit.kind} → ${c.suggestedEdit.text}`
-    : c.advice ? `方向：${c.advice}` : '建议：无替换文本'
+    ? (c.suggestedEdit.kind === 'delete'
+        ? '建议：删除此处文本'
+        : c.suggestedEdit.kind === 'insert'
+          ? `建议插入：${c.suggestedEdit.text}`
+          : `建议改为：${c.suggestedEdit.text}`)
+    : c.advice ? `修改方向：${c.advice}` : '建议：无直接替换文本'
   const pending = c.editorState === 'open' || c.editorState === 'stale'
   // M-1：全文修改只在「A 类 + 有替换文本 + 非核心部位 + 非涉政」时出现（batchGroups 判定），
   // 括号里是真实统计出的同规则同 old→new 可批量条目的 N 处，不是字面 N处。
@@ -183,11 +203,11 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number, batchCoun
     // 严重度三重编码（色 + 形状 + 标签），与报告 HTML 同一套 token / CSS
     `<div class="sev-line">${severityBadgeHtml(c.severity, esc(editorLabel(c.severity)))}<span class="state">${esc(editorTriage(c.triage))} · ${esc(categoryLabel(c.category))}</span></div>`,
     `<div class="seg issue">问题：${esc(issue)}</div>`,
-    `<div class="seg why">原因与依据：${esc(why)}</div>`,
+    why ? `<div class="seg why">原因与依据：${esc(why)}</div>` : '',
     diff ? `<div class="seg diff">逐字 Diff：<span class="diff-body">${diff}</span></div>` : '',
-    `<div class="seg sug">${esc(sug)} <span class="state">${esc(editorStateLabel(c.editorState))} · ${esc(editorOrigin(c.origin))}</span>`,
+    `<div class="seg sug">${esc(sug)}`,
     `<div class="seg states" data-dual="1">${stateLine}</div>`,
-    pending ? `<span class="btns">${buttonsHtml(c)}${canBatch ? `<button class="btn btn-all" data-act="batch_same" data-cid="c-${esc(c.commentId)}" data-batchcount="${batchCount}">全文修改 (${batchCount}处)</button>` : ''}</span>` : '',
+    pending ? `<span class="btns">${buttonsHtml(c)}${canBatch ? `<button class="btn btn-all" data-act="batch_same" data-cid="c-${esc(c.commentId)}" data-batchcount="${batchCount}" title="将全书中与本条完全相同的 ${batchCount} 处同类问题一次性批量修改">同类批量·全文修改 (${batchCount}处)</button>` : ''}</span>` : '',
     `</div></div>`,
   ].join('')
 }
@@ -226,33 +246,31 @@ function homeHtml(history: readonly { bookId: string; title: string; resumable: 
   return [
     '<div class="up">',
     '<div class="up-title">书稿与格式规范上传</div>',
-    '<div class="up-hint">支持 .docx / .pdf / .epub / .md / .txt / .tex，单文件 ≤ 32 MB。审阅在本机跑，不上传到任何外部服务。</div>',
+    '<div class="up-hint">支持 .docx / .pdf / .epub / .md / .txt / .tex。审校在本机运行，不上传到任何外部服务。</div>',
     '<div class="up-row"><label class="up-file"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"> 选择书稿</label><span id="up-name" class="small">未选择文件</span></div>',
     '<div class="up-row">',
-    '<label>臂<select id="up-arm"><option value="B">B 全量（4 路审读 + 辩论 + 9 通道 + 章级归并）</option><option value="A+">A+ 只长尾（PROOF，0 机械层）</option><option value="A">A 只机械层 + K 包（0 次 LLM 调用）</option></select></label>',
-    '<label>精度<select id="up-precision"><option value="accurate">accurate（默认）</option><option value="recall">recall（更全，易多报）</option></select></label>',
-    '<label>评审日<select id="up-asof"><option value="">今天</option><option value="2026-01-20">2026-01-20（评测夹具口径）</option></select></label>',
+    '<label>审校深度<select id="up-arm"><option value="B">全量深度审校（全书通读 + 逻辑事实核查 + 编校精校）</option><option value="A+">常规编校精校（字词句病 + 标点规范 + 词库核对）</option><option value="A">快速基础校对（离线规则 + 权威词库，零模型耗时）</option></select></label>',
+    '<label>检出倾向<select id="up-precision"><option value="accurate">精准模式（默认，少误报）</option><option value="recall">全面模式（宁可多提示，减少漏检）</option></select></label>',
+    '<label>核查基准日<select id="up-asof"><option value="">当天（默认）</option><option value="2026-01-20">2026-01-20（历史基准日）</option></select></label>',
     '</div>',
     '<div class="up-row">',
-    '<label>端点<input type="text" id="up-baseurl" placeholder="缺省读 BOOKREVIEW_BASE_URL" size="28"></label>',
-    '<label>模型<input type="text" id="up-model" placeholder="缺省读 BOOKREVIEW_MODEL" size="16"></label>',
+    '<label>模型服务地址<input type="text" id="up-baseurl" placeholder="默认使用系统配置" size="28"></label>',
+    '<label>模型名称<input type="text" id="up-model" placeholder="默认使用系统模型" size="16"></label>',
     '</div>',
     '<div id="q0" class="q0" hidden></div>',
-    '<div class="up-row"><button id="up-go" disabled>上传并开始审阅</button><span id="up-msg" class="small"></span></div>',
+    '<div class="up-row"><button id="up-go" disabled>上传并开始审校</button><span id="up-msg" class="small"></span></div>',
     '<div id="up-prog" class="up-prog" hidden><div class="up-bar"><div id="up-fill"></div></div><div id="up-phase" class="small"></div></div>',
-    '<div class="up-sub">格式修改规范（可选）</div>',
-    '<div class="up-hint">上传本社 / 本丛书的体例规范（.md / .txt / .docx / .json），自动编译为与审校同源的格式规则。</div>',
-    '<div class="up-row"><label class="up-file"><input type="file" id="sp-file" accept=".md,.txt,.docx,.json"> 选择规范文件</label><span id="sp-name" class="small">未选择文件</span><button id="sp-go" disabled>上传并编译</button></div>',
+    '<div class="up-sub">体例与格式规范（可选）</div>',
+    '<div class="up-hint">上传本社或本丛书的体例规范（.md / .txt / .docx / .json），自动转化为与审校同源的格式核查规则。</div>',
+    '<div class="up-row"><label class="up-file"><input type="file" id="sp-file" accept=".md,.txt,.docx,.json"> 选择规范文件</label><span id="sp-name" class="small">未选择文件</span><button id="sp-go" disabled>上传并解析</button></div>',
     '<div id="sp-msg" class="small"></div>',
-    '<div class="up-sub">对文稿的额外修改建议（userPrompt）</div>',
-    `<div class="up-hint">最多 ${USER_PROMPT_MAX_CHARS} 字；作为一等配置注入审读与格式管线，并记入 runtime.json。</div>`,
+    '<div class="up-sub">审校重点与额外要求</div>',
+    `<div class="up-hint">最多 ${USER_PROMPT_MAX_CHARS} 字；可勾选常用关注项或补充特殊体例要求，审校全程遵循。</div>`,
     `<div class="up-row up-tags">${tags}</div>`,
     `<textarea id="up-userprompt" maxlength="${USER_PROMPT_MAX_CHARS}" rows="4" placeholder="例：请重点核查第三章的表格合计是否与正文数字一致。"></textarea>`,
     '<div class="up-row"><span id="up-count" class="small">0 / ' + USER_PROMPT_MAX_CHARS + '</span><button id="up-prompt-save">保存补充指令</button><span id="up-prompt-msg" class="small"></span></div>',
     '<div class="up-sub">本机历史书稿</div>',
     `<div id="hist">${rows}</div>`,
-    '<div class="up-note small">API Key 只从服务端环境变量 <code>BOOKREVIEW_API_KEY</code> 读取，不在浏览器里输入。',
-    'B 类条目仍须逐条确认；未确认不会被 <code>fix</code> 执行。格式调整必须在改稿（fix）之后。</div>',
     '</div>',
   ].join('')
 }
@@ -266,7 +284,7 @@ function formatTabHtml(state: ViewerState): string {
   if (!fmt || fmt.request == null) return `<div class="empty">未提供格式需求单，本页不做任何修改</div>`
   const plan = fmt.plan as Record<string, unknown> | null | undefined
   const raw = plan && (Array.isArray(plan) ? (plan as unknown[]) : (plan.items ?? plan.hits ?? plan.entries ?? plan.changes)) as unknown[] | undefined
-  if (!plan || !Array.isArray(raw)) return `<div class="empty">已提供格式需求单，尚无影响清单（plan），本页不做任何修改</div>`
+  if (!plan || !Array.isArray(raw)) return `<div class="empty">已上传体例规范，尚未生成待调整清单</div>`
   const groups = new Map<string, { n: number; ids: string[] }>()
   for (const it of raw as Record<string, unknown>[]) {
     const rid = String(it?.ruleId ?? it?.rule ?? '未分组')
@@ -287,8 +305,8 @@ function formatTabHtml(state: ViewerState): string {
       : all.every(id => decided.get(id) === 'skip') && all.length > 0 ? 'skip' : ''
     return `<div class="fgroup" data-rule="${esc(rid)}" data-fmtid="${esc(first)}" data-fmtids="${esc(all.join(','))}" data-reqid="${esc(reqId)}">` +
       `<span class="fname">${esc(rid)}</span><span class="fcount">命中 ${g.n}</span>` +
-      `<label><input type="checkbox" data-decision="apply"${cur === 'apply' ? ' checked' : ''}> apply</label>` +
-      `<label><input type="checkbox" data-decision="skip"${cur === 'skip' ? ' checked' : ''}> skip</label></div>`
+      `<label><input type="checkbox" data-decision="apply"${cur === 'apply' ? ' checked' : ''}> 执行修改</label>` +
+      `<label><input type="checkbox" data-decision="skip"${cur === 'skip' ? ' checked' : ''}> 跳过</label></div>`
   }).join('')
   return `<div class="fmt">${rows}</div>`
 }
@@ -327,7 +345,7 @@ export function pdfSection(state: ViewerState): { html: string; enabled: boolean
   const sidecar = state.pdfBbox
   const loaded = state.loaded !== false
   if (!loaded) return { html: '<div class="pdfempty">尚未载入审阅结果</div>', enabled: false, boxes: 0 }
-  if (!sidecar) return { html: '<div class="pdfempty">本稿未生成 PDF 坐标表（review.pdf-bbox.json）；请用 <code>bookreview review</code> 重跑或在命令行补生成。</div>', enabled: false, boxes: 0 }
+  if (!sidecar) return { html: '<div class="pdfempty">当前书稿暂无原版 PDF 校样视图，请使用纯文本流审校。</div>', enabled: false, boxes: 0 }
   const all = state.effective?.comments ?? []
   const pageCount = Math.max(1, sidecar.pages?.length ? sidecar.pages.length : 1)
   const boxes: PdfOverlayBox[] = []
@@ -511,14 +529,18 @@ export function renderWorkspaceHtml(state: ViewerState): string {
   const red = redlineSummary(state)
   const cover = coverageStatement(state)
   const errRate = computeErrorRate({ comments: all, totalChars: cover.chars })
-  const topbar = loaded ? [
-    '<div class="topbar">',
-    `<span class="tb tb-red" id="tb-redline">${esc(statsTxt.redline)}</span>`,
+  // 左侧可折叠概览与章节目录栏（含红线 / CY/T 266 差错率 / 全书覆盖 / 待核 + 章节目录）
+  const drawer = loaded ? [
+    '<aside id="drawer" class="drawer" aria-label="概览与章节目录">',
+    '<div class="drawer-head"><span>概览与目录</span><button id="drawer-close" class="btn-drawer" title="收起侧栏">收起</button></div>',
+    '<div class="drawer-sec"><div class="drawer-label">审校概览</div><div class="topbar">',
+    `<span class="tb ${statsTxt.redline.includes('未触发') ? 'tb-ok' : 'tb-red'}" id="tb-redline">${esc(statsTxt.redline)}</span>`,
     `<span class="tb tb-rate" id="tb-errorrate">${esc(statsTxt.errorrate)}</span>`,
     `<span class="tb tb-cov" id="tb-coverage">全书覆盖：${cover.chapters} 章 / ${cover.blocks} 块 / ${cover.chars} 字 · 100% 全文呈现</span>`,
     `<span class="tb tb-risk" id="tb-risk">${esc(statsTxt.risk)}</span>`,
-    '</div>',
-    `<nav class="chnav-bar" aria-label="章节目录">${chapterNav}</nav>`,
+    '</div></div>',
+    `<div class="drawer-sec"><div class="drawer-label">章节目录</div><nav class="chnav-bar" aria-label="章节目录">${chapterNav}</nav></div>`,
+    '</aside>',
   ].join('') : ''
   // v2.0 R2-03：PDF 坐标叠加层（仅在 state.pdfBbox 存在且载入时输出视图切换 + 页视图）
   const pdfSec = pdfSection(state)
@@ -528,29 +550,30 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(state.bookTitle)} · bookreview 编辑工作台</title>
+<title>${loaded ? `${esc(state.bookTitle)} · BookReview 编辑工作台` : 'BookReview'}</title>
 <style>${STYLE}${PDF_OVERLAY_CSS}</style>
 </head>
-<body>
+<body${loaded ? '' : ' class="home-mode"'}>
 <header>
-${topbar}
-<span class="title">${loaded ? `《${esc(state.bookTitle)}》` : 'bookreview · 书稿与格式规范上传'}</span>
-<span class="counts" id="counts">${loaded ? esc(statsTxt.counts) : '尚未载入审阅结果'}</span>
-<span class="filters"${loaded ? '' : ' hidden'}>${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>
-<span class="tabs"><button data-tab="review"${loaded ? ' class="on"' : ''}>审校</button><button data-tab="format">格式调整</button><button data-tab="new"${loaded ? '' : ' class="on"'}>首页上传 · 新建审阅</button></span>
-<button id="batch"${loaded ? '' : ' disabled'}>${esc(ui.batchButtonText)}</button>
-<span class="note">${loaded
-    ? `B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code>${unlocatable > 0 ? ` · <b>未定位 ${unlocatable} 条</b>（偏移不合法，右栏可见但无法标黄）` : ''}`
-    : '上传书稿并发起审阅后，这里会显示审校双栏'}</span>
+${loaded ? [
+  `<button id="drawer-toggle" class="btn-drawer" aria-expanded="true" title="展开/收起左侧概览与目录">☰ 概览与目录</button>`,
+  `<span class="title">《${esc(state.bookTitle)}》</span>`,
+  `<span class="counts" id="counts">${esc(statsTxt.counts)}</span>`,
+  `<span class="filters">${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>`,
+  `<span class="tabs"><button data-tab="review" class="on">审校</button><button data-tab="format">格式调整</button></span>`,
+].join('\n') : '<span class="title">BookReview</span>'}
 </header>
+<div class="ws-body">
+${drawer}
 <main>
-<section id="left" aria-label="原稿"><div id="pdfview"${pdfSec.enabled ? '' : ' hidden'}>${pdfHtml}</div><div id="textview"${pdfSec.enabled ? ' hidden' : ''}>${left}</div></section>
+<section id="left" aria-label="原稿"${loaded ? '' : ' hidden'}><div id="pdfview"${pdfSec.enabled ? '' : ' hidden'}>${pdfHtml}</div><div id="textview"${pdfSec.enabled ? ' hidden' : ''}>${left}</div></section>
 <section id="right" aria-label="问题">
 <div id="tab-review"${loaded ? '' : ' hidden'}>${cards}</div>
 <div id="tab-format" hidden>${formatTabHtml(state)}</div>
 <div id="tab-new"${loaded ? ' hidden' : ''}>${homeHtml(state.history ?? [])}</div>
 </section>
 </main>
+</div>
 <div id="notice"></div>
 <script id="cua-data" type="application/json">${json}</script>
 <script>${SCRIPT}</script>

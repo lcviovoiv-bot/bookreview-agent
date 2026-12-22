@@ -49,8 +49,8 @@ export const USER_PROMPT_TAGS: readonly { id: string; label: string; text: strin
   { id: 'gbt7714', label: '严查 GB/T 7714', text: '请严格按 GB/T 7714 核查参考文献题录的著录格式与正文引用配对。' },
 ]
 
-/** 单个上传文件的字节上限（解码后）。30 万字 docx 压缩后约 200 KB，32 MB 留足余量。 */
-export const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+/** 单个上传文件的字节上限（解码后）；0 表示不限制单文件大小。 */
+export const MAX_UPLOAD_BYTES = 0
 
 export interface SavedUpload {
   /** 落盘绝对路径 */
@@ -109,7 +109,7 @@ export function saveUploadWithExts(
   }
   const buf = Buffer.from(payload, 'base64')
   if (buf.length === 0) throw new BrError('UPLOAD_EMPTY', '文件内容为空（base64 解码后 0 字节）')
-  if (buf.length > MAX_UPLOAD_BYTES) {
+  if (MAX_UPLOAD_BYTES > 0 && buf.length > MAX_UPLOAD_BYTES) {
     throw new BrError('UPLOAD_TOO_LARGE', `文件 ${buf.length} 字节，超过上限 ${MAX_UPLOAD_BYTES} 字节（${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB）`)
   }
 

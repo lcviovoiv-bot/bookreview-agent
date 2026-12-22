@@ -99,12 +99,14 @@ function mkState(commentCount: number, chapters = 12, loaded = true): ViewerStat
 
 test('首页默认首屏：书稿上传栏 + 格式规范上传栏 + userPrompt + 历史书稿 / 断点续跑', () => {
   const html = renderWorkspaceHtml(mkState(3, 2, false))
-  assert.match(html, /data-tab="new"[^>]*class="on"/, '未载入时默认首屏是首页上传')
+  assert.match(html, /<body class="home-mode">/, '未载入时进入极简铺满首页模式')
+  assert.match(html, /<header>\s*<span class="title">BookReview<\/span>\s*<\/header>/, '首页顶栏仅居中保留 BookReview 文字')
+  assert.match(html, /<div id="tab-new">/, '未载入时默认首屏展示首页上传面板')
   assert.match(html, /<div id="tab-review" hidden>/)
   // 书稿主上传栏：六种格式
   for (const ext of UPLOAD_EXTS) assert.ok(html.includes(`accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"`), `上传栏应接受 ${ext}`)
   assert.ok(UPLOAD_EXTS.includes('.tex'), '应支持 .tex')
-  assert.ok(html.includes('32 MB'), '应披露 32MB 上限')
+  assert.ok(!html.includes('32 MB'), '已取消 32MB 单文件大小限制')
   // 格式规范上传栏
   assert.ok(html.includes('id="sp-file"'), '应有格式规范上传控件')
   for (const ext of SPEC_UPLOAD_EXTS) assert.ok(SPEC_UPLOAD_EXTS.includes(ext))

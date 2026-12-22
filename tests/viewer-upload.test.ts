@@ -54,7 +54,8 @@ test('空目录起服务：默认「新建审阅」页签、审校页签隐藏�
   await withServer({}, async (srv, _dir, _post) => {
     const page = await fetch(srv.url).then((r) => r.text())
     assert.ok(page.includes('新建审阅'), '页面应有「新建审阅」页签')
-    assert.match(page, /data-tab="new"[^>]*class="on"/, '默认打开「新建审阅」')
+    assert.match(page, /<body class="home-mode">/, '默认打开极简铺满首页')
+    assert.match(page, /<div id="tab-new">/, '默认展示首页上传面板')
     assert.match(page, /<div id="tab-review" hidden>/, '审校页签默认隐藏（未载入）')
     assert.ok(page.includes('id="up-file"'), '应有文件选择控件')
     assert.equal(page.includes('《》'), false, '不应渲染空书名')

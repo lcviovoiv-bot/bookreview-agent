@@ -152,7 +152,7 @@ test('无 sidecar → 只出提示、无 .pdfbox、默认纯文本流（不破�
   assert.match(html, /<div id="pdfview" hidden>/)
   assert.match(html, /<div id="textview">/)
   assert.equal((html.match(/class="pdfbox /g) ?? []).length, 0)
-  assert.ok(html.includes('本稿未生成 PDF 坐标表'), '应披露 sidecar 缺失')
+  assert.ok(html.includes('暂无原版 PDF 校样视图'), '应披露无原版 PDF 校样视图')
   // 既有标记照常
   assert.ok(html.includes('<mark '))
   // 未载入时也一样

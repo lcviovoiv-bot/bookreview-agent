@@ -62,8 +62,8 @@ export interface ViewerServerOptions {
 export interface ViewerServer { url: string; port: number; close(): Promise<void> }
 
 const MAX_BODY = 1024 * 1024
-/** 上传体是 base64（膨胀 4/3）：上限 = MAX_UPLOAD_BYTES × 4/3 + 余量。 */
-const MAX_UPLOAD_BODY = Math.ceil(MAX_UPLOAD_BYTES * 4 / 3) + 64 * 1024
+/** 上传体上限（MAX_UPLOAD_BYTES <= 0 时不限制单文件大小）。 */
+const MAX_UPLOAD_BODY = MAX_UPLOAD_BYTES > 0 ? Math.ceil(MAX_UPLOAD_BYTES * 4 / 3) + 64 * 1024 : Number.MAX_SAFE_INTEGER
 
 interface FormatState { request?: unknown; plan?: unknown; decisions: unknown[] }
 
