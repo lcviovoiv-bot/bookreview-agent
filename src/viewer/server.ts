@@ -454,6 +454,14 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       }
     } catch { /* 格式规范复制失败不阻断审阅发起 */ }
 
+    const enableStemOcr = body.enableStemOcr !== false
+    const enableCompliance = body.enableCompliance !== false
+    const optNotes: string[] = []
+    if (enableStemOcr) optNotes.push('启用公式解析与 OCR 变量量纲一致性核查')
+    if (enableCompliance) optNotes.push('启用版权页/ISBN/CIP 及地图审图号合规核查')
+    const baseUserPrompt = workspaceUserPrompt().text
+    const mergedUserPrompt = [baseUserPrompt, optNotes.length > 0 ? `【首页勾选专项】${optNotes.join('；')}` : ''].filter(Boolean).join('\n')
+
     const job = jobs.start({
       docPath, fileName, outDir, bookId,
       arm: arm as 'A' | 'A+' | 'B', precision: precision as 'accurate' | 'recall', asOf,
@@ -461,10 +469,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       ...(llmApiKey ? { apiKey: llmApiKey } : {}),
       packsDir,
       total,
-      // B-7：把首页 userPrompt（runtime.json 里的编辑补充指令）透传给 runReview（S4/S6 提示词注入）
-      ...(workspaceUserPrompt().text ? { userPrompt: workspaceUserPrompt().text } : {}),
+      // B-7：把首页 userPrompt（runtime.json 里的编辑补充指令 + 专项开关）透传给 runReview（S4/S6 提示词注入）
+      ...(mergedUserPrompt ? { userPrompt: mergedUserPrompt } : {}),
     })
-    sendJson(res, 202, { ok: true, job, userPrompt: workspaceUserPrompt().text })
+    sendJson(res, 202, { ok: true, job, userPrompt: mergedUserPrompt, options: { enableStemOcr, enableCompliance } })
   }
 
   /** 轮询作业状态；`done` 时顺带把服务端切到新书的产物目录（前端刷新即进工作台）。 */

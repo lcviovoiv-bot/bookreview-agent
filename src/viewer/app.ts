@@ -91,7 +91,11 @@ export const VIEWER_STYLE = `${DESIGN_TOKENS_CSS}${BASE_CSS}${SEVERITY_CSS}
  .up-panel-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
  .up-sub-inline{font-size:var(--fs-14);font-weight:var(--fw-medium);color:var(--ink)}
  .up-spec-drop{border:1px dashed var(--border-strong);border-radius:var(--r-md);background:var(--paper);padding:var(--sp-3);text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+ .up-spec-drop.dragover{background:var(--accent-container);border-color:var(--accent)}
  .up-spec-title{font-size:var(--fs-13);font-weight:var(--fw-medium);color:var(--ink)}
+ .up-checks{display:flex;align-items:center;gap:var(--sp-4);flex-wrap:wrap;padding-top:4px}
+ .up-check{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-12);color:var(--ink);cursor:pointer;user-select:none}
+ .up-check input{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
  .up-row{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}
  .up-row label{display:flex;gap:var(--sp-1);align-items:center;font-size:var(--fs-12)}
  .up-row input[type=text]{font:inherit;padding:5px var(--sp-2);border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper);color:var(--ink)}
@@ -444,6 +448,14 @@ function structural(){notice('结构级修改请用 Word');return false}
   function say(t,isErr){msg.textContent=t;msg.className=isErr?'small up-err':'small'}
   fi.addEventListener('change',function(){var f=fi.files&&fi.files[0];if(!f){nm.textContent='未选择文件';go.disabled=true;return}
     nm.textContent=f.name+'（'+Math.round(f.size/1024)+' KB）';go.disabled=false;say('')});
+  /* 拖拽上传支持（书稿与格式规范） */
+  function bindDrop(zoneId,inputEl){var z=document.getElementById(zoneId);if(!z||!inputEl)return;
+    ['dragenter','dragover'].forEach(function(ev){z.addEventListener(ev,function(e){e.preventDefault();z.classList.add('dragover')})});
+    ['dragleave','drop'].forEach(function(ev){z.addEventListener(ev,function(e){e.preventDefault();z.classList.remove('dragover')})});
+    z.addEventListener('drop',function(e){var fs=e.dataTransfer&&e.dataTransfer.files;if(!fs||!fs.length)return;
+      try{var dt=new DataTransfer();dt.items.add(fs[0]);inputEl.files=dt.files;inputEl.dispatchEvent(new Event('change'))}catch(_){}});
+  }
+  bindDrop('up-drop',fi);bindDrop('sp-drop',document.getElementById('sp-file'));
   function b64(f){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1]||'')};r.onerror=function(){rej(new Error('读取文件失败'))};r.readAsDataURL(f)})}
   function jpost(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));return j})})}
   go.addEventListener('click',function(){
@@ -465,7 +477,9 @@ function structural(){notice('结构级修改请用 Word');return false}
         precision:document.getElementById('up-precision').value,
         asOf:document.getElementById('up-asof').value,
         baseUrl:document.getElementById('up-baseurl').value,
-        model:document.getElementById('up-model').value});
+        model:document.getElementById('up-model').value,
+        enableStemOcr:!!(document.getElementById('opt-stem-ocr')&&document.getElementById('opt-stem-ocr').checked),
+        enableCompliance:!!(document.getElementById('opt-compliance')&&document.getElementById('opt-compliance').checked)});
     }).then(function(r){
       prog.hidden=false;say('');
       var job=r.job,total=job.total||0;
