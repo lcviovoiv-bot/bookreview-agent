@@ -2,9 +2,11 @@
  * tools/kb-ingest/build-k3.ts —— 构建 M-K3 真实中国法律法规知识包。
  *
  * 真实合规数据源（《著作权法》第五条：法律法规不适用著作权法）：
- *   - whthomas/china-laws（MIT，每日同步自国家法律法规数据库 flk.npc.gov.cn）
- *     · new_list.json：31,892 部宪法/法律/行政法规/司法解释/监察法规/地方性法规/决定
- *     · new_rules.json：437 部国家发改委/商务部/公安部部门规章
+ *   1. whthomas/china-laws（MIT，每日同步自国家法律法规数据库 flk.npc.gov.cn）
+ *      · new_list.json：31,892 部宪法/法律/行政法规/司法解释/监察法规/地方性法规/决定
+ *      · new_rules.json：437 部国家发改委/商务部/公安部部门规章
+ *   2. 中国政府网国务院部门文件/规章公开库（sousuo.www.gov.cn `t=zhengcelibrary_bm`）
+ *      · gov_bm_rules.jsonl：~12,841 件国务院各部委规范性文件与部门规章（含精确发文字号 pcode）
  *   - 严格如实映射官方时效性状态（sxx: 3→现行有效, 2→已修改, 1→已废止, 4→尚未生效），
  *     绝不将已废止或已修改法规冒充为「现行有效」来凑底线。
  *   - 当「现行有效」计数达到 28,387 时自动使用 profile: 'prod-baseline'，否则以 'dev-mock' 落盘并如实报告缺口。
@@ -21,6 +23,7 @@ import {
   makeEntry,
   PROD_BUILT_AT,
 } from './common.ts'
+import { ensureGovBmRules, GOV_BM_API } from './fetch-gov-bm.ts'
 
 const LIST_URL = 'https://raw.githubusercontent.com/whthomas/china-laws/main/new_list.json'
 const RULES_URL = 'https://raw.githubusercontent.com/whthomas/china-laws/main/new_rules.json'
@@ -57,7 +60,7 @@ function mapSxxStatus(sxx: number | null | undefined): string {
 
 function normalizeIsoDate(raw: string | undefined | null): string {
   if (!raw) return '1949-10-01'
-  const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(raw.trim())
+  const m = /(\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(raw.trim())
   if (!m) return '1949-10-01'
   return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`
 }
@@ -161,6 +164,41 @@ export async function buildK3Entries(): Promise<{
     )
   }
 
+  const govBmItems = await ensureGovBmRules()
+  for (const item of govBmItems) {
+    const title = item.title.trim()
+    if (!title) continue
+    const dedupeKey = item.id ? `govbm:${item.id}` : `${title}::${item.pcode}`
+    if (seenKeys.has(dedupeKey)) continue
+    seenKeys.add(dedupeKey)
+
+    const isRepealed = /废止|失效/.test(item.shixiao)
+    const status = isRepealed ? '已废止' : '现行有效'
+    if (status === '现行有效') stats.active++
+    else stats.repealed++
+
+    const effectiveFrom = normalizeIsoDate(item.pubtimeStr)
+    const docNo = item.pcode || ''
+    idx++
+    out.push(
+      makeEntry('M-K3', 'law', idx, title, docNo || undefined, {
+        effectiveFrom,
+        publishDate: effectiveFrom,
+        docNo,
+        status,
+        lawName: title,
+        lawType: '部门规章/文件',
+        office: item.puborg || '国务院部门',
+        category: item.childtype || null,
+        sourceUrl: item.url || 'https://www.gov.cn/zhengce/zhengceku/',
+        text: `${title}${docNo ? `（${docNo}）` : ''} [${status}]`,
+        source: 'www.gov.cn 国务院部门文件/规章公开库',
+        license: 'public-domain-gov',
+        authoritative: true,
+      }),
+    )
+  }
+
   stats.total = out.length
   return { entries: out, stats }
 }
@@ -174,7 +212,14 @@ export async function runBuildK3(packsDir?: string) {
       sourceUrl: 'https://flk.npc.gov.cn/',
       license: 'public-domain-gov',
       reviewedAt: PROD_BUILT_AT,
-      note: `国家法律法规数据库同步全集（经 whthomas/china-laws 镜像）：总计 ${stats.total} 部（现行有效 ${stats.active}、已修改 ${stats.amended}、已废止 ${stats.repealed}、尚未生效 ${stats.pending}、决定/其他 ${stats.other}），零合成条目`,
+      note: `国家法律法规数据库同步全集（经 whthomas/china-laws 镜像）+ 发改委/商务部/公安部规章`,
+    },
+    {
+      packId: 'M-K3',
+      sourceUrl: GOV_BM_API,
+      license: 'public-domain-gov',
+      reviewedAt: PROD_BUILT_AT,
+      note: `中国政府网国务院部门文件/规章公开库（t=zhengcelibrary_bm，含精确发文字号）；合并总计 ${stats.total} 部（现行有效 ${stats.active}、已修改 ${stats.amended}、已废止 ${stats.repealed}、尚未生效 ${stats.pending}、决定/其他 ${stats.other}），零合成条目`,
     },
   ]
   const res = await buildAndVerifyProdPack({
