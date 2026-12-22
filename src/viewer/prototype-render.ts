@@ -98,8 +98,15 @@ body{margin:0;padding:0;background:var(--paper-3);color:var(--ink);font-family:v
 .hist-item:hover{border-color:var(--accent);background:var(--accent-soft)}
 .hist-title{font-weight:700;color:var(--ink);font-size:13px}
 .hist-go{color:var(--accent);font-weight:500;font-size:12px}
-/* Tab 2: Strict Two-Pane Workbench */
-.wb-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;align-items:start}
+/* Tab 2: Collapsible TOC Sidebar + Two-Pane Workbench */
+.wb-shell{display:flex;gap:12px;align-items:flex-start}
+.toc-side{flex:0 0 220px;width:220px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;max-height:80vh;overflow-y:auto}
+.toc-list{display:flex;flex-direction:column;gap:4px}
+.toc-item{text-align:left;width:100%;padding:6px 8px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--ink-2);font-size:12px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:6px}
+.toc-item:hover{background:var(--paper-3);border-color:var(--line);color:var(--ink)}
+.toc-item.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.wb-grid{flex:1 1 auto;min-width:0;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;align-items:start}
+@media(max-width:1024px){.wb-shell{flex-direction:column}.toc-side{width:100%;flex:none;max-height:220px}}
 .pane-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:10px}
 .pane-title{font-size:14px;font-weight:700}
 .legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px}
@@ -300,18 +307,31 @@ const PROTO_SCRIPT = `(function(){
     var vis = filteredComments();
     var vc = $('visibleCount'); if(vc) vc.textContent = String(vis.length);
 
-    // Chapter jump bar
-    var jbar = $('chapterJumpBar');
-    if(jbar){
-      clear(jbar);
-      jbar.appendChild(el('span','m-muted','全文目录：'));
-      (bm.chapters || []).forEach(function(ch){
-        var b = el('button','jump-btn', ch.title || ch.chapterId);
+    // Left collapsible Book TOC sidebar
+    var tocList = $('tocList');
+    if(tocList){
+      clear(tocList);
+      var cntByCh = {};
+      allComments.forEach(function(c){
+        var ch = (c.location && (c.location.work || c.location.book) && (c.location.work || c.location.book).chapterId) || '';
+        if(ch) cntByCh[ch] = (cntByCh[ch] || 0) + 1;
+      });
+      var chs = (bm.chapters || []);
+      if(!chs.length){
+        tocList.appendChild(el('div','m-muted','暂无章节目录'));
+      }
+      chs.forEach(function(ch, i){
+        var b = el('button','toc-item' + (i===0 ? ' on' : ''));
+        b.appendChild(el('span','', ch.title || ch.chapterId));
+        var n = cntByCh[ch.chapterId] || 0;
+        if(n > 0) b.appendChild(el('span','pill-outline', String(n)));
         b.addEventListener('click', function(){
+          tocList.querySelectorAll('.toc-item.on').forEach(function(x){ x.classList.remove('on'); });
+          b.classList.add('on');
           var sec = $('sec-' + ch.chapterId);
           if(sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
-        jbar.appendChild(b);
+        tocList.appendChild(b);
       });
     }
 
@@ -638,17 +658,15 @@ const PROTO_SCRIPT = `(function(){
   $('exportMdBtn').addEventListener('click', function(){ window.open('/api/download?file=report.md', '_blank'); });
   $('exportActionsBtn').addEventListener('click', function(){ window.open('/api/download?file=actions.jsonl', '_blank'); });
 
-  // Collapsible left manuscript pane
-  function setLeftCollapsed(collapsed){
-    var lp = $('leftManuscriptPane'), rp = $('rightCardsPane'), showBtn = $('expandLeftBtn');
-    if(!lp || !rp) return;
-    lp.classList.toggle('hidden', collapsed);
-    rp.classList.toggle('col-5', !collapsed);
-    rp.classList.toggle('col-12', collapsed);
+  // Collapsible left Book TOC sidebar
+  function setTocCollapsed(collapsed){
+    var toc = $('tocSidebar'), showBtn = $('expandTocBtn');
+    if(!toc) return;
+    toc.classList.toggle('hidden', collapsed);
     if(showBtn) showBtn.classList.toggle('hidden', !collapsed);
   }
-  $('collapseLeftBtn').addEventListener('click', function(){ setLeftCollapsed(true); });
-  $('expandLeftBtn').addEventListener('click', function(){ setLeftCollapsed(false); });
+  $('collapseTocBtn').addEventListener('click', function(){ setTocCollapsed(true); });
+  $('expandTocBtn').addEventListener('click', function(){ setTocCollapsed(false); });
 
   loadWorkbench(true).then(function(d){
     setTab(d && d.loaded ? 'workbench' : 'home');
@@ -791,32 +809,37 @@ export function renderPrototypeHtml(): string {
     </div>
   </section>
 
-  <!-- TAB 2: 审校结果（严格两栏，左栏原稿可收起/展开） -->
-  <section id="tab-workbench" class="wb-grid hidden">
-    <main id="leftManuscriptPane" class="col-7 panel">
-      <div class="pane-head">
-        <div class="legend">
-          <span class="pane-title">原稿与错误高亮</span>
-          <span class="mark-open">待处理</span>
-          <span class="mark-risk">内容红线</span>
-          <span class="mark-fixed">已修改</span>
-          <span class="mark-skipped">已跳过</span>
-        </div>
-        <button id="collapseLeftBtn" class="btn btn-sm" title="收起左侧原稿">◀ 收起原稿</button>
+  <!-- TAB 2: 审校结果（左侧可收起书稿目录 + 严格两栏原稿与意见） -->
+  <section id="tab-workbench" class="wb-shell hidden">
+    <aside id="tocSidebar" class="toc-side" aria-label="书稿目录">
+      <div class="pane-head" style="margin-bottom:4px;padding-bottom:8px">
+        <span class="pane-title">书稿目录</span>
+        <button id="collapseTocBtn" class="btn btn-sm" title="收起书稿目录">◀ 收起</button>
       </div>
-      <div id="chapterJumpBar" class="jump-bar"></div>
-      <div id="manuscriptTextView" class="ms-scroll"></div>
-    </main>
-    <aside id="rightCardsPane" class="col-5 panel">
-      <div class="pane-head">
-        <div class="legend">
-          <button id="expandLeftBtn" class="btn btn-sm hidden" title="展开左侧原稿">▶ 展开原稿</button>
-          <span class="pane-title">审校意见与处置 (<span id="visibleCount">0</span>)</span>
-        </div>
-        <span class="m-muted" style="font-size:12px">点击左/右任一处双栏自动水平对齐</span>
-      </div>
-      <div id="cardsContainer" class="cards-scroll"></div>
+      <nav id="tocList" class="toc-list"></nav>
     </aside>
+    <div class="wb-grid">
+      <main id="leftManuscriptPane" class="col-7 panel">
+        <div class="pane-head">
+          <div class="legend">
+            <button id="expandTocBtn" class="btn btn-sm hidden" title="展开书稿目录">▶ 书稿目录</button>
+            <span class="pane-title">原稿与错误高亮</span>
+            <span class="mark-open">待处理</span>
+            <span class="mark-risk">内容红线</span>
+            <span class="mark-fixed">已修改</span>
+            <span class="mark-skipped">已跳过</span>
+          </div>
+        </div>
+        <div id="manuscriptTextView" class="ms-scroll"></div>
+      </main>
+      <aside id="rightCardsPane" class="col-5 panel">
+        <div class="pane-head">
+          <span class="pane-title">审校意见与处置 (<span id="visibleCount">0</span>)</span>
+          <span class="m-muted" style="font-size:12px">点击左/右任一处双栏自动水平对齐</span>
+        </div>
+        <div id="cardsContainer" class="cards-scroll"></div>
+      </aside>
+    </div>
   </section>
 
   <!-- TAB 3: 导出与返稿 -->
