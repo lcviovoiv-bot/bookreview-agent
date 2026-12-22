@@ -257,16 +257,17 @@ export function openIndexSqlite(bytes: Uint8Array): DatabaseSync {
  *  unicode61 对 1–2 字中文整词支持的缺陷由 entries.searchText 的 LIKE 字面回退兜底，
  *  这样「安」「北京」这类短查询与「做为」「著作权法」一样走索引，不需要暴力 entries 遍历。 */
 export function ftsMatch(db: DatabaseSync, query: string): string[] {
+  const q = query.trim()
+  if (q.length === 0) return []
+  const ftsQuery = `"${q.replace(/"/g, '""')}"`
   const ids = new Set<string>()
   for (const table of ['entries_fts', 'entries_fts_trigram']) {
-    const rows = db.prepare(`SELECT DISTINCT entryId FROM ${table} WHERE ${table} MATCH ?`).all(query)
+    const rows = db.prepare(`SELECT DISTINCT entryId FROM ${table} WHERE ${table} MATCH ?`).all(ftsQuery)
     for (const r of rows) ids.add(String(r['entryId']))
   }
-  if (query.length > 0) {
-    const escaped = `%${query.replace(/[\\%_]/g, '\\$&')}%`
-    const rows = db.prepare("SELECT entryId FROM entries WHERE searchText LIKE ? ESCAPE '\\'").all(escaped)
-    for (const r of rows) ids.add(String(r['entryId']))
-  }
+  const escaped = `%${q.replace(/[\\%_]/g, '\\$&')}%`
+  const rows = db.prepare("SELECT entryId FROM entries WHERE searchText LIKE ? ESCAPE '\\'").all(escaped)
+  for (const r of rows) ids.add(String(r['entryId']))
   return [...ids].sort()
 }
 

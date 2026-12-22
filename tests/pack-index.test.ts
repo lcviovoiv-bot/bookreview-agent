@@ -203,3 +203,19 @@ test('旧 4 成员包（无 index.sqlite）必须被拒；缺 / 篡改 index.sql
   assert.equal(vResigned.ok, false)
   assert.ok(/index\.sqlite/.test(vResigned.reason ?? ''), vResigned.reason)
 })
+
+test('ftsMatch：含 / - 引号等 FTS5 特殊字符的标准号与空串不抛语法错', () => {
+  const stdEntries: PackEntry[] = [
+    { entryId: 'M-K4:s1', packId: 'M-K4', kind: 'standard', text: 'GB/T 15834—2011', pattern: '标点符号用法', meta: {} },
+    { entryId: 'M-K4:s2', packId: 'M-K4', kind: 'standard', text: 'CY/T 266—2023', pattern: '图书编校质量差错判定和计算方法', meta: {} },
+  ]
+  const db = openIndexSqlite(buildIndexSqlite(stdEntries))
+  try {
+    assert.deepEqual(ftsMatch(db, 'GB/T 15834'), ['M-K4:s1'])
+    assert.deepEqual(ftsMatch(db, 'CY/T 266'), ['M-K4:s2'])
+    assert.deepEqual(ftsMatch(db, '""'), [])
+    assert.deepEqual(ftsMatch(db, '   '), [])
+  } finally {
+    db.close()
+  }
+})

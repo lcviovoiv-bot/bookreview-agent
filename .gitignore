@@ -1,6 +1,8 @@
 node_modules/
 out/
 packs/
+packs-prod/
+data-cache/
 state/
 *.log
 .DS_Store

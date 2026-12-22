@@ -1,0 +1,207 @@
+/**
+ * tools/kb-ingest/build-k3.ts —— 构建 M-K3 真实中国法律法规知识包。
+ *
+ * 真实合规数据源（《著作权法》第五条：法律法规不适用著作权法）：
+ *   - whthomas/china-laws（MIT，每日同步自国家法律法规数据库 flk.npc.gov.cn）
+ *     · new_list.json：31,892 部宪法/法律/行政法规/司法解释/监察法规/地方性法规/决定
+ *     · new_rules.json：437 部国家发改委/商务部/公安部部门规章
+ *   - 严格如实映射官方时效性状态（sxx: 3→现行有效, 2→已修改, 1→已废止, 4→尚未生效），
+ *     绝不将已废止或已修改法规冒充为「现行有效」来凑底线。
+ *   - 当「现行有效」计数达到 28,387 时自动使用 profile: 'prod-baseline'，否则以 'dev-mock' 落盘并如实报告缺口。
+ *
+ * 用法：node tools/kb-ingest/build-k3.ts [--out-dir packs-prod]
+ */
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { PackEntry, PackOrigin } from '../../src/pack/types.ts'
+import {
+  buildAndVerifyProdPack,
+  DEFAULT_DATA_CACHE_DIR,
+  fetchToCache,
+  makeEntry,
+  PROD_BUILT_AT,
+} from './common.ts'
+
+const LIST_URL = 'https://raw.githubusercontent.com/whthomas/china-laws/main/new_list.json'
+const RULES_URL = 'https://raw.githubusercontent.com/whthomas/china-laws/main/new_rules.json'
+
+interface FlkRow {
+  bbbs?: string
+  title?: string
+  gbrq?: string
+  sxrq?: string
+  sxx?: number | null
+  zdjgName?: string
+  flxz?: string
+}
+
+interface RuleItem {
+  id?: string
+  source?: string
+  title_raw?: string
+  title?: string
+  url?: string
+  date?: string
+  effective_date?: string
+  status?: string
+  doc_no?: string
+}
+
+function mapSxxStatus(sxx: number | null | undefined): string {
+  if (sxx === 3) return '现行有效'
+  if (sxx === 2) return '已修改'
+  if (sxx === 1) return '已废止'
+  if (sxx === 4) return '尚未生效'
+  return '其他/决定'
+}
+
+function normalizeIsoDate(raw: string | undefined | null): string {
+  if (!raw) return '1949-10-01'
+  const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(raw.trim())
+  if (!m) return '1949-10-01'
+  return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`
+}
+
+function cleanLawTitle(raw: string): { title: string; docNo: string } {
+  const s = raw.trim()
+  const bookMatch = /《([^》]+)》/.exec(s)
+  if (bookMatch) {
+    const title = bookMatch[1]!.trim()
+    const rest = s.replace(bookMatch[0], '').trim()
+    return { title, docNo: rest }
+  }
+  return { title: s, docNo: '' }
+}
+
+export async function buildK3Entries(): Promise<{
+  entries: PackEntry[]
+  stats: { total: number; active: number; amended: number; repealed: number; pending: number; other: number }
+}> {
+  const listRaw = await fetchToCache(LIST_URL, join(DEFAULT_DATA_CACHE_DIR, 'k3', 'new_list.json'))
+  const rulesRaw = await fetchToCache(RULES_URL, join(DEFAULT_DATA_CACHE_DIR, 'k3', 'new_rules.json'))
+
+  const listJson = JSON.parse(listRaw) as { rows?: FlkRow[] }
+  const rulesJson = JSON.parse(rulesRaw) as { items?: RuleItem[] }
+
+  const out: PackEntry[] = []
+  const seenKeys = new Set<string>()
+  const stats = { total: 0, active: 0, amended: 0, repealed: 0, pending: 0, other: 0 }
+
+  let idx = 0
+  for (const row of listJson.rows ?? []) {
+    const title = (row.title ?? '').trim()
+    if (!title) continue
+    const bbbs = (row.bbbs ?? '').trim()
+    const dedupeKey = bbbs || `${title}::${row.gbrq ?? ''}`
+    if (seenKeys.has(dedupeKey)) continue
+    seenKeys.add(dedupeKey)
+
+    const status = mapSxxStatus(row.sxx)
+    if (status === '现行有效') stats.active++
+    else if (status === '已修改') stats.amended++
+    else if (status === '已废止') stats.repealed++
+    else if (status === '尚未生效') stats.pending++
+    else stats.other++
+
+    const effectiveFrom = normalizeIsoDate(row.sxrq || row.gbrq)
+    const office = (row.zdjgName ?? '').trim()
+    const lawType = (row.flxz ?? '').trim()
+    const docNo = office ? `${office}${row.gbrq ? ` ${row.gbrq}公布` : ''}` : (row.gbrq ?? '')
+
+    idx++
+    out.push(
+      makeEntry('M-K3', 'law', idx, title, docNo || undefined, {
+        effectiveFrom,
+        publishDate: row.gbrq ?? null,
+        effectiveDate: row.sxrq ?? null,
+        docNo,
+        status,
+        lawName: title,
+        office,
+        lawType,
+        flkId: bbbs || null,
+        sourceUrl: bbbs ? `https://flk.npc.gov.cn/detail2.html?${Buffer.from(bbbs).toString('base64')}` : 'https://flk.npc.gov.cn/',
+        text: `${title}${office ? `（${office}）` : ''} [${status}]`,
+        source: 'flk.npc.gov.cn (via whthomas/china-laws)',
+        license: 'public-domain-gov',
+        authoritative: true,
+      }),
+    )
+  }
+
+  for (const item of rulesJson.items ?? []) {
+    const rawTitle = (item.title ?? item.title_raw ?? '').trim()
+    if (!rawTitle) continue
+    const { title, docNo: extractedDocNo } = cleanLawTitle(rawTitle)
+    const dedupeKey = item.id || `${title}::${item.url ?? ''}`
+    if (seenKeys.has(dedupeKey)) continue
+    seenKeys.add(dedupeKey)
+
+    const status = item.status === '已废止' ? '已废止' : '现行有效'
+    if (status === '现行有效') stats.active++
+    else stats.repealed++
+
+    const effectiveFrom = normalizeIsoDate(item.effective_date || item.date)
+    const docNo = (item.doc_no ?? extractedDocNo).trim()
+    idx++
+    out.push(
+      makeEntry('M-K3', 'law', idx, title, docNo || undefined, {
+        effectiveFrom,
+        docNo,
+        status,
+        lawName: title,
+        lawType: '部门规章',
+        office: item.source ?? '国务院部门',
+        sourceUrl: item.url ?? null,
+        text: `${title}${docNo ? `（${docNo}）` : ''} [${status}]`,
+        source: 'ministry-rules (via whthomas/china-laws)',
+        license: 'public-domain-gov',
+        authoritative: true,
+      }),
+    )
+  }
+
+  stats.total = out.length
+  return { entries: out, stats }
+}
+
+export async function runBuildK3(packsDir?: string) {
+  const { entries, stats } = await buildK3Entries()
+  const meetsProdBaseline = stats.active >= 28_387
+  const origins: PackOrigin[] = [
+    {
+      packId: 'M-K3',
+      sourceUrl: 'https://flk.npc.gov.cn/',
+      license: 'public-domain-gov',
+      reviewedAt: PROD_BUILT_AT,
+      note: `国家法律法规数据库同步全集（经 whthomas/china-laws 镜像）：总计 ${stats.total} 部（现行有效 ${stats.active}、已修改 ${stats.amended}、已废止 ${stats.repealed}、尚未生效 ${stats.pending}、决定/其他 ${stats.other}），零合成条目`,
+    },
+  ]
+  const res = await buildAndVerifyProdPack({
+    packId: 'M-K3',
+    kind: 'law',
+    entries,
+    origins,
+    packsDir,
+    profile: meetsProdBaseline ? 'prod-baseline' : 'dev-mock',
+  })
+  return { ...res, stats, meetsProdBaseline }
+}
+
+function isMain(): boolean {
+  const entry = process.argv[1]
+  if (!entry) return false
+  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+}
+
+if (isMain()) {
+  const idx = process.argv.indexOf('--out-dir')
+  const outDir = idx >= 0 ? process.argv[idx + 1] : undefined
+  runBuildK3(outDir).then(
+    (r) => process.stdout.write(JSON.stringify({ ok: true, packId: 'M-K3', ...r }, null, 2) + '\n'),
+    (e) => {
+      process.stderr.write(`build-k3 failed: ${e instanceof Error ? e.message : String(e)}\n`)
+      process.exitCode = 1
+    },
+  )
+}

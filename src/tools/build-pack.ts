@@ -29,6 +29,7 @@ import { isValidVersion } from '../pack/version.ts'
 import { isPlainObject } from '../pack/validate.ts'
 import { MEMBER_ENTRIES, MEMBER_INDEX, MEMBER_MANIFEST, MEMBER_ORIGINS, MEMBER_SIGNATURE, packContentSha256 } from '../pack/verify.ts'
 import { buildIndexSqlite } from '../pack/index-sqlite.ts'
+import { assertPackBaselines, type PackProfile } from '../spec/pack-baselines.spec.ts'
 
 export interface BuildPackOptions {
   /** 输出 .bpkg 路径（相对 cwd 或绝对路径） */
@@ -51,6 +52,8 @@ export interface BuildPackOptions {
   origins?: PackOrigin[] | string
   /** 可选包形态标记 */
   kind?: string
+  /** 可选：包数据档位（'dev-mock' 缺省；'prod-baseline' 强制校验首版底线，不达标拒打包） */
+  profile?: PackProfile
   /** 审签（M-K2N 必填 4 件套；见文件头） */
   signedOffBy?: string
   countersignedBy?: string
@@ -209,7 +212,14 @@ export async function buildPack(inputDir: string, opts: BuildPackOptions): Promi
     sha,
   }
   if (opts.kind !== undefined) manifest.kind = opts.kind
+  if (opts.profile !== undefined) manifest.profile = opts.profile
   manifest.keyId = opts.keyId
+  if (opts.profile !== undefined) {
+    const baseline = assertPackBaselines(manifest, entries)
+    if (!baseline.ok) {
+      throw new BrError('PACK_BUILD', `pack baseline gate failed (${opts.packId}/${opts.profile}): ${baseline.gaps.join('; ')}`)
+    }
+  }
   if (opts.signedOffBy !== undefined) manifest.signedOffBy = opts.signedOffBy
   if (opts.countersignedBy !== undefined) manifest.countersignedBy = opts.countersignedBy
   if (opts.signedOffAt !== undefined) manifest.signedOffAt = opts.signedOffAt
