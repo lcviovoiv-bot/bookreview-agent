@@ -28,12 +28,13 @@ import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
+import { batchGroups, lastUndoTarget, uiSnapshot, viewerStats } from './state.ts'
+import { renderPrototypeHtml } from './prototype-render.ts'
 import {
   MAX_UPLOAD_BYTES, ReviewJobRunner, SPEC_UPLOAD_EXTS, UPLOAD_EXTS,
   compileSpecToFormatRequest, expectedCheckpoints, listHistory, normalizeUserPrompt,
   q0Summary, saveSpecUpload, saveUpload, userPromptSection,
 } from './upload.ts'
-import { lastUndoTarget, uiSnapshot } from './state.ts'
 import { readRuntime, writeRuntime } from '../config/runtime.ts'
 import type { RuntimeInfo } from '../config/runtime.ts'
 import { ensureWorkflowState, loadWorkflowState, saveWorkflowState, advanceStage, registerDelivery, describeWorkflow } from '../store/workflow.ts'
@@ -58,6 +59,8 @@ export interface ViewerServerOptions {
   model?: string
   apiKey?: string
   packsDir?: string
+  /** UI 渲染模式：'prototype'（原型版三页签两栏工作台）或 'classic'（默认兼容既有单测） */
+  ui?: 'prototype' | 'classic'
 }
 export interface ViewerServer { url: string; port: number; close(): Promise<void> }
 
@@ -792,7 +795,50 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       const method = (req.method ?? 'GET').toUpperCase()
       try {
         if (method === 'GET') {
-          if (path === '/') { send(res, 200, 'text/html; charset=utf-8', renderWorkspaceHtml(viewerState())); return }
+          if (path === '/') {
+            const html = opts.ui === 'prototype' ? renderPrototypeHtml() : renderWorkspaceHtml(viewerState())
+            send(res, 200, 'text/html; charset=utf-8', html)
+            return
+          }
+          if (path === '/api/workbench') {
+            const vs = viewerState()
+            const comments = loaded ? (state.effective.comments ?? []) : []
+            const bMap: Record<string, { count: number; commentIds: string[] }> = {}
+            if (loaded) {
+              for (const g of batchGroups(comments, vs.coreBlockIds).values()) {
+                for (const cid of g.commentIds) bMap[cid] = { count: g.count, commentIds: g.commentIds }
+              }
+            }
+            const st = loaded ? viewerStats(vs) : null
+            sendJson(res, 200, {
+              loaded,
+              bookTitle: vs.bookTitle,
+              bookId: vs.bookId,
+              bm: loaded ? state.bm : null,
+              effective: loaded ? state.effective : null,
+              actions: loaded ? state.actions : [],
+              lastActionId: loaded ? lastUndoTarget(state.actions ?? []) : null,
+              history: listHistory(workspaceDir),
+              stats: st ? { totalChars: st.chars, errorRate: st.errorRate } : null,
+              batchGroups: bMap,
+            })
+            return
+          }
+          if (path === '/api/download') {
+            const allow: Record<string, string> = {
+              'report.html': 'text/html; charset=utf-8',
+              'report.md': 'text/markdown; charset=utf-8',
+              'actions.jsonl': 'application/x-ndjson; charset=utf-8',
+              'review.json': 'application/json; charset=utf-8',
+            }
+            const name = url.searchParams.get('file') ?? ''
+            const mime = allow[name]
+            if (!mime) { send(res, 400, 'application/json; charset=utf-8', errBody('BAD_FILE', '不支持的下载文件')); return }
+            const target = join(paths.root, name)
+            if (!loaded || !existsSync(target)) { send(res, 404, 'application/json; charset=utf-8', errBody('NOT_FOUND', `文件尚未生成：${name}`)); return }
+            send(res, 200, mime, readFileSync(target, 'utf8'))
+            return
+          }
           if (path === '/api/state') {
             sendJson(res, 200, {
               loaded,

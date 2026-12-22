@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BookReview · 编辑审校工作台（两栏版）</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .mark-open { background: color-mix(in srgb, var(--warning) 28%, transparent); border-bottom: 2px solid var(--warning); cursor: pointer; border-radius: 3px; padding: 1px 3px; }
+    .mark-risk { background: color-mix(in srgb, var(--error) 18%, transparent); border-bottom: 2px dashed var(--error); cursor: pointer; border-radius: 3px; padding: 1px 3px; }
+    .mark-fixed { background: color-mix(in srgb, var(--success) 22%, transparent); border-bottom: 2px solid var(--success); cursor: pointer; border-radius: 3px; padding: 1px 3px; }
+    .mark-skipped { background: color-mix(in srgb, var(--muted-foreground) 14%, transparent); border-bottom: 1px dotted var(--muted-foreground); color: var(--muted-foreground); cursor: pointer; border-radius: 3px; padding: 1px 3px; }
+    .mark-active { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .std-pill { font-size: 12px; padding: 0 4px; margin-left: 3px; border-radius: 3px; border: 1px solid var(--border); color: var(--muted-foreground); background: var(--card); vertical-align: baseline; }
+    .diff-del { background: color-mix(in srgb, var(--error) 22%, transparent); text-decoration: line-through; padding: 0 3px; border-radius: 2px; }
+    .diff-ins { background: color-mix(in srgb, var(--success) 24%, transparent); font-weight: 600; padding: 0 3px; border-radius: 2px; }
+    .sev-shape { display: inline-block; width: 10px; height: 10px; flex-shrink: 0; vertical-align: middle; }
+    .shape-square-ring { background: var(--error); outline: 2px solid var(--error); outline-offset: 1px; }
+    .shape-square { background: var(--error); }
+    .shape-triangle { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 10px solid var(--warning); }
+    .shape-dot { background: var(--primary); border-radius: 999px; }
+    .shape-ring { border: 2px solid var(--muted-foreground); border-radius: 999px; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="app" class="max-w-[1440px] mx-auto p-3 sm:p-4 space-y-3">
+
+    <!-- 顶栏 -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-sm shrink-0">BR</div>
+          <div class="min-w-0 flex flex-wrap items-center gap-2">
+            <h1 class="text-base font-bold truncate">BookReview 编辑审校工作台</h1>
+            <span id="currentBookPill" class="text-xs px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)]">《清代财政制度与近代转型》· 20.0万字</span>
+            <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">离线零外联</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <nav aria-label="主导航" class="flex items-center gap-1.5">
+            <button data-tab="home" class="tab-btn px-3 py-1.5 rounded-lg font-medium border transition-colors">① 首页 · 上传书稿</button>
+            <button data-tab="workbench" class="tab-btn px-3 py-1.5 rounded-lg font-medium border transition-colors">② 审校结果（两栏）</button>
+            <button data-tab="export" class="tab-btn px-3 py-1.5 rounded-lg font-medium border transition-colors">③ 导出与返稿</button>
+          </nav>
+          <button id="undoBtn" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40" title="Ctrl+Z">↩ 撤销 (<span id="actionCount">0</span>)</button>
+          <button id="resetBtn" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)]">重置</button>
+        </div>
+      </div>
+
+      <!-- 审校核心状态条（审校结果/导出页显示） -->
+      <div id="metricsBar" class="hidden flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border)] text-xs">
+        <div class="flex flex-wrap items-center gap-4">
+          <div>内容红线：<span id="contentRedlineVal" class="font-bold"></span></div>
+          <div>CY/T 266 编校差错率：<span id="errorRateVal" class="font-bold font-mono tabular-nums"></span> <span class="text-[var(--muted-foreground)]">(合格线 ≤1.00‱)</span></div>
+          <div>全书覆盖：<span class="font-bold text-[var(--success)]">100%</span> <span class="text-[var(--muted-foreground)]">(含附录/表/注/公式)</span></div>
+          <div>进度：<span id="progressSummary" class="font-mono font-bold"></span></div>
+        </div>
+        <div id="filterPills" class="flex flex-wrap items-center gap-1.5"></div>
+      </div>
+    </header>
+
+    <div id="toast" role="status" aria-live="polite" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-lg text-xs font-medium max-w-md"></div>
+
+    <!-- ================= TAB 1: 首页 · 文件上传栏（默认首屏） ================= -->
+    <section id="tab-home" class="space-y-3">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold">上传书稿，全面严格审查整本书</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">支持 .docx / .pdf / .epub / .md / .txt / .tex（≤32 MB）· 固定最高深度，零截断、全书覆盖</p>
+          </div>
+          <span class="text-xs px-2.5 py-1 rounded-full bg-[var(--secondary)] text-[var(--success)] font-medium">● 离线知识包就绪 (M-K2N: 1天前)</span>
+        </div>
+
+        <div id="dropZone" class="rounded-xl border-2 border-dashed border-[var(--border)] hover:border-[var(--primary)] bg-[var(--background)] p-6 text-center transition-colors cursor-pointer space-y-2.5">
+          <div class="text-2xl">📄</div>
+          <div id="uploadFileName" class="text-sm font-semibold">将书稿文件拖拽到此处，或点击选择本地文件</div>
+          <div id="uploadFileMeta" class="text-xs text-[var(--muted-foreground)]">原稿仅保存在本机，永不上传外网、永不覆盖原稿</div>
+          <div class="flex flex-wrap justify-center gap-2 pt-1">
+            <label class="text-xs px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer hover:opacity-90">
+              选择书稿文件
+              <input id="fileInput" type="file" accept=".docx,.pdf,.epub,.md,.markdown,.txt,.tex" class="hidden" />
+            </label>
+            <button id="loadSampleBtn" type="button" class="text-xs px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] font-medium">载入演示样书（《清代财政制度与近代转型》）</button>
+          </div>
+        </div>
+
+        <!-- 格式修改规范上传栏 + 额外修改建议（类似 DeepReview userPrompt） -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+          <!-- 左：格式修改规范上传栏 -->
+          <div class="lg:col-span-4 p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold">格式修改规范上传栏（可选）</span>
+              <span class="text-[var(--muted-foreground)]">.md / .txt / .docx / .json</span>
+            </div>
+            <div id="specDropZone" class="rounded-lg border border-dashed border-[var(--border)] hover:border-[var(--primary)] bg-[var(--card)] p-3 text-center space-y-1.5 cursor-pointer transition-colors">
+              <div id="specFileName" class="font-medium">拖入社内体例 / 格式修改规范文件</div>
+              <div id="specFileMeta" class="text-[var(--muted-foreground)]">自动编译为同源格式规则（§8C），仅改字符体例不碰版式</div>
+              <div class="flex flex-wrap justify-center gap-1.5 pt-1">
+                <label class="px-2.5 py-1 rounded-md border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer font-medium">
+                  选择规范文件
+                  <input id="specFileInput" type="file" accept=".md,.txt,.docx,.json" class="hidden" />
+                </label>
+                <button id="loadSampleSpecBtn" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] hover:bg-[var(--secondary)]">载入示例体例规范</button>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-3">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked class="accent-[var(--primary)]" /><span>公式解析/OCR</span></label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked class="accent-[var(--primary)]" /><span>版权页/ISBN/地图审图号</span></label>
+            </div>
+          </div>
+
+          <!-- 中：对文稿的额外修改建议（类似 DeepReview userPrompt） -->
+          <div class="lg:col-span-5 p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold">对文稿的额外修改建议（类似 DeepReview 补充指令）</span>
+              <span id="promptCharCount" class="font-mono text-[var(--muted-foreground)]">0 / 2000</span>
+            </div>
+            <textarea id="extraPromptInput" rows="3" maxlength="2000" class="w-full bg-[var(--card)] border border-[var(--border)] rounded-lg p-2" placeholder="输入你希望系统额外重点关注或遵循的审校/修改要求，例如：重点核查第3章与第9章统计口径、古籍原文引号不自动替换、全书译名以社科院标准为准……">重点核查第3章与第9章清代税银统计口径、公式(3-4)变量定义及全书引文配对；古籍引文保留原貌不改引号。</textarea>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" data-chip="重点核查跨章统计数据与表格合计一致性；" class="px-2 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--secondary)]">+ 跨章数据与表格</button>
+              <button type="button" data-chip="全书专名与外文译名保持前后统一；" class="px-2 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--secondary)]">+ 译名与专名统一</button>
+              <button type="button" data-chip="古籍与文献原话引文保留原貌，不做标点自动替换；" class="px-2 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--secondary)]">+ 古籍引文豁免</button>
+              <button type="button" data-chip="严格按 GB/T 7714 核查参考文献著录缺项；" class="px-2 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--secondary)]">+ 严查 GB/T 7714</button>
+            </div>
+          </div>
+
+          <!-- 右：体裁 + Q0 预检 + 启动 -->
+          <div class="lg:col-span-3 flex flex-col justify-between gap-2 p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+            <div class="space-y-2">
+              <label class="block space-y-1">
+                <span class="text-[var(--muted-foreground)] font-medium">书稿体裁预设</span>
+                <select class="w-full bg-[var(--card)] border border-[var(--border)] rounded-lg px-2.5 py-1.5">
+                  <option>学术专著（GB/T 国标）</option>
+                  <option>高校教材（理工标点/公式）</option>
+                  <option>大众社科非虚构</option>
+                  <option>译著</option>
+                </select>
+              </label>
+              <div class="space-y-0.5">
+                <div class="font-semibold">Q0 预检摘要</div>
+                <div class="text-[var(--muted-foreground)]">乱码率 0.00% · 14表 / 86脚注 / 16公式</div>
+                <div class="text-[var(--warning)] font-medium">⚠ 检出地图图注，将自动核查审图号</div>
+              </div>
+            </div>
+            <button id="startReviewBtn" class="w-full py-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-xs hover:opacity-90">开始全书严格审查 →</button>
+          </div>
+        </div>
+
+        <div id="reviewProgressBox" class="hidden p-3 rounded-lg bg-[var(--background)] border border-[var(--primary)] space-y-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span id="progressStageText" class="font-semibold text-[var(--primary)]">正在执行 S0 输入质检...</span>
+            <span id="progressPct" class="font-mono font-bold">0%</span>
+          </div>
+          <div class="w-full h-2 bg-[var(--secondary)] rounded-full overflow-hidden">
+            <div id="progressBar" class="h-full bg-[var(--primary)] transition-all duration-200" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold">本机最近审阅书稿</h3>
+          <span class="text-[var(--muted-foreground)]">点击直接打开两栏审校结果</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <button data-open-book="sample" class="text-left p-3 rounded-lg bg-[var(--background)] border border-[var(--primary)] hover:bg-[var(--secondary)] space-y-1">
+            <div class="font-bold">《清代财政制度与近代转型》</div>
+            <div class="text-[var(--muted-foreground)]">20.0万字 · 12章 · 今日刚完成</div>
+            <div class="text-[var(--error)] font-medium">点击进入两栏审校结果 →</div>
+          </button>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] space-y-1 opacity-75">
+            <div class="font-bold">《现代分子生物学实验指南（第3版）》</div>
+            <div class="text-[var(--muted-foreground)]">28.5万字 · 16章 · 2026-12-19</div>
+            <div class="text-[var(--success)] font-medium">✓ 已全部处理（残余 0.42‱）</div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] space-y-1 opacity-75">
+            <div class="font-bold">《中国近代金融史料汇编》</div>
+            <div class="text-[var(--muted-foreground)]">41.0万字 · 18章 · 2026-12-16</div>
+            <div class="text-[var(--warning)] font-medium">⏸ 进度 68%（支持断点续跑）</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 2: 审校结果页面（严格两栏） ================= -->
+    <section id="tab-workbench" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+      <!-- 左栏（62% -> 7/12）：原稿 + 错误高亮 + 依据标准标注 -->
+      <main class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-sm font-bold">原稿与错误高亮</span>
+            <span class="mark-open">待处理</span>
+            <span class="mark-risk">内容红线</span>
+            <span class="mark-fixed">已修改</span>
+            <span class="mark-skipped">已跳过</span>
+          </div>
+          <div class="flex items-center gap-1 text-xs">
+            <button id="viewModeText" class="px-2.5 py-1 rounded-md border border-[var(--border)] font-medium">原稿文本</button>
+            <button id="viewModePdf" class="px-2.5 py-1 rounded-md border border-[var(--border)] font-medium">原版 PDF 校样</button>
+          </div>
+        </div>
+
+        <!-- 全文章节快捷跳锚条 -->
+        <div id="chapterJumpBar" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-xs pb-1">
+          <span class="text-[var(--muted-foreground)] shrink-0">全文目录：</span>
+          <button data-sec="sec-front" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">版权页/序言</button>
+          <button data-sec="sec-ch1" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">第1章 导论</button>
+          <button data-sec="sec-ch3" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">第3章 财政演变</button>
+          <button data-sec="sec-ch5" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">第5章 新政与疆域</button>
+          <button data-sec="sec-ch9" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">第9章 近代转型与表9-1</button>
+          <button data-sec="sec-back" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">附录与参考文献</button>
+        </div>
+
+        <!-- 富文本全文连续阅读区（独立滚动，展示完整书稿全文） -->
+        <div id="manuscriptTextView" class="space-y-5 text-sm leading-8 max-h-[72vh] overflow-y-auto pr-2"></div>
+
+        <!-- 原版 PDF 校样画布 -->
+        <div id="manuscriptPdfView" class="hidden space-y-2">
+          <div class="text-xs text-[var(--muted-foreground)]">原版 PDF 校样第 47 页（点击高亮框联动右侧卡片）</div>
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-4">
+            <svg viewBox="0 0 600 350" class="w-full h-auto border border-[var(--border)] rounded bg-[var(--card)]">
+              <text x="40" y="30" font-size="12" fill="currentColor" opacity="0.55">第 3 章  清代财政制度演变</text>
+              <text x="530" y="30" font-size="12" fill="currentColor" opacity="0.55">47</text>
+              <line x1="40" y1="38" x2="560" y2="38" stroke="currentColor" opacity="0.2" />
+              <text x="40" y="74" font-size="12" fill="currentColor">在探讨近代教育与财政人才培育时，引用“坚持把立德树人做为根本任务”。</text>
+              <rect data-pdf-jump="E-01" x="348" y="60" width="32" height="18" rx="3" fill="var(--error)" fill-opacity="0.22" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 2" class="cursor-pointer" />
+              <text x="40" y="112" font-size="12" fill="currentColor">光绪十二年（1886 年）海关税银共收约 3,240 万两，改革并非按步就班。</text>
+              <rect data-pdf-jump="E-05" x="234" y="98" width="68" height="18" rx="3" fill="var(--warning)" fill-opacity="0.24" stroke="var(--warning)" stroke-width="1.5" class="cursor-pointer" />
+              <rect data-pdf-jump="E-03" x="380" y="98" width="54" height="18" rx="3" fill="var(--primary)" fill-opacity="0.22" stroke="var(--primary)" stroke-width="1.5" class="cursor-pointer" />
+              <rect x="60" y="152" width="480" height="56" rx="6" fill="var(--secondary)" fill-opacity="0.35" stroke="var(--border)" />
+              <text x="160" y="185" font-size="13" fill="currentColor" font-family="serif">R_t = ∑ (T_i · α_i) / N    (式 3-4)</text>
+              <text x="40" y="232" font-size="12" fill="var(--muted-foreground)">[OMML / 公式 OCR 只读保护区：页边批注提示 α_i 缺少量纲定义]</text>
+              <text x="270" y="325" font-size="12" fill="currentColor" opacity="0.5">— 47 —</text>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 跨章双锚点对照条 -->
+        <div id="splitCompareBox" class="hidden rounded-xl border border-[var(--primary)] bg-[var(--background)] p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[var(--primary)]">⇄ 跨章双锚点原文对照（E-05）</span>
+            <button id="closeSplitBtn" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]">收起 ✕</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <div class="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+              <div class="font-semibold text-[var(--muted-foreground)] mb-1">第 3 章 3.2 节 (c03.s2.b014)</div>
+              <p class="leading-6">光绪十二年（1886 年）海关税银共收约 3,240 万两。</p>
+            </div>
+            <div class="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+              <div class="font-semibold text-[var(--muted-foreground)] mb-1">第 9 章 表 9-1 汇总 (c09.s1.b008)</div>
+              <p class="leading-6">1886 年海关实收合计为 3,420 万两（相差 180 万两）。</p>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- 右栏（38% -> 5/12）：错误原因、修改意见 + 修改 / 全文修改 / 跳过 -->
+      <aside class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-3">
+        <div class="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+          <span class="text-sm font-bold">审校意见与处置 (<span id="visibleCount">0</span>)</span>
+          <span class="text-xs text-[var(--muted-foreground)]">点击左/右任一处双栏自动水平对齐</span>
+        </div>
+        <div id="cardsContainer" class="space-y-3 max-h-[72vh] overflow-y-auto pr-1"></div>
+      </aside>
+    </section>
+
+    <!-- ================= TAB 3: 导出与返稿 ================= -->
+    <section id="tab-export" class="hidden space-y-3">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 text-xs">
+          <h2 class="text-sm font-bold">一键导出交付物</h2>
+          <div id="exportGateHint" class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]"></div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button id="exportDocxBtn" class="px-3 py-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium disabled:opacity-40">导出修订+批注.docx</button>
+            <button id="exportReportBtn" class="px-3 py-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] font-medium">导出全书严审报告</button>
+            <button id="exportAuthorBtn" class="px-3 py-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] font-medium">打包作者退改清单</button>
+          </div>
+        </div>
+        <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2 text-xs">
+          <div class="font-bold">实时操作审计流 (actions.jsonl)</div>
+          <pre id="actionsJsonlView" class="font-mono bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5 overflow-x-auto max-h-40 text-[var(--muted-foreground)]"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 全文修改二次确认弹窗 -->
+    <div id="applyAllModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background: rgba(0,0,0,0.45)">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl max-w-md w-full p-4 space-y-3 text-xs shadow-xl">
+        <div class="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+          <h3 class="text-sm font-bold">确认「全文修改」</h3>
+          <button id="closeApplyAllBtn" class="text-[var(--muted-foreground)]">✕</button>
+        </div>
+        <div id="applyAllDesc" class="leading-6"></div>
+        <div id="applyAllSamples" class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] space-y-1 max-h-44 overflow-y-auto"></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+          <button id="cancelApplyAllBtn" class="px-3 py-1.5 rounded-lg border border-[var(--border)]">取消</button>
+          <button id="confirmApplyAllBtn" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">确认全文应用</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const CHECKED_WORDS = 200000;
+    const SEV_META = {
+      BLOCKER:  { label: '必须改·阻断', shape: 'shape-square-ring', colorVar: 'var(--error)' },
+      CRITICAL: { label: '必须改·重大', shape: 'shape-square',      colorVar: 'var(--error)' },
+      MAJOR:    { label: '应改',       shape: 'shape-triangle',    colorVar: 'var(--warning)' },
+      MINOR:    { label: '建议改',     shape: 'shape-dot',         colorVar: 'var(--primary)' }
+    };
+
+    const INITIAL_ITEMS = [
+      {
+        id: 'E-01', domain: 'content', severity: 'BLOCKER',
+        std: 'M-K2-Speech 重要讲话原文',
+        title: '重要讲话引文错字（涉政红线）',
+        location: '第 3 章 3.2 节',
+        wrong: '坚持把立德树人做为根本任务',
+        right: '坚持把立德树人作为根本任务',
+        diffParts: [['坚持把立德树人', 'same'], ['做', 'del'], ['作', 'ins'], ['为根本任务', 'same']],
+        reason: '引用重要文献原话用字有误，“做为”应为“作为”。涉政引文严禁自动全文替换，须逐处核对原文确认。',
+        suggestion: '将此处“做为”修改为“作为”（与权威原文逐字一致）。',
+        occurrences: 1, allowGlobal: false, weight: 0, status: 'open'
+      },
+      {
+        id: 'E-02', domain: 'proof', severity: 'BLOCKER',
+        std: 'GB/T 12450 & CY/T 266 (×2)',
+        title: '扉页与版权页署名不一致',
+        location: '前置页 · 版权页',
+        wrong: '版权页：陈明远 编著',
+        right: '版权页：陈明远 著',
+        reason: '封面与扉页署名为“陈明远 著”，版权页写为“编著”。核心部位差错按 CY/T 266 双倍计错，且涉及著作权合同须逐处确认。',
+        suggestion: '核对出版合同后，将版权页“编著”修改为“著”以与封面扉页一致。',
+        occurrences: 1, allowGlobal: false, weight: 2.0, status: 'open'
+      },
+      {
+        id: 'E-03', domain: 'proof', severity: 'MINOR',
+        std: 'GF 1001—2001 第一批异形词',
+        title: '非推荐异形词「按步就班」',
+        location: '第 3 章 3.2 节（全书共 6 处）',
+        wrong: '按步就班',
+        right: '按部就班',
+        reason: '依据国家标准《第一批异形词整理表》（GF 1001—2001），推荐使用“按部就班”，不推荐使用“按步就班”。',
+        suggestion: '将“按步就班”改为“按部就班”。全书共检出 6 处相同误用，支持一键「全文修改」。',
+        occurrences: 6, allowGlobal: true,
+        globalSamples: [
+          '第 3 章：各项制度改革并非【按步就班】地推进……',
+          '第 5 章：户部官员仍【按步就班】沿用旧例……',
+          '第 8 章：新政财政整顿无法【按步就班】完成……（其余 3 处见第 9–11 章）'
+        ],
+        weight: 4.0, status: 'open', fixedAll: false
+      },
+      {
+        id: 'E-04', domain: 'proof', severity: 'MINOR',
+        std: 'GB 3100 量和单位',
+        title: '法定计量单位大小写错误「mhz」',
+        location: '第 3 章 脚注 12（全书共 9 处）',
+        wrong: 'mhz',
+        right: 'MHz',
+        reason: '依据 GB 3100《量和单位》，兆赫符号中词头“兆(M)”与人名单位“赫(Hz)”首字母均必须大写。',
+        suggestion: '将“mhz”修改为“MHz”。全书共 9 处，支持一键「全文修改」。',
+        occurrences: 9, allowGlobal: true,
+        globalSamples: [
+          '第 3 章 脚注12：档案扫描仪采样频率为 120 【mhz】……',
+          '第 6 章 表6-3：高频数据记录仪（240 【mhz】）……（其余 7 处同款）'
+        ],
+        weight: 4.5, status: 'open', fixedAll: false
+      },
+      {
+        id: 'E-05', domain: 'content', severity: 'CRITICAL',
+        std: '全书跨章数值一致性 (C2)',
+        title: '第 3 章与第 9 章税银数字矛盾',
+        location: '第 3 章 3.2 节 ↔ 第 9 章 表 9-1',
+        wrong: '3,240 万两',
+        right: '需核档案统一（表 9-1 为 3,420 万两）',
+        reason: '第 3 章正文记 1886 年海关税银为 3,240 万两，第 9 章表 9-1 合计列记为 3,420 万两，相差 180 万两。',
+        suggestion: '此类属事实核查问题，不建议直接自动替换；可先点「对照两处原文」，或点「修改」将其标记为已列入作者退改核实。',
+        occurrences: 1, allowGlobal: false, hasSplit: true, isAdvice: true, weight: 1.0, status: 'open'
+      },
+      {
+        id: 'E-06', domain: 'proof', severity: 'MINOR',
+        std: 'PROOF_BOOK 专名聚类',
+        title: '疑似错字：专名「傅斯年」（全书 27 处）',
+        location: '全书 1–11 章（共 27 处）',
+        wrong: '傅斯年',
+        right: '人名专词无误（建议全文跳过/加白）',
+        reason: '模型误将历史学者人名标为疑似错词。抽核上下文均为正确专名。',
+        suggestion: '点击「跳过」忽略单处，或点「全文跳过(加白)」一次性清除全书 27 处误报并加入本稿白名单。',
+        occurrences: 27, allowGlobalSkip: true, weight: 4.0, status: 'open'
+      }
+    ];
+
+    let state = {
+      tab: 'home',
+      viewMode: 'text',
+      filter: 'all',
+      activeId: 'E-01',
+      bookTitle: '《清代财政制度与近代转型》· 20.0万字',
+      items: JSON.parse(JSON.stringify(INITIAL_ITEMS)),
+      actions: [],
+      pendingGlobalId: null
+    };
+
+    function el(tag, cls, text) {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = String(text);
+      return n;
+    }
+    function clearNode(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.remove('hidden');
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+
+    function computeMetrics() {
+      let contentOpen = 0, proofWeight = 0, handled = 0;
+      for (const it of state.items) {
+        if (it.status === 'open') {
+          if (it.domain === 'content') contentOpen++;
+          if (it.domain === 'proof') proofWeight += it.weight;
+        } else {
+          handled++;
+        }
+      }
+      return { contentOpen, rate: (proofWeight / CHECKED_WORDS) * 10000, handled, total: state.items.length };
+    }
+
+    function pushAction(type, itemId, detail) {
+      state.actions.push({
+        seq: state.actions.length + 1,
+        at: new Date().toISOString().slice(11, 19),
+        type, itemId, detail,
+        prevItems: JSON.parse(JSON.stringify(state.items))
+      });
+    }
+
+    function jumpToNextOpen(currentId) {
+      const next = state.items.find(x => x.id !== currentId && x.status === 'open');
+      if (next) state.activeId = next.id;
+    }
+
+    function makeSevBadge(sev) {
+      const m = SEV_META[sev] || SEV_META.MINOR;
+      const w = el('span', 'inline-flex items-center gap-1.5 text-xs font-bold px-1.5 py-0.5 rounded border');
+      w.style.borderColor = m.colorVar; w.style.color = m.colorVar;
+      w.appendChild(el('span', `sev-shape ${m.shape}`));
+      w.appendChild(el('span', '', m.label));
+      return w;
+    }
+
+    function renderHeader() {
+      const { contentOpen, rate, handled, total } = computeMetrics();
+      document.getElementById('currentBookPill').textContent = state.bookTitle;
+      document.getElementById('metricsBar').classList.toggle('hidden', state.tab === 'home');
+
+      const cr = document.getElementById('contentRedlineVal');
+      cr.textContent = contentOpen > 0 ? `${contentOpen} 项未处理` : '已清零 ✓';
+      cr.className = `font-bold ${contentOpen > 0 ? 'text-[var(--error)]' : 'text-[var(--success)]'}`;
+
+      const er = document.getElementById('errorRateVal');
+      er.textContent = `${rate.toFixed(2)}‱`;
+      er.className = `font-bold font-mono tabular-nums ${rate <= 1.0 ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`;
+
+      document.getElementById('progressSummary').textContent = `${handled} / ${total} 已处置`;
+      document.getElementById('actionCount').textContent = String(state.actions.length);
+      document.getElementById('undoBtn').disabled = state.actions.length === 0;
+
+      // 顶栏筛选胶囊
+      const fp = document.getElementById('filterPills');
+      clearNode(fp);
+      const defs = [
+        ['all', '全部'],
+        ['open', `待处理 (${state.items.filter(x => x.status === 'open').length})`],
+        ['content', '内容红线'],
+        ['proof', '国标编校']
+      ];
+      for (const [k, lbl] of defs) {
+        const b = el('button', `px-2.5 py-1 rounded-full border transition-colors ${
+          state.filter === k ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent font-medium' : 'border-[var(--border)] hover:bg-[var(--secondary)]'
+        }`, lbl);
+        b.addEventListener('click', () => { state.filter = k; renderAll(); });
+        fp.appendChild(b);
+      }
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === state.tab;
+        btn.className = `tab-btn px-3 py-1.5 rounded-lg font-medium border transition-colors ${
+          active ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
+                 : 'bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:bg-[var(--secondary)]'
+        }`;
+      });
+    }
+
+    function markClass(it) {
+      let base = it.domain === 'content' ? 'mark-risk' : 'mark-open';
+      if (it.status === 'fixed') base = 'mark-fixed';
+      if (it.status === 'skipped') base = 'mark-skipped';
+      return `${base} ${state.activeId === it.id ? 'mark-active' : ''}`;
+    }
+
+    function makeHighlight(id, showStdTag = true, isSecondaryGlobal = false) {
+      const it = state.items.find(x => x.id === id);
+      const wrap = el('span', 'inline');
+      const isFixedHere = isSecondaryGlobal ? !!it.fixedAll : (it.status === 'fixed' && !it.isAdvice);
+      const displayTxt = isFixedHere ? it.right : it.wrong;
+      let cls = markClass(it);
+      if (isSecondaryGlobal) {
+        cls = it.fixedAll ? 'mark-fixed' : (it.status === 'skipped' ? 'mark-skipped' : 'mark-open');
+      }
+      const sp = el('span', cls, isSecondaryGlobal ? displayTxt : `${id} ${displayTxt}`);
+      if (!isSecondaryGlobal) sp.dataset.anchorId = id;
+      sp.addEventListener('click', (e) => {
+        const clickedEl = e.currentTarget;
+        const leftBox = document.getElementById('manuscriptTextView');
+        const desiredOffset = clickedEl.getBoundingClientRect().top - leftBox.getBoundingClientRect().top;
+        state.activeId = id;
+        renderAll();
+        alignPane('right', id, desiredOffset);
+      });
+      wrap.appendChild(sp);
+      if (showStdTag && !isSecondaryGlobal) {
+        wrap.appendChild(el('span', 'std-pill', it.std));
+      }
+      return wrap;
+    }
+
+    function renderManuscript() {
+      const isText = state.viewMode === 'text';
+      document.getElementById('manuscriptTextView').classList.toggle('hidden', !isText);
+      document.getElementById('chapterJumpBar').classList.toggle('hidden', !isText);
+      document.getElementById('manuscriptPdfView').classList.toggle('hidden', isText);
+      document.getElementById('viewModeText').className = `px-2.5 py-1 rounded-md border text-xs font-medium ${isText ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'border-[var(--border)]'}`;
+      document.getElementById('viewModePdf').className = `px-2.5 py-1 rounded-md border text-xs font-medium ${!isText ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'border-[var(--border)]'}`;
+
+      const box = document.getElementById('manuscriptTextView');
+      const prevScroll = box.scrollTop;
+      clearNode(box);
+
+      const addSection = (id, heading) => {
+        const s = el('section', 'space-y-2.5 pb-4 border-b border-[var(--border)]');
+        s.id = id;
+        s.appendChild(el('h3', 'text-base font-bold', heading));
+        box.appendChild(s);
+        return s;
+      };
+
+      // 1. 封面 / 扉页 / 版权页 / 序言
+      const sFront = addSection('sec-front', '前置页 · 封面 / 扉页 / 版权页与序言');
+      const fm = el('div', 'p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs leading-6 space-y-1');
+      fm.appendChild(el('div', 'font-semibold text-[var(--muted-foreground)]', '图书在版编目（CIP）与版本记录页'));
+      const fmp = el('p');
+      fmp.appendChild(document.createTextNode('正书名：清代财政制度与近代转型 ｜ 封面/扉页署名：陈明远 著 ｜ '));
+      fmp.appendChild(makeHighlight('E-02'));
+      fmp.appendChild(document.createTextNode(' ｜ 出版者：华夏学术出版社 ｜ ISBN 978-7-100-21456-8 ｜ 2026 年 12 月第 1 版第 1 次印刷'));
+      fm.appendChild(fmp);
+      sFront.appendChild(fm);
+
+      const pref = el('p');
+      pref.appendChild(document.createTextNode('【序言】清代中后期的财政转型，是中国由传统农耕帝国迈向近代民族国家进程中最具结构性意义的制度变迁之一。本书依托中国第一历史档案馆户部黄册、海关贸易统计年报及地方督抚奏折，系统梳理乾嘉以降至清末新政百余年间的岁入结构、关税体制与中央—地方财权博弈。'));
+      sFront.appendChild(pref);
+
+      // 2. 第 1 章 导论
+      const sCh1 = addSection('sec-ch1', '第 1 章  导论：史料基础与研究框架');
+      const c1p1 = el('p');
+      c1p1.appendChild(document.createTextNode('1.1 史料考辨方法：正如 '));
+      c1p1.appendChild(makeHighlight('E-06', false, true));
+      c1p1.appendChild(document.createTextNode(' 先生在《史料论略》中所强调的“上穷碧落下黄泉，动手动脚找东西”，财政史研究必须建立在原始奏销档册与实收账簿的交叉比勘之上。任何脱离原始档案的宏观推演，往往容易陷入以今律古的误区。'));
+      sCh1.appendChild(c1p1);
+
+      const c1p2 = el('p');
+      c1p2.appendChild(document.createTextNode('1.2 本书结构安排：全书共分十二章，前四章考察传统田赋、盐课与常关体制的运行逻辑；第五至第八章聚焦厘金兴起与洋关体制嵌入后的双重财税格局；第九至第十二章则围绕清末清理财政与预算试行，量化评估近代财政转型的制度绩效。'));
+      sCh1.appendChild(c1p2);
+
+      // 3. 第 3 章 清代财政制度演变
+      const sCh3 = addSection('sec-ch3', '第 3 章  清代财政制度演变');
+      const c3p0 = el('p');
+      c3p0.appendChild(document.createTextNode('3.1 岁入结构的历史转折：咸丰以前，清廷岁入高度依赖地丁银，占比常年维持在七成以上。随着口岸通商扩大与国内商贸网络重组，关税与厘金逐步成长为支撑中央与地方军政开支的两大支柱。'));
+      sCh3.appendChild(c3p0);
+
+      const c3p1 = el('p');
+      c3p1.appendChild(document.createTextNode('3.2 关税统计与政策溯源：在探讨近代教育与财政人才培育的当代启示时，书稿引用重要论述：“'));
+      c3p1.appendChild(makeHighlight('E-01'));
+      c3p1.appendChild(document.createTextNode('”，并进一步结合清末新政时期学堂章程与财政司员考选制度展开对照分析。'));
+      sCh3.appendChild(c3p1);
+
+      const c3p2 = el('p');
+      c3p2.appendChild(document.createTextNode('根据历年海关总税务司贸易报告统计，光绪十二年（1886 年）海关税银共收约 '));
+      c3p2.appendChild(makeHighlight('E-05'));
+      c3p2.appendChild(document.createTextNode('，较同治末年显著增长。此外，全书多处援引 '));
+      c3p2.appendChild(makeHighlight('E-06'));
+      c3p2.appendChild(document.createTextNode(' 关于档案史料考辨的方法论，而清廷各项财政整顿并非 '));
+      c3p2.appendChild(makeHighlight('E-03'));
+      c3p2.appendChild(document.createTextNode(' 地推进，往往在危机倒逼下呈现出明显的阶段性跳跃特征。'));
+      sCh3.appendChild(c3p2);
+
+      const formulaBox = el('div', 'p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs space-y-1');
+      formulaBox.appendChild(el('div', 'font-mono text-sm text-center py-1', 'R_t = ∑ (T_i · α_i) / N    （式 3-4）'));
+      formulaBox.appendChild(el('div', 'text-[var(--muted-foreground)]', '[公式只读保护区 · OMML→LaTeX：式(3-4)中系数 α_i 正文未标明量纲，导出时自动以 Word 页边批注提示，不破坏原公式 XML]'));
+      sCh3.appendChild(formulaBox);
+
+      const fn3 = el('p', 'text-xs p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] leading-6');
+      fn3.appendChild(el('span', 'font-semibold text-[var(--muted-foreground)]', '【第 3 章 脚注 12】'));
+      fn3.appendChild(document.createTextNode('本文所用清代户部档案数字化缩微胶片，其光学扫描采样频率为 120 '));
+      fn3.appendChild(makeHighlight('E-04'));
+      fn3.appendChild(document.createTextNode('，确保硃批与细小墨注清晰可辨。'));
+      sCh3.appendChild(fn3);
+
+      // 4. 第 5 章 清末新政与口岸疆域
+      const sCh5 = addSection('sec-ch5', '第 5 章  清末新政、口岸布局与地方财权');
+      const c5p1 = el('p');
+      c5p1.appendChild(document.createTextNode('5.1 户部清理财政的阻力：宣统年间清理财政处派驻各省监理官，试图摸清各省外销款项底数。然而多数户部与地方司道官员仍 '));
+      c5p1.appendChild(makeHighlight('E-03', false, true));
+      c5p1.appendChild(document.createTextNode(' 沿用旧例，对公私混杂的规费与平余讳莫如深，致使预算编制屡屡受阻。'));
+      sCh5.appendChild(c5p1);
+
+      const c5p2 = el('p');
+      c5p2.appendChild(document.createTextNode('5.2 通商口岸空间分布：光绪中后期，沿海与沿江通商口岸已由最初五口扩展至四十余处。为直观展示关税征收重心的空间迁移，本节附有「图 5-2 清末通商口岸与疆域示意图」（系统检出地图类图注，已提示核查版权页审图号）。'));
+      sCh5.appendChild(c5p2);
+
+      // 5. 第 9 章 近代转型与表 9-1
+      const sCh9 = addSection('sec-ch9', '第 9 章  近代财政转型的量化评估');
+      const c9p1 = el('p');
+      c9p1.appendChild(document.createTextNode('9.1 历年关税实收核算：综合各海关年报与户部奏销册，表 9-1 汇总了 1875—1895 年间全国海关实收银两变化。其中 1886 年实收合计为 3,420 万两（与第 3 章正文 3,240 万两存在 180 万两差额，已触发 E-05 跨章数值冲突预警）。同时，在高频数据整理过程中，实验室辅助设备采样基准为 240 '));
+      c9p1.appendChild(makeHighlight('E-04', false, true));
+      c9p1.appendChild(document.createTextNode('，并再次检验了 '));
+      c9p1.appendChild(makeHighlight('E-03', false, true));
+      c9p1.appendChild(document.createTextNode(' 式渐进改革假设的适用边界。'));
+      sCh9.appendChild(c9p1);
+
+      // 6. 附录与参考文献
+      const sBack = addSection('sec-back', '附录 A 与参考文献（全覆盖校验通过）');
+      const bp1 = el('p', 'text-xs leading-6 text-[var(--muted-foreground)]');
+      bp1.appendChild(document.createTextNode('【附录 A】清代各省奏销册折银换算标准表（1850—1911），已完成 4 路全覆盖审读，无遗漏盲区。'));
+      sBack.appendChild(bp1);
+      const bp2 = el('p', 'text-xs leading-6 text-[var(--muted-foreground)]');
+      bp2.appendChild(document.createTextNode('【参考文献】[1] 中国第一历史档案馆. 光绪朝朱批奏折[M]. 北京: 中华书局, 1995.  [2] 汤象龙. 中国近代海关税收和分配统计[M]. 北京: 中华书局, 1992.  [3] 陈明远. 晚清财政史论稿[J]. 历史研究, 2021(4): 45-62.'));
+      sBack.appendChild(bp2);
+
+      box.scrollTop = prevScroll;
+    }
+
+    // 双向水平精对齐：使对侧栏的对应版块滚动到与当前点击项相同的垂直视口高度
+    function alignPane(targetSide, id, desiredOffset = null) {
+      if (targetSide === 'left') {
+        if (state.viewMode !== 'text') return;
+        const container = document.getElementById('manuscriptTextView');
+        const target = container.querySelector(`[data-anchor-id="${id}"]`);
+        if (!target) return;
+        const offsetInContainer = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+        const goalOffset = desiredOffset !== null ? Math.max(24, Math.min(desiredOffset, container.clientHeight - 80)) : container.clientHeight * 0.35;
+        container.scrollTo({ top: Math.max(0, offsetInContainer - goalOffset), behavior: 'smooth' });
+      } else {
+        const container = document.getElementById('cardsContainer');
+        const target = container.querySelector(`[data-card-id="${id}"]`);
+        if (!target) return;
+        const offsetInContainer = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+        const goalOffset = desiredOffset !== null ? Math.max(16, Math.min(desiredOffset, container.clientHeight - 120)) : container.clientHeight * 0.25;
+        container.scrollTo({ top: Math.max(0, offsetInContainer - goalOffset), behavior: 'smooth' });
+      }
+    }
+
+    function renderCards() {
+      const list = state.items.filter(it => {
+        if (state.filter === 'all') return true;
+        if (state.filter === 'open') return it.status === 'open';
+        return it.domain === state.filter;
+      });
+      document.getElementById('visibleCount').textContent = String(list.length);
+
+      const container = document.getElementById('cardsContainer');
+      const prevCardsScroll = container.scrollTop;
+      clearNode(container);
+
+      const statusLabel = { open: '待处理', fixed: '✓ 已修改', skipped: '已跳过' };
+
+      for (const it of list) {
+        const active = it.id === state.activeId;
+        const card = el('article', `p-3.5 rounded-xl border transition-all cursor-pointer space-y-2.5 ${
+          active ? 'border-[var(--primary)] bg-[var(--background)] shadow-sm' : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]'
+        }`);
+        card.dataset.cardId = it.id;
+        card.addEventListener('click', (e) => {
+          if (!e.target.closest('button')) {
+            const desiredOffset = card.getBoundingClientRect().top - container.getBoundingClientRect().top;
+            state.activeId = it.id;
+            renderAll();
+            alignPane('left', it.id, desiredOffset);
+          }
+        });
+
+        // 顶部：严重度三重编码 + 编号 + 标准 + 状态
+        const top = el('div', 'flex items-center justify-between gap-1.5 flex-wrap');
+        const leftTop = el('div', 'flex items-center gap-1.5');
+        leftTop.appendChild(makeSevBadge(it.severity));
+        leftTop.appendChild(el('span', 'text-xs font-mono font-bold', it.id));
+        top.appendChild(leftTop);
+        top.appendChild(el('span', `text-xs px-2 py-0.5 rounded bg-[var(--secondary)] font-medium ${it.status === 'fixed' ? 'text-[var(--success)]' : ''}`, it.fixedAll ? '✓ 已全文修改' : statusLabel[it.status]));
+        card.appendChild(top);
+
+        // 标题 + 位置 + 依据标准
+        card.appendChild(el('div', 'text-sm font-bold', it.title));
+        card.appendChild(el('div', 'text-xs text-[var(--muted-foreground)]', `位置：${it.location} ｜ 标准：${it.std}`));
+
+        // 错误原因
+        const reasonBox = el('div', 'p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs space-y-1');
+        reasonBox.appendChild(el('div', 'font-semibold text-[var(--muted-foreground)]', '错误原因'));
+        reasonBox.appendChild(el('p', 'leading-5', it.reason));
+        if (it.diffParts) {
+          const diff = el('div', 'pt-1 font-mono');
+          diff.appendChild(el('span', 'text-[var(--muted-foreground)]', '原文比对：'));
+          for (const [txt, kind] of it.diffParts) diff.appendChild(el('span', kind === 'del' ? 'diff-del' : (kind === 'ins' ? 'diff-ins' : ''), txt));
+          reasonBox.appendChild(diff);
+        }
+        card.appendChild(reasonBox);
+
+        // 修改意见
+        const sugBox = el('div', 'p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs space-y-1');
+        sugBox.appendChild(el('div', 'font-semibold text-[var(--muted-foreground)]', '修改意见'));
+        sugBox.appendChild(el('p', 'leading-5', it.suggestion));
+        if (!it.isAdvice && !it.allowGlobalSkip) {
+          const preview = el('div', 'pt-1');
+          preview.appendChild(el('span', 'diff-del', it.wrong));
+          preview.appendChild(document.createTextNode('  →  '));
+          preview.appendChild(el('span', 'diff-ins', it.right));
+          sugBox.appendChild(preview);
+        }
+        card.appendChild(sugBox);
+
+        // 底部三大按键：修改 / 全文修改 / 跳过
+        const actions = el('div', 'flex flex-wrap items-center gap-2 pt-1');
+
+        // 1. 修改按钮
+        if (!it.allowGlobalSkip) {
+          const fixBtn = el('button', 'text-xs px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90 disabled:opacity-40',
+            it.isAdvice ? '标记已核/退改' : '修改');
+          fixBtn.disabled = it.status === 'fixed';
+          fixBtn.addEventListener('click', () => {
+            pushAction('fix_single', it.id, `单处修改：${it.wrong} → ${it.right}`);
+            it.status = 'fixed';
+            jumpToNextOpen(it.id);
+            renderAll();
+            showToast(`已修改 ${it.id}，左栏原稿已同步更新`);
+          });
+          actions.appendChild(fixBtn);
+        }
+
+        // 2. 全文修改 / 全文跳过(加白) 按钮
+        if (it.allowGlobal) {
+          const allBtn = el('button', 'text-xs px-3 py-1.5 rounded-lg border border-[var(--primary)] text-[var(--primary)] font-medium hover:bg-[var(--secondary)] disabled:opacity-40',
+            `全文修改 (${it.occurrences}处)`);
+          allBtn.disabled = it.fixedAll;
+          allBtn.addEventListener('click', () => openApplyAllModal(it));
+          actions.appendChild(allBtn);
+        } else if (it.allowGlobalSkip) {
+          const whiteBtn = el('button', 'text-xs px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90 disabled:opacity-40',
+            `全文跳过/加白 (${it.occurrences}处)`);
+          whiteBtn.disabled = it.status === 'skipped';
+          whiteBtn.addEventListener('click', () => {
+            pushAction('skip_all_whitelist', it.id, `专名「${it.wrong}」全文 ${it.occurrences} 处跳过并加入本稿白名单`);
+            it.status = 'skipped';
+            jumpToNextOpen(it.id);
+            renderAll();
+            showToast(`已将「${it.wrong}」全书 ${it.occurrences} 处跳过并加入白名单`);
+          });
+          actions.appendChild(whiteBtn);
+        } else {
+          const disAll = el('button', 'text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] opacity-50 cursor-not-allowed', '全文修改');
+          disAll.title = '涉政/版权页/跨章事实问题禁止自动全文替换，须逐处确认';
+          actions.appendChild(disAll);
+        }
+
+        // 3. 跳过按钮
+        const skipBtn = el('button', 'text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] font-medium disabled:opacity-40', '跳过');
+        skipBtn.disabled = it.status === 'skipped';
+        skipBtn.addEventListener('click', () => {
+          pushAction('skip_single', it.id, `跳过该处不修改`);
+          it.status = 'skipped';
+          jumpToNextOpen(it.id);
+          renderAll();
+          showToast(`已跳过 ${it.id}`);
+        });
+        actions.appendChild(skipBtn);
+
+        // 若有跨章双锚点，附带对照按钮
+        if (it.hasSplit) {
+          const spBtn = el('button', 'text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)]', '⇄ 对照两处');
+          spBtn.addEventListener('click', () => { state.viewMode = 'text'; document.getElementById('splitCompareBox').classList.remove('hidden'); renderManuscript(); });
+          actions.appendChild(spBtn);
+        }
+
+        card.appendChild(actions);
+        container.appendChild(card);
+      }
+      container.scrollTop = prevCardsScroll;
+    }
+
+    function openApplyAllModal(it) {
+      state.pendingGlobalId = it.id;
+      document.getElementById('applyAllDesc').textContent = `确认将全书共 ${it.occurrences} 处「${it.wrong}」统一修改为「${it.right}」？（依据：${it.std}，支持 Ctrl+Z 整批撤销）`;
+      const box = document.getElementById('applyAllSamples');
+      clearNode(box);
+      for (const s of it.globalSamples || []) box.appendChild(el('div', '', `• ${s}`));
+      document.getElementById('applyAllModal').classList.remove('hidden');
+    }
+
+    function renderExportTab() {
+      const { contentOpen, rate } = computeMetrics();
+      document.getElementById('exportGateHint').textContent = `内容红线未处理：${contentOpen} 项 ｜ CY/T 266 编校差错率：${rate.toFixed(2)}‱（合格线 ≤1.00‱）`;
+      document.getElementById('exportDocxBtn').disabled = contentOpen > 0;
+      const lines = state.actions.map(a => JSON.stringify({ seq: a.seq, at: a.at, type: a.type, itemId: a.itemId, detail: a.detail }));
+      document.getElementById('actionsJsonlView').textContent = lines.length ? lines.join('\n') : '// 尚无操作记录，请先在两栏审校页点击「修改 / 全文修改 / 跳过」';
+    }
+
+    function renderAll() {
+      renderHeader();
+      ['home', 'workbench', 'export'].forEach(t => document.getElementById(`tab-${t}`).classList.toggle('hidden', state.tab !== t));
+      renderManuscript();
+      renderCards();
+      renderExportTab();
+    }
+
+    // 首页上传逻辑
+    function handleFile(file) {
+      if (!file) return;
+      document.getElementById('uploadFileName').textContent = `已选择书稿：${file.name}`;
+      document.getElementById('uploadFileMeta').textContent = `大小 ${(file.size / 1024).toFixed(1)} KB · 点击「开始全书严格审查」进入两栏结果页`;
+      state.bookTitle = `《${file.name.replace(/\.[^.]+$/, '')}》`;
+      renderHeader();
+      showToast(`已载入：${file.name}`);
+    }
+    const dz = document.getElementById('dropZone');
+    document.getElementById('fileInput').addEventListener('change', (e) => handleFile(e.target.files[0]));
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.style.borderColor = 'var(--primary)'; });
+    dz.addEventListener('dragleave', () => { dz.style.borderColor = ''; });
+    dz.addEventListener('drop', (e) => { e.preventDefault(); dz.style.borderColor = ''; handleFile(e.dataTransfer.files[0]); });
+    document.getElementById('loadSampleBtn').addEventListener('click', () => {
+      document.getElementById('uploadFileName').textContent = '已载入演示样书：清代财政制度与近代转型.docx';
+      document.getElementById('uploadFileMeta').textContent = '20.0万字 · 12章 · 随时点击「开始全书严格审查」';
+      state.bookTitle = '《清代财政制度与近代转型》· 20.0万字';
+      renderHeader(); showToast('已载入演示样书');
+    });
+
+    // 格式修改规范上传栏交互
+    function handleSpecFile(file) {
+      if (!file) return;
+      document.getElementById('specFileName').textContent = `已载入规范：${file.name}`;
+      document.getElementById('specFileMeta').textContent = `已解析为同源格式规则（引号/千分空/引文例外），将在审查中生效`;
+      showToast(`已载入格式修改规范：${file.name}`);
+    }
+    const sdz = document.getElementById('specDropZone');
+    document.getElementById('specFileInput').addEventListener('change', (e) => handleSpecFile(e.target.files[0]));
+    sdz.addEventListener('dragover', (e) => { e.preventDefault(); sdz.style.borderColor = 'var(--primary)'; });
+    sdz.addEventListener('dragleave', () => { sdz.style.borderColor = ''; });
+    sdz.addEventListener('drop', (e) => { e.preventDefault(); sdz.style.borderColor = ''; handleSpecFile(e.dataTransfer.files[0]); });
+    document.getElementById('loadSampleSpecBtn').addEventListener('click', () => {
+      document.getElementById('specFileName').textContent = '已载入示例规范：学术专著体例与格式要求.md';
+      document.getElementById('specFileMeta').textContent = '命中 5 条同源规则：中文弯引号 / 千分空 / GB/T 7714 / 古籍引文豁免';
+      showToast('已载入示例社内体例规范');
+    });
+
+    // 额外修改建议字数统计与快捷标签
+    const extraInput = document.getElementById('extraPromptInput');
+    const updatePromptCount = () => {
+      document.getElementById('promptCharCount').textContent = `${extraInput.value.length} / 2000`;
+    };
+    extraInput.addEventListener('input', updatePromptCount);
+    document.querySelectorAll('[data-chip]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const text = chip.dataset.chip;
+        if (!extraInput.value.includes(text)) {
+          extraInput.value = (extraInput.value ? extraInput.value + '\n' : '') + text;
+          updatePromptCount();
+          showToast('已追加额外修改建议');
+        }
+      });
+    });
+    updatePromptCount();
+
+    document.getElementById('startReviewBtn').addEventListener('click', () => {
+      const box = document.getElementById('reviewProgressBox');
+      const txt = document.getElementById('progressStageText');
+      const pct = document.getElementById('progressPct');
+      const bar = document.getElementById('progressBar');
+      box.classList.remove('hidden');
+      const steps = [
+        [25, 'S0–S1 质检与全书结构解析（含版权页/表格/脚注/公式）...'],
+        [60, 'S2.5–S4 机械国标编校 + 离线 K 包检索 + 四路正交审读...'],
+        [100, '审查完成，正在打开两栏审校结果页...']
+      ];
+      let i = 0;
+      const run = () => {
+        const [p, s] = steps[i++];
+        pct.textContent = `${p}%`; bar.style.width = `${p}%`; txt.textContent = s;
+        if (i < steps.length) setTimeout(run, 360);
+        else setTimeout(() => { box.classList.add('hidden'); state.tab = 'workbench'; renderAll(); showToast('全书严格审查完成'); }, 420);
+      };
+      run();
+    });
+
+    // 全文修改弹窗确认
+    const closeApplyAll = () => document.getElementById('applyAllModal').classList.add('hidden');
+    document.getElementById('closeApplyAllBtn').addEventListener('click', closeApplyAll);
+    document.getElementById('cancelApplyAllBtn').addEventListener('click', closeApplyAll);
+    document.getElementById('confirmApplyAllBtn').addEventListener('click', () => {
+      const it = state.items.find(x => x.id === state.pendingGlobalId);
+      if (it) {
+        pushAction('fix_all', it.id, `全文修改 ${it.occurrences} 处：${it.wrong} → ${it.right}`);
+        it.status = 'fixed'; it.fixedAll = true;
+        jumpToNextOpen(it.id);
+      }
+      closeApplyAll(); renderAll();
+      showToast(`已完成全文修改（${it.occurrences} 处），左栏第 3 章与第 5 章已同步更新`);
+    });
+
+    // 其他交互绑定
+    document.querySelectorAll('#chapterJumpBar [data-sec]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sec = document.getElementById(btn.dataset.sec);
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+    document.querySelector('[data-open-book="sample"]').addEventListener('click', () => { state.tab = 'workbench'; renderAll(); });
+    document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => { state.tab = b.dataset.tab; renderAll(); }));
+    document.getElementById('viewModeText').addEventListener('click', () => { state.viewMode = 'text'; renderManuscript(); });
+    document.getElementById('viewModePdf').addEventListener('click', () => { state.viewMode = 'pdf'; renderManuscript(); });
+    document.getElementById('closeSplitBtn').addEventListener('click', () => document.getElementById('splitCompareBox').classList.add('hidden'));
+    document.querySelectorAll('[data-pdf-jump]').forEach(r => r.addEventListener('click', () => { state.activeId = r.dataset.pdfJump; renderAll(); showToast(`已定位到 ${state.activeId}`); }));
+
+    document.getElementById('undoBtn').addEventListener('click', () => {
+      if (!state.actions.length) return;
+      const last = state.actions.pop(); state.items = last.prevItems; renderAll(); showToast(`已撤销 #${last.seq}`);
+    });
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      state.items = JSON.parse(JSON.stringify(INITIAL_ITEMS)); state.actions = []; renderAll(); showToast('已重置演示');
+    });
+
+    document.getElementById('exportDocxBtn').addEventListener('click', () => showToast('✓ 已导出带修订痕迹 + 页边批注的单一 .docx'));
+    document.getElementById('exportReportBtn').addEventListener('click', () => showToast('✓ 已导出全书严审报告'));
+    document.getElementById('exportAuthorBtn').addEventListener('click', () => showToast('✓ 已打包作者退改清单 .zip'));
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); document.getElementById('undoBtn').click(); return; }
+      if (state.tab !== 'workbench') return;
+      const idx = state.items.findIndex(x => x.id === state.activeId);
+      if (e.key.toLowerCase() === 'j') { state.activeId = state.items[(idx + 1) % state.items.length].id; renderAll(); alignPane('left', state.activeId); alignPane('right', state.activeId); }
+      if (e.key.toLowerCase() === 'k') { state.activeId = state.items[(idx - 1 + state.items.length) % state.items.length].id; renderAll(); alignPane('left', state.activeId); alignPane('right', state.activeId); }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

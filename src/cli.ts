@@ -231,7 +231,7 @@ async function cmdServe(a: Args): Promise<number> {
   const mod = await load<{
     createViewerServer: (o: {
       outDir: string; host?: string; port?: number; allowEmpty?: boolean
-      baseUrl?: string; model?: string; apiKey?: string; packsDir?: string
+      baseUrl?: string; model?: string; apiKey?: string; packsDir?: string; ui?: 'prototype' | 'classic'
     }) => Promise<{ url: string; port: number; close(): Promise<void> }>
   }>(pathToFileURL(resolve('src/viewer/index.ts')).href)
   const port = num(a.flags.port)
@@ -249,6 +249,7 @@ async function cmdServe(a: Args): Promise<number> {
     model: o.model,
     ...(o.apiKey ? { apiKey: o.apiKey } : {}),
     packsDir: o.packsDir,
+    ui: str(a.flags.ui) === 'classic' ? 'classic' : 'prototype',
   })
   process.stdout.write(`serve: ${srv.url}${allowEmpty ? '（新建审阅：浏览器里上传书稿）' : ''}\n`)
   await new Promise<void>((done) => {
