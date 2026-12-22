@@ -843,7 +843,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
                 outDir: paths.root,
                 mode: 'tracked',
               })
-              const outPath = exp.trackedDocx ?? exp.errataXlsx
+              const outPath = exp.outputFiles.find((f) => /\.docx$/i.test(f)) ?? exp.outputFiles.find((f) => /\.xlsx$/i.test(f))
               if (!outPath || !existsSync(outPath)) {
                 send(res, 500, 'application/json; charset=utf-8', errBody('EXPORT_FAILED', '未能生成修订版 .docx'))
                 return
@@ -867,7 +867,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
                 outDir: paths.root,
                 mode: 'errata',
               })
-              const outPath = exp.errataXlsx
+              const outPath = exp.outputFiles.find((f) => /\.xlsx$/i.test(f))
               if (!outPath || !existsSync(outPath)) {
                 send(res, 500, 'application/json; charset=utf-8', errBody('EXPORT_FAILED', '未能生成勘误表 .xlsx'))
                 return
@@ -903,7 +903,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
                 txt = txt.slice(0, ed.start) + ed.text + txt.slice(ed.end)
                 lastStart = ed.start
               }
-              if (blk.kind === 'heading') lines.push(`# ${txt}`)
+              if (blk.type === 'heading') lines.push(`# ${txt}`)
               else lines.push(txt)
             }
             const mdText = lines.join('\n\n') + '\n'
