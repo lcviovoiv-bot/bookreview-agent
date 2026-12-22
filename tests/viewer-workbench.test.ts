@@ -100,7 +100,7 @@ function mkState(commentCount: number, chapters = 12, loaded = true): ViewerStat
 test('首页默认首屏：书稿上传栏 + 格式规范上传栏 + userPrompt + 历史书稿 / 断点续跑', () => {
   const html = renderWorkspaceHtml(mkState(3, 2, false))
   assert.match(html, /<body class="home-mode">/, '未载入时进入极简铺满首页模式')
-  assert.match(html, /<header>\s*<span class="title">BookReview<\/span>\s*<\/header>/, '首页顶栏仅居中保留 BookReview 文字')
+  assert.match(html, /<header>[\s\S]*BookReview 编辑审校工作台[\s\S]*<\/header>/, '首页顶栏展示 BookReview 编辑审校工作台')
   assert.match(html, /<div id="tab-new">/, '未载入时默认首屏展示首页上传面板')
   assert.match(html, /<div id="tab-review" hidden>/)
   // 书稿主上传栏：六种格式
