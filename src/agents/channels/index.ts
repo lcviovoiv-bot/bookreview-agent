@@ -155,7 +155,12 @@ function chapterCardText(cc: ChapterCard | undefined): string {
   return bits.join('\n')
 }
 
-/** 取每章首部确定性摘要（标题 / 章卡要点 / 每章首块开头），不调用 LLM，覆盖 100% 章节。 */
+/** 取每章首部确定性摘要（标题 / 章卡要点 / 章内正文块开头），不调用 LLM，覆盖 100% 章节。
+ *
+ *  v2.0 §3.4.1 修复（latechapter 0/16 根因）：「章首」此前取**第一个非空块**，在 docx/md 书里
+ *  第一个块就是 `heading` 标题块（正文一个字都不进 prompt）。现在**跳过 heading / header / footer**，
+ *  取章内前 `BODY_BLOCKS_IN_MICRO` 个正文块各前 `BODY_CHARS_PER_BLOCK` 字，保证每章正文都有代表内容。
+ */
 export function chapterMicroSummary(bm: BookMap, ctx: ChannelContext, chapterId: string, maxChars = 360): string {
   const cap = Math.max(1, Math.floor(maxChars))
   const ch = (bm.chapters ?? []).find((c) => c && c.chapterId === chapterId)
@@ -164,13 +169,35 @@ export function chapterMicroSummary(bm: BookMap, ctx: ChannelContext, chapterId:
   const card = ctx.chapterCards?.[chapterId]
   if (card?.summary) bits.push(`章卡摘要：${card.summary}`)
   if (Array.isArray(card?.keyClaims) && card.keyClaims.length > 0) bits.push(`要点：${card.keyClaims.slice(0, 5).join('；')}`)
-  const byId = new Map<string, string>()
-  for (const b of bm.blocks ?? []) if (b && typeof b.blockId === 'string') byId.set(b.blockId, typeof b.text === 'string' ? b.text : '')
-  const first = (ch?.blockIds ?? []).map((id) => byId.get(id) ?? '').find((t) => t.trim().length > 0)
-  if (first) bits.push(`章首：${first.replace(/\s+/g, ' ').slice(0, 120)}`)
+  const byId = new Map<string, { text: string; type: string }>()
+  for (const b of bm.blocks ?? []) {
+    if (b && typeof b.blockId === 'string') {
+      byId.set(b.blockId, { text: typeof b.text === 'string' ? b.text : '', type: String((b as { type?: unknown }).type ?? '') })
+    }
+  }
+  // 跳过版式块（标题 / 页眉页脚），取章内前若干**正文**块；正文块不存在时回退到首个非空块（兼容只有标题的短章）
+  const SKIP = new Set(['heading', 'header', 'footer'])
+  const bodyBlocks: string[] = []
+  let fallbackFirst = ''
+  for (const id of ch?.blockIds ?? []) {
+    const b = byId.get(id)
+    if (!b) continue
+    const t = b.text.trim()
+    if (t.length === 0) continue
+    if (!fallbackFirst) fallbackFirst = t
+    if (SKIP.has(b.type)) continue
+    bodyBlocks.push(t.replace(/\s+/g, ' '))
+    if (bodyBlocks.length >= BODY_BLOCKS_IN_MICRO) break
+  }
+  const picked = bodyBlocks.length > 0 ? bodyBlocks : (fallbackFirst ? [fallbackFirst.replace(/\s+/g, ' ')] : [])
+  for (const t of picked) bits.push(`章首：${t.slice(0, BODY_CHARS_PER_BLOCK)}`)
   const text = bits.join('\n')
   return text.length <= cap ? text : `${text.slice(0, Math.max(0, cap - 1))}…`
 }
+
+/** 微摘要里每章取几个正文块、每块取多少字（合计 ≤ 360 字符预算）。 */
+export const BODY_BLOCKS_IN_MICRO = 2
+export const BODY_CHARS_PER_BLOCK = 150
 
 /** 四本强类型台账（v2.0 §3.4）正文摘要；未启用时为空串。 */
 export function typedLedgerTextOf(ledger: LedgerStore | undefined, maxLinesPerBook = 40): string {

@@ -82,6 +82,42 @@ test('S6 微摘要：长书 >60000 字，maxChars=0 不再静默截断，100% �
   for (const c of bm.chapters) assert.ok(tiny.includes(`### ${c.chapterId}`))
 })
 
+test('S6 微摘要取正文：chapterMicroSummary 跳过 heading 块，章内正文进入微摘要（latechapter 0/16 根因）', () => {
+  // 最小 BookMap：每章 1 个 heading 块（标题）+ 2 个 paragraph 正文块
+  const bm: any = {
+    bookId: 'micro-body',
+    title: '微摘要样书',
+    chapters: [
+      { chapterId: 'ch01', title: '第一章 绪论', blockIds: ['ch01.b001', 'ch01.b002', 'ch01.b003'], charCount: 300 },
+      { chapterId: 'ch02', title: '第二章 尾章', blockIds: ['ch02.b001', 'ch02.b002'], charCount: 200 },
+    ],
+    blocks: [
+      { blockId: 'ch01.b001', type: 'heading', text: '第一章 绪论' },
+      { blockId: 'ch01.b002', type: 'paragraph', text: '本章称普查共登记地方文献96000件。' },
+      { blockId: 'ch01.b003', type: 'paragraph', text: '第二段正文，说明普查范围。' },
+      { blockId: 'ch02.b001', type: 'heading', text: '第二章 尾章' },
+      { blockId: 'ch02.b002', type: 'paragraph', text: '尾章正文：项目组共有成员63人。' },
+    ],
+  }
+  const ctx: any = { bookCard: null, chapterCards: {}, ledger: undefined, mechanicalFindings: [] }
+  const s1 = chapterMicroSummary(bm, ctx, 'ch01')
+  assert.ok(s1.includes('96000'), '微摘要必须含章内正文（不只是标题块）')
+  assert.ok(!/^标题：第一章 绪论$/.test(s1.split('\n').at(-1) ?? ''), '章首行不应是标题块本身')
+  const s2 = chapterMicroSummary(bm, ctx, 'ch02')
+  assert.ok(s2.includes('项目组共有成员63人'), '第二章正文也进微摘要')
+  // buildBookContext(maxChars=0) 全书微摘要里同样含正文
+  const text = buildBookContext(bm, ctx, 0)
+  assert.ok(text.includes('96000'), '默认 32k 微摘要上下文含 ch01 正文')
+  assert.ok(text.includes('项目组共有成员63人'), '默认 32k 微摘要上下文含 ch02 正文')
+  // 只有标题的短章：回退到首个非空块，不返回空
+  const bmOnlyTitle: any = {
+    bookId: 'micro-only', title: '只有标题',
+    chapters: [{ chapterId: 'ch01', title: '第一章 独章', blockIds: ['ch01.b001'], charCount: 8 }],
+    blocks: [{ blockId: 'ch01.b001', type: 'heading', text: '第一章 独章' }],
+  }
+  assert.ok(chapterMicroSummary(bmOnlyTitle, ctx, 'ch01').length > 0, '只有标题的章仍有标题行，不返回空')
+})
+
 test('S6 大上下文：显式 maxBookChars number 直读全书原文，尾部块不再丢失', () => {
   const bm = longBook(3, 20000)
   const ctx = ctxOf(bm)
