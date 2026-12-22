@@ -437,6 +437,8 @@ export interface WindowReviewOptions {
   lenses?: boolean
   /** v2.0：四路结论一致时短路 DEBATE；默认 false（保留 v1.7 每窗 7 次调用账） */
   skipDebateOnUnanimous?: boolean
+  /** P0-5：编辑额外要求（由 userPromptSection 格式化，注入 VERIFIER/DEBATE/COMPLETENESS/PROOF 的 task 段） */
+  userPrompt?: string
 }
 
 export interface WindowReviewResult {
@@ -501,10 +503,19 @@ export async function runWindowReview(
   // 显式 lenses:true 时启用四份正交透镜（v2.0 Phase 1）。
   const concurrency = opts.concurrency ?? VERIFIER_LENSES.length
   const lensesUsed: string[] = []
+  const injectUp = (seg: PromptSegments): PromptSegments => {
+    if (typeof opts.userPrompt !== 'string' || opts.userPrompt.trim() === '') return seg
+    const up = opts.userPrompt.trim()
+    const ruleIdx = seg.task.indexOf('## 输出规则')
+    seg.task = ruleIdx >= 0
+      ? `${seg.task.slice(0, ruleIdx)}${up}\n\n${seg.task.slice(ruleIdx)}`
+      : (seg.task ? `${seg.task}\n\n${up}` : up)
+    return seg
+  }
   const passResults = await mapBounded(Array.from({ length: passes }, (_, i) => i + 1), concurrency, async (pass) => {
     const lens = opts.lenses === true ? VERIFIER_LENSES[(pass - 1) % VERIFIER_LENSES.length]! : 'verifier'
     lensesUsed[pass - 1] = lens
-    const prompt = renderPromptSegments(assertLensTask(lens), { pass, passes, context: contextText })
+    const prompt = injectUp(renderPromptSegments(assertLensTask(lens), { pass, passes, context: contextText }))
     // v2.0 角色入口：VERIFIER 槽位（默认同一 dsapi，temperature 与 PROFILE 一致）。
     const out = await callOnce(llm, prompt, PROFILE.verifierTemperature, maxRetries, 'VERIFIER')
     if (!out.ok) {
@@ -571,10 +582,10 @@ export async function runWindowReview(
       suggestedSeverity: e.suggestedSeverity,
       paths: e.paths,
     }))
-    const debatePrompt = renderPromptSegments('debate', {
+    const debatePrompt = injectUp(renderPromptSegments('debate', {
       context: contextText,
       candidates: JSON.stringify(poolPayload),
-    })
+    }))
     const debateOut = await callOnce(llm, debatePrompt, PROFILE.debateTemperature, maxRetries, 'DEBATE')
     calls += debateOut.calls
     retries += debateOut.retries
@@ -657,6 +668,7 @@ export async function runWindowReview(
       confidence: distinctPaths.size >= 2 ? 'multi_pass' : 'single_pass',
       evidence: ev,
       debate: v ? v.verdict : 'unadjudicated',
+      ...(lead.basis ? { basis: lead.basis } : {}),
       ...(lead.suggestedEdit ? { suggestedEdit: lead.suggestedEdit } : {}),
       ...(lead.authorNote ? { authorNote: lead.authorNote } : {}),
     }
@@ -667,10 +679,10 @@ export async function runWindowReview(
   const brief = survived
     .map((c, i) => ({ index: i, blockId: c.blockId, quote: c.quote, summary: c.summary }))
     .slice(0, 80)
-  const completenessPrompt = renderPromptSegments('completeness', {
+  const completenessPrompt = injectUp(renderPromptSegments('completeness', {
     context: contextText,
     candidates: JSON.stringify(brief),
-  })
+  }))
   const compOut = await callOnce(llm, completenessPrompt, 0, maxRetries, 'CHANNEL')
   calls += compOut.calls
   retries += compOut.retries
@@ -698,7 +710,11 @@ export async function runWindowReview(
   let claimSuspects: unknown[] | undefined
   if (opts.includeProof === true) {
     const { runProof } = await import('./proof.ts')
-    const pr = await runProof(llm, bm, win, ctxInput, { precision: opts.precision ?? 'accurate', maxRetries })
+    const pr = await runProof(llm, bm, win, ctxInput, {
+      precision: opts.precision ?? 'accurate',
+      maxRetries,
+      ...(opts.userPrompt ? { userPrompt: opts.userPrompt } : {}),
+    })
     calls += pr.calls
     retries += pr.retries
     warnings.push(...pr.warnings)

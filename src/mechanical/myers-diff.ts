@@ -63,57 +63,51 @@ export function myersDiff(a: string, b: string, opts: DiffOptions = {}): MyersDi
   const n = left.length
   const m = right.length
   const width = m + 1
+  // P0-6：仅保留 Uint32Array DP 表并反向回溯单条最优路径，避免 O(N*M*(N+M)) chains 数组驻留堆内存爆炸。
   const lcs = new Uint32Array((n + 1) * width)
-  const chains: DiffOp[][] = new Array((n + 1) * width)
 
-  for (let i = 0; i <= n; i++) {
-    for (let j = 0; j <= m; j++) {
-      const at = i * width + j
-      if (i === 0 && j === 0) {
-        lcs[at] = 0
-        chains[at] = []
-        continue
-      }
-      if (i === 0) {
-        // 原文耗尽：只剩插入，插入到原文 a 的末尾位置（= n）。
-        const pos = i
-        lcs[at] = 0
-        chains[at] = appendOp(chains[at - 1]!, 'insert', pos, pos, j - 1, j, right[j - 1]!)
-        continue
-      }
-      if (j === 0) {
-        // 候选耗尽：只剩删除
-        lcs[at] = 0
-        chains[at] = appendOp(chains[(i - 1) * width]!, 'delete', i - 1, i, 0, 0, left[i - 1]!)
-        continue
-      }
+  for (let i = 1; i <= n; i++) {
+    const row = i * width
+    const prevRow = (i - 1) * width
+    for (let j = 1; j <= m; j++) {
       if (left[i - 1] === right[j - 1]) {
-        lcs[at] = lcs[(i - 1) * width + (j - 1)]! + 1
-        chains[at] = appendOp(chains[(i - 1) * width + (j - 1)]!, 'equal', i - 1, i, j - 1, j, left[i - 1]!)
+        lcs[row + j] = lcs[prevRow + j - 1]! + 1
       } else {
-        const up = lcs[(i - 1) * width + j]!
-        const leftVal = lcs[i * width + (j - 1)]!
-        if (up >= leftVal) {
-          lcs[at] = up
-          chains[at] = appendOp(chains[(i - 1) * width + j]!, 'delete', i - 1, i, j, j, left[i - 1]!)
-        } else {
-          lcs[at] = leftVal
-          chains[at] = appendOp(chains[i * width + (j - 1)]!, 'insert', i, i, j - 1, j, right[j - 1]!)
-        }
+        const up = lcs[prevRow + j]!
+        const leftVal = lcs[row + j - 1]!
+        lcs[row + j] = up >= leftVal ? up : leftVal
       }
     }
   }
 
-  const rawOps = chains[n * width + m] ?? []
+  // 从 (n, m) 反向回溯唯一最优路径（与原 up >= leftVal 确定性 tie-break 保持一致）。
+  const revOps: DiffOp[] = []
+  let i = n
+  let j = m
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && left[i - 1] === right[j - 1]) {
+      revOps.push({ kind: 'equal', aStart: i - 1, aEnd: i, bStart: j - 1, bEnd: j, text: left[i - 1]! })
+      i--
+      j--
+    } else if (i > 0 && (j === 0 || lcs[(i - 1) * width + j]! >= lcs[i * width + (j - 1)]!)) {
+      revOps.push({ kind: 'delete', aStart: i - 1, aEnd: i, bStart: j, bEnd: j, text: left[i - 1]! })
+      i--
+    } else {
+      revOps.push({ kind: 'insert', aStart: i, aEnd: i, bStart: j - 1, bEnd: j, text: right[j - 1]! })
+      j--
+    }
+  }
+  revOps.reverse()
+
   const ops: DiffOp[] = []
-  for (const op of rawOps) {
+  for (const op of revOps) {
     const last = ops[ops.length - 1]
     if (last && last.kind === op.kind && last.aEnd === op.aStart && last.bEnd === op.bStart) {
       last.aEnd = op.aEnd
       last.bEnd = op.bEnd
       last.text += op.text
     } else {
-      ops.push({ ...op })
+      ops.push(op)
     }
   }
 

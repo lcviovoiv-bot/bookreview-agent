@@ -690,7 +690,8 @@ async function main(argv: string[]): Promise<number> {
       const payload = { ...result, seal: { ok: sealed.ok, errors: sealed.errors, entries: sealed.entries.length, signoff: sealed.signoff } }
       if (outFile) writeJson(outFile, payload)
       if (sealed.ok && typeof flags['sealed-out'] === 'string') {
-        writeJson(flags['sealed-out'], { kind: 'news-studio/1', source: 'signed', generatedAt: now ?? new Date().toISOString(), entries: sealed.entries })
+        // P0 #1：写出裸数组以直接兼容 tools/build-news-pack.ts 的 validateNews 契约
+        writeJson(flags['sealed-out'], sealed.entries)
       }
       process.stdout.write(JSON.stringify(payload, null, 2) + '\n')
       return sealed.ok ? 0 : 1
@@ -721,10 +722,11 @@ async function main(argv: string[]): Promise<number> {
         reviewedAt: flags['reviewed-at'] === true ? '' : String(flags['reviewed-at'] ?? ''),
       }))
       const signResult = signoffEntries(signInputs, { now })
-      writeJson(signFile, signResult)
       const sealed = sealEntries(result.accepted, signResult)
+      // P0 #1：signoff.json 顶层带 signedOffBy/countersignedBy/signedOffAt 兼容 build-news-pack，同时保留 records/rejected
+      writeJson(signFile, { ...(sealed.signoff ?? {}), ...signResult })
       if (sealed.ok) {
-        writeJson(newsFile, { kind: 'news-studio/1', source, generatedAt: now ?? new Date().toISOString(), entries: sealed.entries })
+        writeJson(newsFile, sealed.entries)
       }
       process.stdout.write(JSON.stringify({ ok: sealed.ok, queue: queueFile, diff: flags['old'] && flags['new'] ? diffFile : null, signoff: signFile, news: sealed.ok ? newsFile : null, errors: sealed.errors }, null, 2) + '\n')
       return sealed.ok ? 0 : 1

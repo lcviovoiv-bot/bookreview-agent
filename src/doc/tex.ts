@@ -558,24 +558,62 @@ export function expandTexIncludes(
   return { text: walk(sourceText, root, new Set(), 0), includedFiles, warnings }
 }
 
-/** 生成统一 diff 风格 patch（M-11：真实 1-based 行号，兼容标准 patch / git apply）。 */
+/** 生成标准整行 unified diff patch（M-11 + P0 #3：扩展到完整行边界并合并同行改动，兼容 git apply / patch）。 */
 function renderTexPatch(hunks: TexPatchResult['hunks'], fileName: string, sourceText?: string): string {
   if (hunks.length === 0) return ''
   const lines: string[] = [`--- a/${fileName}`, `+++ b/${fileName}`]
-  let lineDelta = 0
+  if (typeof sourceText !== 'string') {
+    let lineDelta = 0
+    for (const h of hunks) {
+      const oldLines = h.before.split('\n')
+      const newLines = h.after.split('\n')
+      const oldStart = h.start + 1
+      const newStart = Math.max(1, oldStart + lineDelta)
+      lines.push(`@@ -${oldStart},${oldLines.length} +${newStart},${newLines.length} @@`)
+      for (const l of oldLines) lines.push(`-${l}`)
+      for (const l of newLines) lines.push(`+${l}`)
+      lineDelta += newLines.length - oldLines.length
+    }
+    return lines.join('\n') + '\n'
+  }
+  // 将每个字符级 hunk 扩展到完整行边界，并合并重叠/同行 hunk
+  const lineStartOf = (pos: number): number => {
+    const idx = sourceText.lastIndexOf('\n', Math.max(0, pos - 1))
+    return idx < 0 ? 0 : idx + 1
+  }
+  const lineEndOf = (pos: number): number => {
+    const idx = sourceText.indexOf('\n', pos)
+    return idx < 0 ? sourceText.length : idx
+  }
+  const groups: { spanStart: number; spanEnd: number; items: TexPatchResult['hunks'] }[] = []
   for (const h of hunks) {
-    const oldLines = h.before.split('\n')
-    const newLines = h.after.split('\n')
-    const oldCount = oldLines.length
-    const newCount = newLines.length
-    const oldStart = typeof sourceText === 'string'
-      ? sourceText.slice(0, h.start).split('\n').length
-      : h.start + 1
+    const ls = lineStartOf(h.start)
+    const le = lineEndOf(h.end)
+    const last = groups[groups.length - 1]
+    if (last && ls <= last.spanEnd) {
+      last.spanEnd = Math.max(last.spanEnd, le)
+      last.items.push(h)
+    } else {
+      groups.push({ spanStart: ls, spanEnd: le, items: [h] })
+    }
+  }
+  let lineDelta = 0
+  for (const g of groups) {
+    const oldChunk = sourceText.slice(g.spanStart, g.spanEnd)
+    let newChunk = oldChunk
+    for (const h of [...g.items].sort((a, b) => b.start - a.start)) {
+      const relS = h.start - g.spanStart
+      const relE = h.end - g.spanStart
+      newChunk = newChunk.slice(0, relS) + h.after + newChunk.slice(relE)
+    }
+    const oldLines = oldChunk.split('\n')
+    const newLines = newChunk.split('\n')
+    const oldStart = sourceText.slice(0, g.spanStart).split('\n').length
     const newStart = Math.max(1, oldStart + lineDelta)
-    lines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`)
+    lines.push(`@@ -${oldStart},${oldLines.length} +${newStart},${newLines.length} @@`)
     for (const l of oldLines) lines.push(`-${l}`)
     for (const l of newLines) lines.push(`+${l}`)
-    lineDelta += newCount - oldCount
+    lineDelta += newLines.length - oldLines.length
   }
   return lines.join('\n') + '\n'
 }
@@ -633,5 +671,6 @@ export function checkTexCompilable(text: string): { ok: boolean; reason?: string
 
 /** 写 .patch 文件的便利入口（不覆盖已有文件：存在则抛 BrError）。 */
 export function writeTexPatch(path: string, patch: string): void {
+  if (existsSync(path)) throw new BrError('TEX_PATCH_EXISTS', `目标 .patch 文件已存在，拒绝覆盖：${path}`)
   writeFileSync(path, patch, 'utf8')
 }

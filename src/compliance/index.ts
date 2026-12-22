@@ -61,10 +61,15 @@ export function complianceLevelOf(
 /** 运行全部合规检查并生成 userPrompt（纯函数）。 */
 export function runCompliance(input: ComplianceInput = {}): ComplianceResult {
   const frontMatter = checkFrontMatter(input.frontMatter)
+  const fm = input.frontMatter as Record<string, unknown> | undefined
+  const canonicalTitle = typeof fm?.['书名'] === 'string' ? fm['书名']
+    : (typeof fm?.['title'] === 'string' ? fm['title'] : undefined)
+  const canonicalAuthor = typeof fm?.['作者'] === 'string' ? fm['作者']
+    : (typeof fm?.['author'] === 'string' ? fm['author'] : undefined)
   const headerConsistency = checkHeaderConsistency({
     headers: input.headers,
-    canonicalTitle: typeof input.frontMatter?.['书名'] === 'string' ? String(input.frontMatter['书名']) : undefined,
-    canonicalAuthor: typeof input.frontMatter?.['作者'] === 'string' ? String(input.frontMatter['作者']) : undefined,
+    canonicalTitle,
+    canonicalAuthor,
   })
   const errorRate = computeErrorRate({
     comments: input.comments ?? [],

@@ -63,12 +63,14 @@ const SIMPLIFIED_TRADITIONAL_CAP = 1.5
 /** 计量符号全书封顶（0.5 / 条）。 */
 const UNIT_CAP = 1.5
 
-/** 从批注摘要 / 正文中识别「多漏 N 字」的加权分值（2–5 字计 2，>5 字计 3）。 */
+/** 从批注摘要 / 正文中识别「多漏 N 字」的加权分值（2–5 字计 2，>5 字计 3；兼容中文数字）。 */
+const CN_NUM: Readonly<Record<string, number>> = { 二: 2, 两: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
 function omissionWeight(c: ReviewComment): number | null {
   const text = `${c.summary ?? ''} ${c.bodyMarkdown ?? ''}`
-  const m = /(?:漏(?:了)?|多漏|脱漏)\s*(\d+)\s*字/.exec(text)
+  const m = /(?:漏(?:了)?|多漏|脱漏)\s*(\d+|[二两兩三四五六七八九十])\s*字/.exec(text)
   if (!m) return null
-  const n = Number(m[1])
+  const raw = m[1]!
+  const n = CN_NUM[raw] ?? Number(raw)
   if (!Number.isFinite(n) || n < 2) return null
   return n > 5 ? 3 : 2
 }
@@ -102,7 +104,7 @@ export const LEVEL3_CHARS: readonly string[] = [
   '甪', '埭', '圩', '垟', '岙', '汖', '沚', '浍', '塅', '岜', '崀', '垌', '埇', '堎', '塬',
   '硿', '砼', '畈', '畲', '寮', '崳', '嵊', '溆', '滁', '鄞', '婺', '歙', '黟', '郫', '郯',
   '蠡', '湄', '汨', '汭', '沭', '泷', '浈', '涪', '淠', '漯', '濮', '瀍', '澧', '沅', '湟',
-  '邛', '邳', '郯', '酃', '醴', '阆', '阌', '隰', '陉', '郧', '夔', '筠', '珙', '珥', '珣',
+  '邛', '邳', '酃', '醴', '阆', '阌', '隰', '陉', '郧', '夔', '筠', '珙', '珥', '珣',
 ]
 
 const LEVEL3_SET: ReadonlySet<string> = new Set(LEVEL3_CHARS)
@@ -196,7 +198,10 @@ export function computeErrorRate(input: ErrorRateInput): ErrorRateResult {
   const perTenThousand = totalChars > 0
     ? Math.round((roundedWeighted / totalChars) * 1e4 * 1e4) / 1e4
     : 0
-  const level: ComplianceLevel = perTenThousand <= ERROR_RATE_THRESHOLD ? '合格' : '不合格'
+  // P0 #1：totalChars <= 0 但存在已确认编校差错时不得静默判合格
+  const level: ComplianceLevel = totalChars <= 0
+    ? (roundedWeighted > 0 ? '不合格' : '合格')
+    : (perTenThousand <= ERROR_RATE_THRESHOLD ? '合格' : '不合格')
   return {
     errorCount,
     totalChars,

@@ -169,8 +169,9 @@ test('news-studio：CLI 导入→双签→seal 端到端可跑并产出 JSON', (
     const signed = JSON.parse(signOut)
     assert.equal(signed.seal.ok, true, JSON.stringify(signed))
     const payload = JSON.parse(readFileSync(sealed, 'utf8'))
-    assert.equal(validateNews(payload.entries).ok, true)
-    assert.equal(payload.entries[0].enteredBy, '录入员A')
+    assert.equal(Array.isArray(payload), true)
+    assert.equal(validateNews(payload).ok, true)
+    assert.equal(payload[0].enteredBy, '录入员A')
     void out
   } finally {
     rmSync(dir, { recursive: true, force: true })

@@ -546,15 +546,17 @@ function runPartPasses(o: PartRunOpts): { xml: string; applied: number; ins: num
         }
         continue
       }
-      // 同段按原始 charStart 升序（delta 是整段平移量，不改变相对顺序）
-      list.sort((a, b) => a.c.charStart - b.c.charStart || a.c.charEnd - b.c.charEnd || a.i - b.i)
+      // 同段按段内原始偏移升序（P0 #2：表格块用 locator.charStart 段内偏移，不混用整表偏移）
+      const segStartOf = (c: TrackedChange): number => (typeof c.locator?.charStart === 'number' ? c.locator.charStart : c.charStart)
+      const segEndOf = (c: TrackedChange): number => (typeof c.locator?.charEnd === 'number' ? c.locator.charEnd : c.charEnd)
+      list.sort((a, b) => segStartOf(a.c) - segStartOf(b.c) || segEndOf(a.c) - segEndOf(b.c) || a.i - b.i)
       const claimed = new Set<number>()
       let prevEnd = -1
       for (const w of list) {
         const c = w.c
         // 段内偏移：locator 若显式给了 charStart/charEnd（表格块 → 单元格段内偏移），以它为准
-        const baseS = typeof c.locator?.charStart === 'number' ? c.locator.charStart : c.charStart
-        const baseE = typeof c.locator?.charEnd === 'number' ? c.locator.charEnd : c.charEnd
+        const baseS = segStartOf(c)
+        const baseE = segEndOf(c)
         const cs = baseS + w.delta
         const ce = baseE + w.delta
         const bad = (why: string): void => { o.problems.push(`${label(c, w.i)} 段${pi}：${why}`) }
@@ -612,7 +614,7 @@ function runPartPasses(o: PartRunOpts): { xml: string; applied: number; ins: num
         expDel += plan.del
         o.appliedIdx.push(w.i)
         o.onApplied(w)
-        o.recordEdit({ pi, cs: c.charStart, ce: c.charEnd, delta: c.new.length - c.old.length, partUri: o.partUri })
+        o.recordEdit({ pi, cs: baseS, ce: baseE, delta: c.new.length - c.old.length, partUri: o.partUri })
         prevEnd = b
         progressed = true
       }
@@ -634,10 +636,11 @@ function runPartPasses(o: PartRunOpts): { xml: string; applied: number; ins: num
       pending = []
       break
     }
-    // 被推迟的改动：按「同段中原始 ce ≤ 本条 cs 的已应用编辑」累计长度差
+    // 被推迟的改动：按「同段中段内原始 ce ≤ 本条段内 cs 的已应用编辑」累计长度差（P0 #2）
     for (const w of next) {
+      const wStart = typeof w.c.locator?.charStart === 'number' ? w.c.locator.charStart : w.c.charStart
       let d = 0
-      for (const e of o.appliedEditsFor(w.pi)) if (e.ce <= w.c.charStart) d += e.delta
+      for (const e of o.appliedEditsFor(w.pi)) if (e.ce <= wStart) d += e.delta
       w.delta = d
     }
     pending = next

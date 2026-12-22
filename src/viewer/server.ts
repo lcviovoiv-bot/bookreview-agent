@@ -313,14 +313,32 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     if (!anchor || typeof anchor.blockId !== 'string' || !anchor.blockId) throw bad('ACTION_INVALID', 'edit 必带 anchor.blockId')
     const block = state.bm.blocks.find(b => b.blockId === anchor.blockId)
     if (!block) throw bad('ACTION_INVALID', `anchor.blockId=${anchor.blockId} 不在 bookmap 中`)
-    const blockText = block.text ?? ''
+    const origBlockText = block.text ?? ''
+    // P0 #4：优先按当前有效（未撤销）同块 edit 动作重放出的工作文本校验（支持浏览器连续手改），
+    // 若与重放文本不符再回退校验原始 block.text（兼容基于原始偏移的 API 调用方）。
+    const undone = new Set<string>()
+    for (const a of state.actions) {
+      if (a.action === 'undo' && typeof a.targetActionId === 'string') undone.add(a.targetActionId)
+    }
+    let workBlockText = origBlockText
+    for (const a of state.actions) {
+      if (a.action !== 'edit' || undone.has(a.actionId)) continue
+      const bef = a.before as { blockId?: string; charStart?: number; charEnd?: number } | undefined
+      const aft = a.after as { blockId?: string; text?: string } | undefined
+      if (bef?.blockId === anchor.blockId && typeof bef.charStart === 'number' && typeof bef.charEnd === 'number' && typeof aft?.text === 'string') {
+        workBlockText = applyEditToBlock(workBlockText, bef.charStart, bef.charEnd, aft.text)
+      }
+    }
     const before = body.before as { blockId: string; charStart: number; charEnd: number; text: string } | undefined
     const after = body.after as { blockId: string; charStart: number; charEnd: number; text: string } | undefined
     if (!before || !after) throw bad('ACTION_INVALID', 'edit 必带 before / after')
     if (before.blockId !== anchor.blockId || after.blockId !== anchor.blockId) {
       throw bad('ACTION_INVALID', 'before.blockId / after.blockId 必须等于 anchor.blockId（只允许块内编辑）')
     }
-    if (blockText.slice(before.charStart, before.charEnd) !== before.text) {
+    const blockText = workBlockText.slice(before.charStart, before.charEnd) === before.text
+      ? workBlockText
+      : (origBlockText.slice(before.charStart, before.charEnd) === before.text ? origBlockText : null)
+    if (blockText === null) {
       throw bad('EDIT_MISMATCH', 'before.text 与块原文不一致（偏移或文本有误）')
     }
     const afterBlockText = applyEditToBlock(blockText, before.charStart, before.charEnd, after.text)
@@ -422,6 +440,19 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     const bookId = bm.bookId
     const outDir = join(workspaceDir, 'runs', bookId)
     const total = expectedCheckpoints(arm, bm.chapters.length, windows.length)
+    // P0 #1：若首页上传了格式修改规范（runtime.json.formatRequestId），透传复制到本次 run 目录供格式调整页签消费
+    try {
+      const wsRt = readRuntime(join(workspaceDir, 'runtime.json')) as { formatRequestId?: unknown } | null
+      const reqId = typeof wsRt?.formatRequestId === 'string' && wsRt.formatRequestId.trim() ? wsRt.formatRequestId.trim() : ''
+      if (reqId) {
+        const specSrc = join(workspaceDir, 'specs', `${reqId}.request.json`)
+        if (existsSync(specSrc)) {
+          const fmtDir = join(outDir, 'format')
+          mkdirSync(fmtDir, { recursive: true })
+          writeJson(join(fmtDir, 'request.json'), JSON.parse(readFileSync(specSrc, 'utf8')))
+        }
+      }
+    } catch { /* 格式规范复制失败不阻断审阅发起 */ }
 
     const job = jobs.start({
       docPath, fileName, outDir, bookId,
@@ -446,8 +477,11 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         job.error = `审阅完成但产物不可用：${e instanceof Error ? e.message : String(e)}`
       }
     } else if (job.status === 'done' && loaded && paths.root !== job.outDir) {
-      // 已有别的书在工作台里：切到刚审完的这本
-      try { loadInto(job.outDir) } catch { /* 保留当前书，前端会看到 job.outDir */ }
+      // 已有别的书在工作台里：切到刚审完的这本（P1 #16：不静默吞错）
+      try { loadInto(job.outDir) } catch (e) {
+        job.status = 'error'
+        job.error = `审阅完成但切换产物目录失败：${e instanceof Error ? e.message : String(e)}`
+      }
     }
     sendJson(res, 200, { ok: true, job, loaded, outDir: paths.root })
   }
@@ -568,8 +602,32 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         } catch (e) {
           throw e instanceof BrError ? e : new BrError('FORMAT_REQUEST_INVALID', e instanceof Error ? e.message : String(e))
         }
-        // 编译结果落 <workspace>/specs/<requestId>.request.json（供 CLI format --request 消费）
+        // 编译结果落 <workspace>/specs/<requestId>.request.json，并记入工作区 runtime.json.formatRequestId（P0 #1）
         writeJson(join(workspaceDir, 'specs', `${requestId}.request.json`), compiled.request)
+        try {
+          const rtFile = join(workspaceDir, 'runtime.json')
+          const curRt = readRuntime(rtFile)
+          const nextRt: RuntimeInfo = {
+            ...(curRt ?? {
+              baseUrl: llmBaseUrl,
+              model: llmModel,
+              contextWindow: 32768,
+              maxOutputTokens: 4096,
+              jsonMode: false,
+              reasoningEffort: null,
+              throughputIn: 0,
+              throughputOut: 0,
+              probedAt: nowIso(),
+              source: 'live',
+              arm: 'B',
+              formatRequestId: null,
+              formatCalls: 0,
+              contextBudget: { totalChars: 19600, level: 0, cuts: [] },
+            }),
+            formatRequestId: requestId,
+          }
+          writeJson(rtFile, nextRt)
+        } catch { /* ignore */ }
         sendJson(res, 200, {
           ok: true,
           fileName: saved.fileName,
@@ -632,13 +690,25 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         return
       }
       case '/api/recheck': {
-        // v2.0 §3.5 ③ + B-13：返稿增量复核（默认出计划；body.execute=true 时真正按 reviewChapterIds 执行 runRecheck）
+        // v2.0 §3.5 ③ + B-13 + P0-2：返稿增量复核（传入 fileName 时解析新稿 newBm，执行时写入隔离目录避免原地覆盖）
         requireLoaded()
         const { planRecheck, runRecheck } = (await import('../agents/recheck.ts')) as unknown as {
           planRecheck: (oldBm: unknown, newBm: unknown, req: unknown) => unknown
           runRecheck: (input: Record<string, unknown>) => Promise<unknown>
         }
-        const oldBm = body.oldBookmap && typeof body.oldBookmap === 'object' ? body.oldBookmap : state.bm
+        let oldBm: unknown = body.oldBookmap && typeof body.oldBookmap === 'object' ? body.oldBookmap : state.bm
+        let newBm: unknown = state.bm
+        let resolvedDocPath = typeof body.docPath === 'string' && body.docPath.trim() ? body.docPath.trim() : state.bm.sourcePath
+        if (typeof body.fileName === 'string' && body.fileName.trim()) {
+          const safeName = basename(body.fileName.trim())
+          const upPath = join(workspaceDir, 'uploads', safeName)
+          if (!existsSync(upPath)) throw new BrError('UPLOAD_NOT_FOUND', `未找到已上传的返稿文件：${safeName}`)
+          const { parseDocument } = (await import('../doc/index.ts')) as unknown as { parseDocument: (p: string) => Promise<unknown> }
+          const { buildBookmap } = (await import('../structure/bookmap.ts')) as unknown as { buildBookmap: (d: unknown) => unknown }
+          newBm = buildBookmap(await parseDocument(upPath))
+          oldBm = state.bm
+          resolvedDocPath = upPath
+        }
         const request = {
           scope: body.scope === 'chapters' ? 'chapters' : 'all',
           mode: body.mode === 'full' ? 'full' : 'incremental',
@@ -646,14 +716,12 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
         }
         if (body.execute === true) {
-          const docPath = typeof body.docPath === 'string' && body.docPath.trim()
-            ? body.docPath.trim()
-            : state.bm.sourcePath
+          const recheckOut = join(workspaceDir, 'runs', `${state.bm.bookId}-recheck-${Date.now()}`)
           const result = await runRecheck({
             oldBm,
-            newBm: state.bm,
-            outDir: paths.root,
-            docPath,
+            newBm,
+            outDir: recheckOut,
+            docPath: resolvedDocPath,
             baseUrl: llmBaseUrl,
             model: llmModel,
             apiKey: llmApiKey,
@@ -661,10 +729,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             arm: typeof body.arm === 'string' ? body.arm : 'A',
             request,
           })
-          sendJson(res, 200, { ok: true, plan: result, executed: true })
+          sendJson(res, 200, { ok: true, plan: result, executed: true, outDir: recheckOut })
           return
         }
-        const plan = planRecheck(oldBm, state.bm, request)
+        const plan = planRecheck(oldBm, newBm, request)
         sendJson(res, 200, { ok: true, plan })
         return
       }

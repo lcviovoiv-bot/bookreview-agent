@@ -492,10 +492,11 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     const allow = new Set(scopedIds)
     const chapters = bmInput.chapters.filter((c) => allow.has(c.chapterId))
     const blocks = bmInput.blocks.filter((b) => allow.has(b.chapterId))
-    if (chapters.length > 0) {
-      bm = { ...bmInput, chapters, blocks }
-      warnings.push(`增量返稿复核：仅审受影响章节 ${chapters.map((c) => c.chapterId).join(', ')}（共 ${chapters.length}/${bmInput.chapters.length} 章）`)
+    if (chapters.length === 0) {
+      throw new BrError('REVIEW_SCOPE_EMPTY', `增量复核指定的 chapterIds 在书稿中无一匹配：${scopedIds.join(', ')}`)
     }
+    bm = { ...bmInput, chapters, blocks }
+    warnings.push(`增量返稿复核：仅审受影响章节 ${chapters.map((c) => c.chapterId).join(', ')}（共 ${chapters.length}/${bmInput.chapters.length} 章）`)
   }
   const written: string[] = []
   const put = (rel: string): void => {
@@ -795,6 +796,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
             res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
               precision,
               includeProof: true,
+              ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
             })
           } catch (e) {
             // 凭证失效（rev-dr D-1）：**不落检查点、不写 window-results**——
@@ -1102,7 +1104,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     }
   }
 
-  // ---- B-10：STEM 公式抽取 + 符号一致性台账（OMML / LaTeX / 只读 OCR 侧车；纯确定性、零外联） ----
+  // ---- B-10 + P0-4：STEM 公式抽取 + 符号一致性台账（OMML / LaTeX / 只读 OCR 侧车；纯确定性、零外联） ----
+  let stemComments: ReviewDocument['comments'] = []
   try {
     const stemInputs: import('../stem/symbol-ledger.ts').SymbolFormulaInput[] = []
     if (bm.source === 'docx' && typeof bm.sourcePath === 'string' && existsSync(bm.sourcePath)) {
@@ -1167,29 +1170,43 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       if (stemLedger.issues.length > 0) {
         warnings.push(`STEM 符号台账检出 ${stemLedger.issues.length} 处公式符号一致性待核项（详见 stem-ledger.json）`)
       }
+      if (Array.isArray(stemLedger.comments) && stemLedger.comments.length > 0) {
+        stemComments = stemLedger.comments as ReviewDocument['comments']
+      }
     }
   } catch (e) {
     warnings.push(`STEM 公式台账跳过: ${errMsg(e)}`)
   }
 
-  // ---- B-9：从已装载的 M-K2 / M-K3 知识包抽取权威原文池，供 arbitrate 对 cite_suspect 做 Myers 近邻 Diff ----
+  // ---- B-9 + P0-3：从已装载且已审签的 M-K2 / M-K3 知识包抽取权威原文池（严格守 asOf / signedOff / staleAtReview 红线） ----
   const citeAuthorities: {
-    entryId: string; packId: string; kind?: string; text: string; packVersion: string; effectiveFrom: string | null; packBuiltAt: string
+    entryId: string; packId: string; kind?: string; text: string; packVersion: string; effectiveFrom: string | null; packBuiltAt: string; supersedes?: string | null
   }[] = []
+  const isStaleAffairs = Boolean(kbRes?.staleAtReview)
   for (const lp of loadedPacks) {
     const pid = lp.manifest.packId
     if (!pid.startsWith('M-K2') && !pid.startsWith('M-K3')) continue
+    if (!lp.signedOff) continue // 红线：未审签包只读不裁决，严禁升格 rule_k
+    if (isStaleAffairs && pid.startsWith('M-K2')) continue // 红线：超期时政包（>14天）严禁产出 rule_k
     for (const e of lp.entries) {
+      if (pid.startsWith('M-K2') && e.kind !== 'speech' && e.kind !== 'affairs' && e.kind !== 'org') continue
       const txt = typeof e.text === 'string' ? e.text.trim() : ''
       if (txt.length < 6) continue
+      const meta = (e.meta ?? {}) as Record<string, unknown>
+      const efRaw = typeof meta.effectiveFrom === 'string' ? meta.effectiveFrom.trim()
+        : (typeof meta.validFrom === 'string' ? meta.validFrom.trim() : '')
+      // 红线：M-K2/M-K2N/M-K3 必带有效 effectiveFrom 且 ≤ asOf（永不取晚于 asOf 的条目）
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(efRaw) || efRaw > asOf) continue
+      const sup = typeof meta.supersedes === 'string' && meta.supersedes.trim() ? meta.supersedes.trim() : null
       citeAuthorities.push({
         entryId: e.entryId,
         packId: pid,
         kind: e.kind,
         text: txt,
         packVersion: lp.manifest.version,
-        effectiveFrom: (lp.manifest as unknown as { dataAsOf?: string | null }).dataAsOf ?? null,
+        effectiveFrom: efRaw,
         packBuiltAt: lp.manifest.builtAt,
+        supersedes: sup,
       })
     }
   }
@@ -1232,6 +1249,19 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   else warnings.push('fuse 不可用：review.json 为最小桩（comments 只含 mechanical findings）')
 
   const doc: ReviewDocument = fuseOut ? fuseOut.doc : fallbackDoc(bm, mech.findings, asOf)
+  // P0-4：把 STEM 符号一致性待核项（triage:'risk' / 禁升 BLOCKER/CRITICAL）去重并入 review.json，使工作台与报告可见
+  if (stemComments.length > 0) {
+    const existingIds = new Set(doc.comments.map((c) => c.commentId))
+    for (const sc of stemComments) {
+      if (existingIds.has(sc.commentId)) continue
+      existingIds.add(sc.commentId)
+      doc.comments.push(sc)
+      doc.stats.total = doc.comments.length
+      doc.stats.byTriage[sc.triage] = (doc.stats.byTriage[sc.triage] ?? 0) + 1
+      doc.stats.bySeverity[sc.severity] = (doc.stats.bySeverity[sc.severity] ?? 0) + 1
+      doc.stats.byPolicy[sc.actionPolicy] = (doc.stats.byPolicy[sc.actionPolicy] ?? 0) + 1
+    }
+  }
   const disagreement: DisagreementLike[] = fuseOut ? fuseOut.disagreement ?? [] : []
   const unanchoredOut: ModelCandidate[] = fuseOut ? fuseOut.unanchored ?? unanchored : unanchored
 
@@ -1299,7 +1329,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         ...(editorFocus ? { editorFocus } : {}),
       })
     }
-  } catch {
+  } catch (e) {
+    warnings.push(`出版国标合规补丁运行失败（已降级跳过）: ${errMsg(e)}`)
     compliance = null
   }
 
@@ -1350,8 +1381,13 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   put('report.md')
   put('report.html')
 
-  // ---- runtime.json ----
-  const rt = defaultRuntime(o.baseUrl, o.model)
+  // ---- runtime.json（P0-5：保留 outDir 既有 userPrompt / doctor 探测字段，写回 userPrompt 与 prefixCache） ----
+  let prevRtObj: Record<string, unknown> = {}
+  try {
+    const rawPrev = JSON.parse(readFileSync(join(outDir, 'runtime.json'), 'utf8'))
+    if (rawPrev && typeof rawPrev === 'object') prevRtObj = rawPrev as Record<string, unknown>
+  } catch { /* no prior runtime.json */ }
+  const rt = { ...prevRtObj, ...defaultRuntime(o.baseUrl, o.model) } as ReturnType<typeof defaultRuntime> & Record<string, unknown>
   rt.arm = arm
   rt.precision = precision
   rt.source = detectSource(o.baseUrl)
@@ -1362,6 +1398,9 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   rt.maxOutputTokens = reserveOut
   // PARSE_REF 调用数**另计**（方案 §3「PARSE_REF ≤10/本（另计）」），不进 baseCalls / 328 / 492
   rt.parseRefCalls = parseRefCalls
+  if (resolvedUserPrompt) rt.userPrompt = resolvedUserPrompt
+  const prefixCache = (llm as { prefixCache?: typeof rt.prefixCache }).prefixCache
+  if (prefixCache) rt.prefixCache = prefixCache
   // 追加可选字段（CONTRACTS 允许「只增可选」）：书稿规模与单窗 token 预检（本地估算上界，非实测）
   rt.tokenEstimate = {
     manuscriptChars,

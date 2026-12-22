@@ -124,6 +124,21 @@ export function markdownToHtml(markdown: string): MdToHtmlResult {
     // 空行
     if (ln.trim() === '') { i += 1; continue }
 
+    // 围栏代码块（P1 #6：正确渲染合规提示词等 ``` 代码块）
+    const fm = /^\s*```(\S*)\s*$/.exec(ln)
+    if (fm) {
+      i += 1
+      const codeLines: string[] = []
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i]!)) {
+        codeLines.push(lines[i]!)
+        i += 1
+      }
+      if (i < lines.length) i += 1
+      const langCls = fm[1] ? ` class="lang-${escapeHtml(fm[1])}"` : ''
+      out.push(`<pre><code${langCls}>${escapeHtml(codeLines.join('\n'))}</code></pre>`)
+      continue
+    }
+
     // 分隔线
     if (/^\s*---+\s*$/.test(ln)) { out.push('<hr>'); i += 1; continue }
 

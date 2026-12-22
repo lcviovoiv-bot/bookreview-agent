@@ -103,7 +103,11 @@ export async function runProof(
   const wctx = buildWindowContext(bm, win, ctxInput)
   const prompt = renderPromptSegments('proof', { context: wctx.text })
   if (typeof opts.userPrompt === 'string' && opts.userPrompt.trim() !== '') {
-    prompt.task = prompt.task ? `${prompt.task}\n\n${opts.userPrompt.trim()}` : opts.userPrompt.trim()
+    const up = opts.userPrompt.trim()
+    const ruleIdx = prompt.task.indexOf('## 输出规则')
+    prompt.task = ruleIdx >= 0
+      ? `${prompt.task.slice(0, ruleIdx)}${up}\n\n${prompt.task.slice(ruleIdx)}`
+      : (prompt.task ? `${prompt.task}\n\n${up}` : up)
   }
   // v2.0 Prefix-First（§3.2.1）：三段式 [system, shared?, task?]；首行 TASK: PROOF 契约不变。
   const messages = prefixFirstMessages(prompt)

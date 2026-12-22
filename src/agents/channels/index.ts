@@ -337,7 +337,9 @@ export function buildBookContext(bm: BookMap, ctx: ChannelContext, maxChars = 0,
       let s = `### ${c.chapterId} ${c.title}\n${chapterMicroSummary(bm, ctx, c.chapterId)}`
       if (opts.ftsDb) {
         const q = opts.ftsQueryForChannel?.(channelOf(opts)) ?? CHANNEL_FTS_QUERIES[channelOf(opts)] ?? '术语 数据'
-        const ids = resolveFtsBlockIds(opts.ftsDb, q, bm, Math.max(0, Math.floor(opts.ftsTopKPerChapter ?? 3)))
+        const chapterBlockIds = new Set(c.blockIds ?? [])
+        const allIds = resolveFtsBlockIds(opts.ftsDb, q, bm, Math.max(0, Math.floor((opts.ftsTopKPerChapter ?? 3) * 10)))
+        const ids = allIds.filter((id) => chapterBlockIds.has(id)).slice(0, Math.max(0, Math.floor(opts.ftsTopKPerChapter ?? 3)))
         const byId = new Map<string, string>()
         for (const b of bm.blocks ?? []) if (b && typeof b.blockId === 'string') byId.set(b.blockId, typeof b.text === 'string' ? b.text : '')
         const hits = ids.map((id) => `〔${id}〕${cpSliceText(byId.get(id) ?? '', 600)}`)
@@ -497,7 +499,11 @@ export async function runChannelDetailed(
     if (channel === 'C5') vars.citationAudit = citationAuditText(ctx.citationAudit)
     const prompt = renderPromptSegments(channel, vars)
     if (typeof opts.userPrompt === 'string' && opts.userPrompt.trim() !== '') {
-      prompt.task = prompt.task ? `${prompt.task}\n\n${opts.userPrompt.trim()}` : opts.userPrompt.trim()
+      const up = opts.userPrompt.trim()
+      const ruleIdx = prompt.task.indexOf('## 输出规则')
+      prompt.task = ruleIdx >= 0
+        ? `${prompt.task.slice(0, ruleIdx)}${up}\n\n${prompt.task.slice(ruleIdx)}`
+        : (prompt.task ? `${prompt.task}\n\n${up}` : up)
     }
 
     let ok = false

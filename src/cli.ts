@@ -515,7 +515,12 @@ async function cmdRecheck(a: Args): Promise<number> {
   const parsed = await parseDocument(resolve(newDoc))
   const newBm = buildBookmap(parsed)
   const o = commonOpts(a)
-  const outDir = resolve(str(a.flags.out) ?? oldDir)
+  const resolvedOldDir = resolve(oldDir)
+  const defaultOutDir = `${resolvedOldDir}-recheck-${new Date().toISOString().replace(/[:.]/g, '-')}`
+  const outDir = resolve(str(a.flags.out) ?? defaultOutDir)
+  if (!bool(a.flags['plan-only']) && outDir === resolvedOldDir && existsSync(join(resolvedOldDir, 'review.json'))) {
+    throw new BrError('RECHECK_OUTDIR_CONFLICT', `禁止将返稿复核输出原地覆盖已有 review.json 的旧目录（会破坏 actions.jsonl 重放）；请指定新的 --out 目录`)
+  }
   const mode = str(a.flags.mode) === 'full' ? 'full' : 'incremental'
   const scope = str(a.flags.scope) === 'chapters' ? 'chapters' : 'all'
   const chaptersRaw = str(a.flags.chapters) ?? ''

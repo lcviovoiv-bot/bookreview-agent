@@ -245,7 +245,8 @@ export async function runRecheck(input: RecheckInput): Promise<RecheckResult> {
   let runResult: Record<string, unknown> | null = null
   let reviewedChapters = 0
 
-  if (input.run !== null && plan.reviewChapterIds.length > 0) {
+  // P1-1：未传自定义 run 且未传 docPath 时只出计划不执行（不调 parseDocument(undefined) 崩溃）
+  if (input.run !== null && plan.reviewChapterIds.length > 0 && (typeof input.run === 'function' || Boolean(input.docPath))) {
     const exec = input.run ?? (async (o: Record<string, unknown>) => {
       const mod = (await import('./run-review.ts')) as unknown as {
         runReview: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>
@@ -262,10 +263,22 @@ export async function runRecheck(input: RecheckInput): Promise<RecheckResult> {
       ...(input.arm ? { arm: input.arm } : {}),
       ...(input.precision ? { precision: input.precision } : {}),
       ...(input.packsDir ? { packsDir: input.packsDir } : {}),
-      // 增量复核的范围：只审改动章（run-review 不认该参数时按全量执行，由调用方据 plan 披露）
+      // 增量复核的范围：只审改动章（run-review 已支持按 chapterIds 裁剪）
       chapterIds: plan.reviewChapterIds,
     })
-    reviewedChapters = plan.reviewChapterIds.length
+    // P1-1：根据 runResult 真实完成态扣减未完成章节（401 中止 / 未完成窗不假装审过）
+    const authAborted = Boolean((runResult as { authAborted?: unknown })?.authAborted)
+    const unfinWins = Array.isArray((runResult as { unfinishedWindows?: unknown })?.unfinishedWindows)
+      ? ((runResult as { unfinishedWindows: string[] }).unfinishedWindows)
+      : []
+    if (authAborted) {
+      reviewedChapters = 0
+    } else if (unfinWins.length > 0) {
+      const incompleteCh = new Set(unfinWins.map((w) => String(w).split('.')[0]))
+      reviewedChapters = plan.reviewChapterIds.filter((ch) => !incompleteCh.has(ch)).length
+    } else {
+      reviewedChapters = plan.reviewChapterIds.length
+    }
   }
 
   let workflow: WorkflowState | null = null

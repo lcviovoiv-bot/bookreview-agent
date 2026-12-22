@@ -540,7 +540,7 @@ export function uiSnapshot(state: ViewerState): UiSnapshot {
   const all = state.effective?.comments ?? []
   const stats = viewerStats(state)
   const texts = statsTexts(stats)
-  const groups = batchGroups(all)
+  const groups = batchGroups(all, state.coreBlockIds)
   const idsOf = new Map<string, string[]>()
   for (const g of groups.values()) for (const id of g.commentIds) idsOf.set(id, g.commentIds)
   const batchIds: string[] = []

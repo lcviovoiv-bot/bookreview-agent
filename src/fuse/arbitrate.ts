@@ -1051,15 +1051,27 @@ function buildRiskDrafts(
 ): CommentDraft[] {
   const drafts: CommentDraft[] = []
   if (risks.length === 0) return drafts
-  const first = risks[0]!
+  // P1-2：优先检查簇内 cite_suspect（使用其自身精确区间而非簇首 anchor），命中 Myers 近邻 Diff 独立升格产出
+  const remaining: Unit[] = []
+  for (const u of risks) {
+    if (u.kind === 'cite' && u.model) {
+      const ownAnchor: AnchorSpan = { blockId: u.blockId, charStart: u.charStart, charEnd: u.charEnd }
+      const diffPlan = planCiteDiff(u.model, ownAnchor, blockMap, citeAuthorities)
+      if (diffPlan) {
+        drafts.push(diffPlan)
+        continue
+      }
+    }
+    remaining.push(u)
+  }
+  if (remaining.length === 0) return drafts
+  const first = remaining[0]!
   let plan: CommentDraft | null = null
   if (first.kind === 'krisk' && first.k) plan = planKbRisk(first.k, anchor)
-  else if (first.kind === 'cite' && first.model) {
-    plan = planCiteDiff(first.model, anchor, blockMap, citeAuthorities) ?? planModelRisk(first.model, anchor)
-  } else if (first.kind === 'mrisk' && first.model) plan = planModelRisk(first.model, anchor)
+  else if ((first.kind === 'mrisk' || first.kind === 'cite') && first.model) plan = planModelRisk(first.model, anchor)
   if (!plan) return drafts
   const extraEv: Evidence[] = []
-  for (const other of risks.slice(1)) {
+  for (const other of remaining.slice(1)) {
     if (other.kind === 'krisk' && other.k) extraEv.push(...planKbRisk(other.k, anchor).evidence)
     else if ((other.kind === 'mrisk' || other.kind === 'cite') && other.model) extraEv.push(...candidateEvidence(other.model))
   }
@@ -1098,11 +1110,12 @@ export function arbitrate(input: FuseInput): FuseOutput {
   const units: Unit[] = []
   const unanchored: ModelCandidate[] = [...(input.unanchored ?? [])]
   const built: BuiltComment[] = []
-  // B-9：汇总 K 包权威原文池（调用方显式传 citeAuthorities 优先，同时吸收 kb / kbRisk 的 basis.refText）
+  // P0-3：汇总 K 包权威原文池（严禁吸收已降级的 input.kbRisk 与 M-K1 辞书词条，只认已过红线的 M-K2/M-K3 rule_k）
   const citeAuthorityPool: AuthorityItem[] = [...(input.citeAuthorities ?? [])]
   const seenAuth = new Set(citeAuthorityPool.map(a => `${a.packId}::${a.entryId}::${a.text}`))
-  for (const kb of [...(input.kb ?? []), ...(input.kbRisk ?? [])]) {
+  for (const kb of input.kb ?? []) {
     if (!kb) continue
+    if (!kb.packId.startsWith('M-K2') && !kb.packId.startsWith('M-K3')) continue
     const item = authorityItemFromKbFinding(kb)
     if (!item) continue
     const k = `${item.packId}::${item.entryId}::${item.text}`
@@ -1207,8 +1220,12 @@ export function arbitrate(input: FuseInput): FuseOutput {
       plan.relatedCommentIds = uniq(models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : [])))
       const b = buildComment(plan, bm, ctx.taken)
       if (b) built.push(b)
-      // rule_k 命中已覆盖同锚点的 cite_suspect（不再单列 risk）；其它 risk 仍照常出条目
-      for (const d of buildRiskDrafts(risks.filter(u => u.kind !== 'cite'), clRiskAnchor, blockMap, citeAuthorityPool)) {
+      // P1-2：仅当 rule_k 区间完整覆盖 cite_suspect 时才抑制 cite（防止人名/法规名命中吞掉后半句引文错字）
+      const unsubsumedRisks = risks.filter((u) => {
+        if (u.kind !== 'cite') return true
+        return !ks.some((ku) => ku.charStart <= u.charStart && ku.charEnd >= u.charEnd)
+      })
+      for (const d of buildRiskDrafts(unsubsumedRisks, clRiskAnchor, blockMap, citeAuthorityPool)) {
         const rb = buildComment(d, bm, ctx.taken)
         if (rb) built.push(rb)
       }

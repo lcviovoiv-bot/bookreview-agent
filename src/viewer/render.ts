@@ -165,8 +165,13 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number, batchCoun
   // M-1：全文修改只在「A 类 + 有替换文本 + 非核心部位 + 非涉政」时出现（batchGroups 判定），
   // 括号里是真实统计出的同规则同 old→new 可批量条目的 N 处，不是字面 N处。
   const canBatch = batchCount >= 1
-  // M-4：Myers 红绿逐字 Diff（旧引文 → 建议文本）
-  const diff = c.suggestedEdit ? myersDiffHtml(book?.quoteSelector?.exact ?? '', c.suggestedEdit.text) : null
+  // M-4 + P1-5：Myers 红绿逐字 Diff（insert 保留原文并标绿插入；无 suggestedEdit 的 KB-CITE-DIFF 用权威原文对照）
+  const exactTxt = book?.quoteSelector?.exact ?? ''
+  const diff = c.suggestedEdit
+    ? (c.suggestedEdit.kind === 'insert'
+        ? `<span class="d-eq">${esc(exactTxt)}</span><span class="d-ins">${esc(c.suggestedEdit.text)}</span>`
+        : myersDiffHtml(exactTxt, c.suggestedEdit.text))
+    : (c.basis?.ruleId === 'KB-CITE-DIFF' && c.basis.pack?.refText ? myersDiffHtml(exactTxt, c.basis.pack.refText) : null)
   // M-3：两层正交状态（判定 × 处置）+ confirmState
   const confirm = confirmLabel(c)
   const stateLine = `<span class="state s-verdict">判定：${esc(editorLabel(c.severity))} · ${esc(editorTriage(c.triage))}</span>` +
@@ -531,9 +536,9 @@ export function renderWorkspaceHtml(state: ViewerState): string {
 ${topbar}
 <span class="title">${loaded ? `《${esc(state.bookTitle)}》` : 'bookreview · 书稿与格式规范上传'}</span>
 <span class="counts" id="counts">${loaded ? esc(statsTxt.counts) : '尚未载入审阅结果'}</span>
-<span class="filters">${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>
+<span class="filters"${loaded ? '' : ' hidden'}>${optionsHtml('章', 'chapter', chapters, chapterText)}${optionsHtml('分流', 'triage', uniq(all.map(x => x.triage)), editorTriage)}${optionsHtml('级别', 'sev', uniq(all.map(x => x.severity)), editorLabel)}${optionsHtml('类别', 'cat', uniq(all.map(x => x.category)), categoryLabel)}</span>
 <span class="tabs"><button data-tab="review"${loaded ? ' class="on"' : ''}>审校</button><button data-tab="format">格式调整</button><button data-tab="new"${loaded ? '' : ' class="on"'}>首页上传 · 新建审阅</button></span>
-<button id="batch">${esc(ui.batchButtonText)}</button>
+<button id="batch"${loaded ? '' : ' disabled'}>${esc(ui.batchButtonText)}</button>
 <span class="note">${loaded
     ? `B 类 ${bCount} 条须逐条确认 · 导出请用命令行 <code>bookreview export</code>${unlocatable > 0 ? ` · <b>未定位 ${unlocatable} 条</b>（偏移不合法，右栏可见但无法标黄）` : ''}`
     : '上传书稿并发起审阅后，这里会显示审校双栏'}</span>

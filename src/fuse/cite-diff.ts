@@ -156,17 +156,31 @@ export function citeDiffBodyMarkdown(hit: CiteDiffHit): string {
 }
 
 /**
- * 由权威原文产生一个确定性替换建议：
- * 仅当片段与权威原文「等长且为若干处替换（无 insert/delete）」时才给 replace（逐字修正），
- * 其余（有缺漏 / 多字）→ null，只作待核候选交编辑确认。
+ * P0-4：由权威原文产生确定性替换建议：
+ *  - 若 quote 首尾带有成对引号（“” / 「」 / 『』 / ""），剥离后比对、生成替换时原样补回，避免吞引号；
+ *  - 若 diff 首尾出现权威原文多出的前缀/后缀 insert（边界未对齐，存在错替短引文风险），返回 null 交人工核改；
+ *  - 其余情形（句内错字替换、漏字补全、多字删去）返回 `{ kind: 'replace', text }` 供编辑在 L5 一键确认。
  */
 export function citeDiffSuggestedEdit(hit: CiteDiffHit): { kind: 'replace'; text: string } | null {
-  if (hit.quote.length !== hit.authority.text.length) return null
-  if (hit.diff.some((d) => d.kind !== 'equal')) {
-    const hasIndel = hit.diff.some((d) => d.kind === 'insert' || d.kind === 'delete')
-    if (hasIndel) return null
+  if (!hit.diff.some((d) => d.kind !== 'equal')) return null
+  const firstOp = hit.diff[0]
+  const lastOp = hit.diff[hit.diff.length - 1]
+  // 首尾两端是权威原文多出的大段前/后缀插入 → 疑似短引文截取边界未对齐，保守不给自动替换文本
+  if (firstOp && firstOp.kind === 'insert' && [...firstOp.text].length >= 2) return null
+  if (lastOp && lastOp.kind === 'insert' && [...lastOp.text].length >= 2) return null
+  const pairs: readonly [string, string][] = [['“', '”'], ['「', '」'], ['『', '』'], ['"', '"']]
+  let lead = ''
+  let trail = ''
+  for (const [l, r] of pairs) {
+    if (hit.quote.startsWith(l) && hit.quote.endsWith(r) && !hit.authority.text.startsWith(l) && !hit.authority.text.endsWith(r)) {
+      lead = l
+      trail = r
+      break
+    }
   }
-  return { kind: 'replace', text: hit.authority.text }
+  const text = `${lead}${hit.authority.text}${trail}`
+  if (text === hit.quote) return null
+  return { kind: 'replace', text }
 }
 
 export interface CiteDiffOptions {
@@ -186,7 +200,11 @@ function myersDiffCached(a: string, b: string): MyersDiffResult {
   const hit = DIFF_CACHE.get(k)
   if (hit) return hit
   const r = myersDiff(a, b, { threshold: CITE_SIMILARITY_GATE })
-  if (DIFF_CACHE.size < 500) DIFF_CACHE.set(k, r)
+  if (DIFF_CACHE.size >= 500) {
+    const oldest = DIFF_CACHE.keys().next().value
+    if (oldest !== undefined) DIFF_CACHE.delete(oldest)
+  }
+  DIFF_CACHE.set(k, r)
   return r
 }
 
@@ -232,7 +250,24 @@ export function buildCiteDiff(input: CiteDiffInput, opts: CiteDiffOptions = {}):
     if (d.similarity < simGate || d.similarity >= 1) continue
     const diff = d.ops.map((op) => ({ kind: op.kind, text: op.text }))
     const f = d.firstDifference
-    const diffNote = `首个差异在第 ${f.charStart + 1} 字：稿件「${f.oldText || '∅'}」≠ 权威「${f.newText || '∅'}」（…${f.before}【${f.oldText || '∅'}→${f.newText || '∅'}】${f.after}…）`
+    // P1-5：若首个差异为相邻互补 insert + delete（单字/词替换），合并展示为【旧→新】而非【∅→新】
+    let oldDisp = f.oldText
+    let newDisp = f.newText
+    let afterDisp = f.after
+    const firstNonEqIdx = d.ops.findIndex((op) => op.kind !== 'equal')
+    if (firstNonEqIdx >= 0 && firstNonEqIdx + 1 < d.ops.length) {
+      const o1 = d.ops[firstNonEqIdx]!
+      const o2 = d.ops[firstNonEqIdx + 1]!
+      if (o1.kind === 'insert' && o2.kind === 'delete' && o1.aEnd === o2.aStart) {
+        oldDisp = o2.text
+        newDisp = o1.text
+        afterDisp = f.after.startsWith(o2.text) ? f.after.slice(o2.text.length) : f.after
+      } else if (o1.kind === 'delete' && o2.kind === 'insert' && o1.aEnd === o2.aStart) {
+        oldDisp = o1.text
+        newDisp = o2.text
+      }
+    }
+    const diffNote = `首个差异在第 ${f.charStart + 1} 字：稿件「${oldDisp || '∅'}」≠ 权威「${newDisp || '∅'}」（…${f.before}【${oldDisp || '∅'}→${newDisp || '∅'}】${afterDisp}…）`
     hits.push({
       authority: a,
       basis: {

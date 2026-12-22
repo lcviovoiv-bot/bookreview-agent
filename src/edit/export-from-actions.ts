@@ -35,7 +35,7 @@ export interface ExportFromActionsInput {
   now?: Date
 }
 
-type DocxLocatorLite = { partUri: string; paraIndexInPart: number; cellRef?: string; noteId?: string; charStart?: number; charEnd?: number }
+type DocxLocatorLite = { partUri: string; paraIndexInPart: number; cellRef?: string; tblIndex?: number; noteId?: string; charStart?: number; charEnd?: number }
 type TrackedChangeInput = Pick<ChangeRecord, 'commentId' | 'blockId' | 'charStart' | 'charEnd' | 'old' | 'new' | 'docxParagraph'> & { locator?: DocxLocatorLite }
 /** docx-track 的返回形状（只用到这几个字段；unprocessed = 未处理区清单）。 */
 interface TrackedExportLike {
@@ -169,12 +169,12 @@ function systemChange(
         ? (dl.cells.get(`${dl.partUri}|${tblIdx}|${m.cellRef}`) ?? dl.cells.get(`${dl.partUri}|${m.cellRef}`))
         : undefined
       if (m && cell) {
-        rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, charStart: m.localStart, charEnd: m.localEnd }
+        rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, ...(dl.tblIndex !== undefined ? { tblIndex: dl.tblIndex } : {}), charStart: m.localStart, charEnd: m.localEnd }
       } else {
         rec.docxLocator = { ...dl, cellRef: dl.cellRef } // 跨单元格 / 越界：退回整表首个单元格（不精确处理会跳过）
       }
     } else {
-      rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: dl.paraIndexInPart, ...(dl.cellRef ? { cellRef: dl.cellRef } : {}), ...(dl.noteId !== undefined ? { noteId: dl.noteId } : {}) }
+      rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: dl.paraIndexInPart, ...(dl.cellRef ? { cellRef: dl.cellRef } : {}), ...(dl.tblIndex !== undefined ? { tblIndex: dl.tblIndex } : {}), ...(dl.noteId !== undefined ? { noteId: dl.noteId } : {}) }
     }
   }
   if (batchId) rec.batchId = batchId

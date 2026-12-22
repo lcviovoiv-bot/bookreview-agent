@@ -121,6 +121,25 @@ export const VIEWER_SCRIPT = `var DATA=JSON.parse(document.getElementById('cua-d
 /* 局部增量更新（B-6）：所有写操作成功后用后端返回的 ui 快照更新统计/卡片/左栏块，不重载整页 */
 function notice(t){var n=document.getElementById('notice');if(!n)return;n.textContent=t;n.style.display='block';setTimeout(function(){n.style.display='none'},3000)}
 function parseHtml(h){try{var d=new DOMParser().parseFromString(String(h||''),'text/html');return d.body?d.body.firstElementChild:null}catch(e){return null}}
+function normCid(c){c=String(c||'');return c.indexOf('c-')===0?c:'c-'+c}
+function rawCid(c){c=String(c||'');return c.indexOf('c-')===0?c.slice(2):c}
+function patchDom(cards,blocks){
+  if(cards){Object.keys(cards).forEach(function(cid){
+    var old=document.getElementById('card-'+normCid(cid))||document.getElementById('card-'+cid);
+    if(!old||!old.parentNode)return;
+    var wasOn=old.classList.contains('on');
+    var n=parseHtml(cards[cid]);
+    if(n){if(wasOn)n.classList.add('on');old.parentNode.replaceChild(n,old)}
+  })}
+  if(blocks){Object.keys(blocks).forEach(function(bid){
+    var blks=document.querySelectorAll('.blk'),old=null;for(var i=0;i<blks.length;i++){if(blks[i].dataset.block===bid){old=blks[i];break}}
+    if(!old)return;var frag=parseHtml(blocks[bid]);if(!frag)return;
+    while(old.firstChild)old.removeChild(old.firstChild);
+    while(frag.firstChild)old.appendChild(frag.firstChild);
+    old.dataset.orig=blkText(old);
+  })}
+  applyFilter();
+}
 function applyUi(u){
   if(!u)return;
   DATA.ui=u;
@@ -131,17 +150,9 @@ function applyUi(u){
   if(u.errorrateText){var e3=document.getElementById('tb-errorrate');if(e3)e3.textContent=u.errorrateText}
   if(u.riskText){var e4=document.getElementById('tb-risk');if(e4)e4.textContent=u.riskText}
   if(u.batchButtonText){var e5=document.getElementById('batch');if(e5)e5.textContent=u.batchButtonText}
-  if(u.cards){Object.keys(u.cards).forEach(function(cid){var old=document.getElementById('card-'+cid);if(!old||!old.parentNode)return;var n=parseHtml(u.cards[cid]);if(n)old.parentNode.replaceChild(n,old)})}
-  if(u.blocks){Object.keys(u.blocks).forEach(function(bid){
-    var blks=document.querySelectorAll('.blk'),old=null;for(var i=0;i<blks.length;i++){if(blks[i].dataset.block===bid){old=blks[i];break}}
-    if(!old)return;var frag=parseHtml(u.blocks[bid]);if(!frag)return;
-    while(old.firstChild)old.removeChild(old.firstChild);
-    while(frag.firstChild)old.appendChild(frag.firstChild);
-    old.dataset.orig=blkText(old);
-  })}
-  applyFilter();
+  if(u.cards||u.blocks)patchDom(u.cards,u.blocks);else applyFilter();
 }
-function applyPatches(j){if(!j)return;if(j.cards)applyUi({cards:j.cards});if(j.blocks)applyUi({blocks:j.blocks})}
+function applyPatches(j){if(!j)return;if(j.cards||j.blocks)patchDom(j.cards,j.blocks)}
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error((j&&j.error&&j.error.message)||('HTTP '+r.status));if(j&&j.ui)applyUi(j.ui);applyPatches(j);return j})}).catch(function(e){notice(String(e&&e.message||e));return null})}
 function send(cid,action){var id=cid.indexOf('c-')===0?cid.slice(2):cid;return post('/api/action',{commentId:id,action:action,source:'ui',actor:'editor'})}
 function cur(){return document.querySelector('.card.on')}
@@ -155,8 +166,8 @@ function pdfShow(raw){var v=document.getElementById('pdfview'),t=document.getEle
 function focusPdf(cid){if(!cid)return;var v=document.getElementById('pdfview'),t=document.getElementById('textview');if(!v||!t)return;
   if(!v.querySelector('.pdfbox'))return; /* 无坐标表 / 无框 → 不切视图 */
   if(v.hidden)pdfShow(true);
-  var all=v.querySelectorAll('.pdfbox'),o=null;
-  for(var i=0;i<all.length;i++){all[i].classList.remove('on');if(all[i].dataset.cid===cid)o=all[i]}
+  var all=v.querySelectorAll('.pdfbox'),o=null,wantRaw=rawCid(cid),wantNorm=normCid(cid);
+  for(var i=0;i<all.length;i++){all[i].classList.remove('on');var dc=all[i].dataset.cid||'';if(dc===cid||dc===wantRaw||dc===wantNorm)o=all[i]}
   if(o){o.classList.add('on');o.scrollIntoView({block:'center'})}}
 /* ---- v2.0 §3.5 ②：双栏双向水平自动对齐（M-5：只滚对侧栏，不滚被点击侧，避免视觉抖动） ----
    点击左栏高亮或右栏卡片 → 对侧对应项滚到同一条水平视线（同一 anchorRatio）。
@@ -183,11 +194,12 @@ function mountNextChunk(chunk){
 }
 /* M-2：从卡片容器侧找（左栏 <mark> 的 closest('.cardchunk') 恒 null，旧的懒挂载路径是死代码） */
 function ensureCardMounted(cid){
-  var c=document.getElementById('card-'+cid);
+  var want=normCid(cid);
+  var c=document.getElementById('card-'+want)||document.getElementById('card-'+cid);
   if(c)return c;
   var lazy=document.querySelectorAll('.cardchunk[data-lazy="1"]');
-  for(var i=0;i<lazy.length;i++){mountChunk(lazy[i]);c=document.getElementById('card-'+cid);if(c)return c}
-  return document.getElementById('card-'+cid);
+  for(var i=0;i<lazy.length;i++){mountChunk(lazy[i]);c=document.getElementById('card-'+want)||document.getElementById('card-'+cid);if(c)return c}
+  return document.getElementById('card-'+want)||document.getElementById('card-'+cid);
 }
 function focusCard(el){if(!el)return;var p=cur();if(p)p.classList.remove('on');el.classList.add('on');
   var m=document.querySelector('mark[data-cid="'+el.dataset.cid+'"]');
@@ -260,8 +272,11 @@ function show(tab){document.getElementById('tab-review').hidden=tab!=='review';d
   [].forEach.call(document.querySelectorAll('.tabs button'),function(b){b.classList.toggle('on',b.dataset.tab===tab)})}
 function applyFilter(){var f={};[].forEach.call(document.querySelectorAll('select[data-filter]'),function(s){f[s.dataset.filter]=s.value});
   [].forEach.call(document.querySelectorAll('.card'),function(c){var ok=(!f.chapter||c.dataset.chapter===f.chapter)&&(!f.triage||c.dataset.triage===f.triage)&&(!f.sev||c.dataset.sev===f.sev)&&(!f.cat||c.dataset.cat===f.cat);c.hidden=!ok});
-  [].forEach.call(document.querySelectorAll('mark'),function(m){var c=document.getElementById('card-'+m.dataset.cid);m.hidden=!!(c&&c.hidden)})}
-(function(){var b=document.getElementById('batch');if(b)b.addEventListener('click',function(){post('/api/batch_adopt',{action:'batch_adopt',batchId:'ui-'+Date.now(),commentIds:DATA.batchIds,source:'ui',actor:'editor'})})})();
+  [].forEach.call(document.querySelectorAll('mark'),function(m){var c=document.getElementById('card-'+normCid(m.dataset.cid));m.hidden=!!(c&&c.hidden)});
+  [].forEach.call(document.querySelectorAll('.pdfbox'),function(pb){var c=document.getElementById('card-'+normCid(pb.dataset.cid));pb.hidden=!!(c&&c.hidden)})}
+document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('#batch'):null;if(!b||b.disabled)return;
+  var ids=(DATA.ui&&DATA.ui.batchIds)||DATA.batchIds||[];if(!ids.length){notice('当前没有可批量修改的 A 类条目');return}
+  post('/api/batch_adopt',{action:'batch_adopt',batchId:'ui-'+Date.now(),commentIds:ids,source:'ui',actor:'editor'})});
 document.addEventListener('keydown',function(e){var k=e.key;
   if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='Z')){e.preventDefault();undoLast();return}
   if(e.target&&/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
@@ -393,7 +408,16 @@ function bindBlocks(){[].forEach.call(document.querySelectorAll('.blk'),function
       anchor:{blockId:b.dataset.block,charStart:es,charEnd:ee,quoteSelector:{exact:o.slice(es,ee),prefix:o.slice(Math.max(0,es-24),es),suffix:o.slice(ee,ee+24)}},
       before:{blockId:b.dataset.block,charStart:es,charEnd:ee,text:o.slice(es,ee)},
       after:{blockId:b.dataset.block,charStart:es,charEnd:es+newText.length,text:newText},
-      offsetsAfter:offsets,source:'ui',actor:'editor'}).then(function(j){if(j)b.dataset.orig=n});
+      offsetsAfter:offsets,source:'ui',actor:'editor'}).then(function(j){
+      if(!j)return;
+      b.dataset.orig=n;
+      (DATA.comments||[]).forEach(function(c){
+        if(!Object.prototype.hasOwnProperty.call(offsets,c.id))return;
+        var next=offsets[c.id];
+        if(next===null){c.start=null;c.end=null}
+        else{c.start=next.charStart;c.end=next.charEnd}
+      });
+    });
   });
 })}
 document.addEventListener('input',function(e){var t=e.target.closest?e.target.closest('.blk'):null;if(!t)return;
