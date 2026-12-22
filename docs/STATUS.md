@@ -17,6 +17,7 @@
 **Phase 1（v2.0-alpha）DONE（2026-12-21）**：五角色 ModelRouter + Prefix-First + 四路正交透镜 + 有界并发/空辩论短路；封堵 REPRODUCIBLE_RE 正则后门（只认程序证据）；index.sqlite 运行期激活 + 20,992 字 CJK 表 + Myers Diff；S6 去 60,000 硬截断（微摘要+四本台账+FTS）+ ±600 光环；程序证据闭环（D-056）。门禁：tsc 0、ci 12 项、907 测试全绿、eval ok（review-blocker-critical 40/40）。
 **Phase 2/3 六大模块 DONE（2026-12-21，D-057）**：出版国标合规（CY/T 266 差错率 + 重大选题/审图号 + GB/T 12450/12451 + userPrompt）；多部件 DocxLocator（正文+表格单元格+脚注尾注+页眉页脚）+ 原生 word/comments.xml 多 w:author 批注；.tex 解析 + .patch 导出（数学只读保护）；PDF 坐标高亮 sidecar + 原版校样视图（R2-03）；STEM（OMML→LaTeX + 符号台账 + OCR 侧车）；news-studio 半自动采编 + 60 秒 A/B 双签。lead 集成：compliance 接入 run-review/audit、.tex 正式接入 source 联合类型、PDF bbox 落盘、OutLayout 加 pdfBbox/workflowState。门禁：tsc 0、994 测试全绿、ci 13 项、eval ok。
 **权威方案已更新**：`docs/plan/bookreview_v2_upgrade_plan.md`（2026-12-21 版，§3.5 明确单编辑两栏工作台、不做多角色三审审批流）。
+**Phase 1 验收①达标（2026-12-22，D-060）**：`eval/latechapter.ts` 默认模式（32k 微摘要）**16/16 = 100%**（门槛 ≥85%）——`chapterMicroSummary` 改跳过 heading 取章内正文块（此前取到的是标题块本身 → 0/16）。
 **v2.0 审查清零 DONE（2026-12-22，D-058 / D-059）**：`docs/AUDIT-SPEC-v2.0.md` 全部 13 项 BLOCKER 与 15 项 MAJOR 已闭环修复，随后经 4 路并行穿透审查（Gemini Carbon High + Helium Medium × 3）再清零 16 项深层 P0/P1 运行时 Bug 与方案偏差（D-059）；门禁 `tools/typecheck.ts` **0 错**、`eval/ci-assert.ts` **15/15 OK**、核心回归测试全绿。
 
 ---
