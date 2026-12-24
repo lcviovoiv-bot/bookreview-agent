@@ -685,6 +685,13 @@ function scanRefGbt7714(text: string, params?: RuleParams): RuleHit[] {
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
   const isSpaceCh = (ch: string | undefined): boolean => ch === ' ' || ch === '\t'
+  // v2.0 已知缺口 #5 修复：`edition` 参数此前「仅记录」未消费。
+  // 现按版本切换两项可验证的差异（GB/T 7714-2015 为默认；更早的 2005 版不要求出版年逗号分隔）：
+  //   - `yearComma: false`（edition 含 2005 / 旧版）→ 跳过「出版年之前应有逗号分隔」这一条；
+  //   - 其余（缺省 / 2015 / 未识别）→ 保持 2015 版现行口径（不变）。
+  // 口径来源：GB/T 7714-2015 第 8 章「出版项」示例均作「北京: 出版社, 2015.」；2005 版容许「北京: 出版社. 2015.」。
+  const editionRaw = typeof params?.['edition'] === 'string' ? String(params['edition']) : ''
+  const editionLegacy = editionRaw !== '' && /2005|1987/.test(editionRaw)
 
   const lines = text.split('\n')
   let off = 0
@@ -733,7 +740,8 @@ function scanRefGbt7714(text: string, params?: RuleParams): RuleHit[] {
     }
 
     // 3) 出版项「出版社, 年.」里的逗号缺失（如「出版社 2020.」「出版社2020.」）
-    const yearM = /(\d{4})(?=\s*[.。．]?\s*$)/.exec(line)
+    //    edition 为 2005 旧版时不判（GB/T 7714-2005 允许「出版社. 2015.」）。
+    const yearM = editionLegacy ? null : /(\d{4})(?=\s*[.。．]?\s*$)/.exec(line)
     if (yearM) {
       const ys = lineStart + yearM.index
       let k = ys - 1

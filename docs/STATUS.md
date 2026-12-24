@@ -112,7 +112,7 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 2. ~~30 万字规模未实测~~ **已实测（2026-12-24，D-064，`eval/scale.ts`）**：309,544 字 / 12 章 / 40 窗 / calls **328 = 3N+7W+12** / rounds **6** → 压降 **98.2%**（并发 6，maxInflight 24）/ 重复 Prefill 可复用 73.7% / wallMs ≈2.1 s（参考）；`--mode analytic` 解析式兜底 95.4%。**新暴露缺口**：30 万字**带 K 包**真跑 386 s（6.4 分钟），热点 `src/agents/affairs.ts:388` 的 `chapterText.includes(k)` O(章×条目×关键词) 字面扫描（无包 2.1 s）→ 建议另立任务做包索引/缓存。窗口/覆盖在 2.5 万字样书 + 2 万字植入书稿上验证。
 3. **知识包为开发期小样**（5 个 mock `.bpkg`，`packs/` gitignored）；M-K2 五类名录 / M-K3 全量属数据工程，未纳入。
 4. **M-K2N mock 包 builtAt 2026-01-15** → 按 today 评审时已 stale，涉政结论降 risk（设计行为）。eval 因此用 `--as-of 2026-01-20`。
-5. `format` 的 `edition` 参数仅记录（R-REF-GBT7714 未消费）。
+5. ~~`format` 的 `edition` 参数仅记录（R-REF-GBT7714 未消费）~~ **已消费（2026-12-24，D-065）**：`scanRefGbt7714`（`src/mechanical/rules/style.ts`）读 `params.edition` —— `GB/T 7714-2005`（旧版）不判「出版年之前应有逗号分隔」，缺省/2015 版保持现行口径（`tests/format-a.test.ts` 新增 1 条锁定）。
 6. **评测是 mock 回放**：100 个候选来自 `eval/fixtures/mock-candidates.json`，100% 召回验证的是管线与口径，不代表真实模型能力。
 7. 真实 dsapi 未接入（需用户提供 `--base-url` / `--model` / `--api-key`）。
 8. **PARSE_REF 只补空**：模型抽取的题录字段不覆盖程序已解析的非空字段；含模型字段的题录一律 `ref_llm` → B 类 confirm。

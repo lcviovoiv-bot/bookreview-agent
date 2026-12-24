@@ -104,6 +104,18 @@ test('scanWithFormatRule：excluded → []；reference 块只跑 F-REF-GBT7714',
   assert.deepEqual(scanWithFormatRule('F-PUNCT-WIDTH', refText, undefined, { blockType: 'reference' }), [])
 })
 
+test('F-REF-GBT7714：edition 参数真的被消费（2015 默认判出版年逗号；2005 旧版不判）', () => {
+  // 「出版社 2020.」——2015 版要求在出版年前补逗号；2005 旧版允许「出版社. 2020.」→ 不报这条。
+  const text = '[1] 张三. 题名[M]. 北京: 出版社 2020.'
+  const h2015 = scanWithFormatRule('F-REF-GBT7714', text, { edition: 'GB/T 7714-2015' }, { blockType: 'reference' })
+  assert.ok(h2015.some((h) => h.new === ', '), '2015 版应报「出版年之前应有逗号分隔」')
+  const h2005 = scanWithFormatRule('F-REF-GBT7714', text, { edition: 'GB/T 7714-2005' }, { blockType: 'reference' })
+  assert.equal(h2005.some((h) => h.new === ', '), false, '2005 旧版不判出版年逗号（edition 生效）')
+  // 缺省（不传 edition）→ 走 DEFAULT_PARAMS 的 2015 口径，与显式 2015 一致
+  const hDef = scanWithFormatRule('F-REF-GBT7714', text, undefined, { blockType: 'reference' })
+  assert.deepEqual(hDef.map((h) => [h.charStart, h.charEnd, h.new]), h2015.map((h) => [h.charStart, h.charEnd, h.new]))
+})
+
 // ---------------------------------------------------------------- compileRequest
 
 function baseRequest(over: Partial<FormatRequest> = {}): FormatRequest {
