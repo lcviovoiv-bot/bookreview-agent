@@ -228,3 +228,62 @@ rev-b1-02e 因 429 中断后，rev-b1-02f 重派 → **PASS**（40 用例 + 门�
 
 **rev-b1-02f 独立复现的关键结论**：R1 动词回拨（3 字回拨 / 2 字不回拨）、R2 MODIFIER 剥离、R3 分桶与 `noCrossChapter` 持久化（`saveLedger`→`loadLedger` 往返后 `noCrossChapter: true` 原样保留、跨章不一致数不变）全部符合 D-016。
 
+
+---
+
+## 8. v2.0 验收（2026-12-24，D-058~D-068）
+
+> 权威方案：`docs/plan/bookreview_v2_upgrade_plan.md`（2026-12-21 版）。全部 13 BLOCKER + 15 MAJOR（AUDIT-SPEC-v2.0）+ 16 P0/P1 深层 Bug（D-059）已清零；
+> 本节点记录 **Phase 1 四条验收线 + Phase 2 生产门禁 + 工作台/UI 与 Windows 兼容** 的实测。
+
+### 8.1 一键门禁（`node eval/gate.ts` → exit 0，全部 10 步 PASS）
+
+| 步骤 | 实测 |
+| --- | --- |
+| typecheck | 0 错 |
+| unit-tests | **1157 pass / 0 fail** |
+| ci-assert | 15 项全 ok（no-truncation / no-cost-cap / format-same-source / no-external-url / no-forbidden-in-report / no-network-in-runtime / rules-have-tests / contracts-frozen / no-hardcoded-colors / replay-check-independent / artifact-no-orphan / etype-coverage / spec-registry-consistency / etype-samples / waiver-not-expired） |
+| fixtures | fixtures + mock packs 幂等重建 |
+| e2e-smoke | doctor + review + audit-review + replay-check + export×4 + learn 全通过 |
+| eval | 14 项阈值全 PASS（`eval/eval.ts --mock --as-of 2026-01-20` → `EVAL ok=true`） |
+| adversarial | **0 条误报 / 67,501 字 = 0.000 条/万字**（门槛 ≤0.8） |
+| latechapter | **16/16 = 100.0%**（门槛 ≥85%）；直读诊断 100.0% |
+| perf | **6 轮 / 92 次 → 压降 93.5%**（门槛 ≥75%）｜KV-Cache **84.1%**（门槛 ≥80%） |
+| offline-no-external | no-external-url:ok no-network-in-runtime:ok |
+
+### 8.2 Phase 1 四条验收线（§3.9）
+
+| 验收线 | 门槛 | 实测 | 状态 |
+| --- | --- | --- | --- |
+| 30 万字耗时压降 | ≥75% | **93.5%**（planted-book 92 calls → 6 rounds）／ 30 万字 **98.2%**（`eval/scale.ts`：309,544 字 / 12 章 / 40 窗 / 328 calls / 6 rounds） | ✅ |
+| KV-Cache 命中 | ≥80% | **84.1%**（`LlmClient.prefixCache.reuseRatio`，planted-book arm B 92 次；改前 69.3% → static-first prompt split） | ✅ |
+| S6 后半段跨章矛盾检出 | ≥85% | **16/16 = 100%**（`eval/latechapter.ts` 默认 32k 微摘要模式；Wilson 95% CI [80.6%,100%]） | ✅ |
+| Tier-1 对抗误报 | ≤0.8 条/万字 | **0.000**（67,501 字 / 12 类）｜Tier-2 真模型：已用 DeepSeek `deepseek-chat` 实测（`retryCalls:0`、audit-review 21/21 PASS） | ✅/部分 |
+
+### 8.3 Phase 2 生产门禁（`node eval/gate.ts --prod --packs packs-prod`）
+
+- `prod-profile` **PASS**：4 个已装包（`packs-prod/`，`tools/kb-ingest/` 真实灌库，零合成条目）—— M-K1 76,604 条 / M-K3 45,170 部 / M-K4 20 项 均达首版底线；**M-K2 153 条 < 3,150 底线 → 凭 W-004 豁免放过并如实披露**（待 `tools/news-studio.ts` A/B 双签补齐）。
+- 不带 `--packs` 的 `--prod` 仍 **FAIL**（`packs/` 默认是 dev-mock；按设计不放宽），并给可操作提示。
+- `assertProdProfile` / `checkPackBaselines` 底线守卫**一字未改**。
+
+### 8.4 单编辑两栏工作台 + UI 重设计 + Windows 兼容（D-061）
+
+- 设计系统：ui-ux-pro-max skill（MIT，本地 BM25）→ Swiss Modernism 2.0 / App Shell；`WORKBENCH_TOKENS_CSS`（`--wb-*`，浅/深双套）。
+- 手机版 ≤640px：审校页**上半原稿、下半结果**（`#leftManuscriptPane{order:1}` / `#rightCardsPane{order:2}`）+ `scrollIntoViewMobile` 逐条对齐 + `syncActiveOnScroll` 滚动同步；`serve --host 0.0.0.0` 打印内网地址（`lanUrls`）。
+- 「点击修改 → 书稿同步」：`revisedView(state)` → `{text, anchors}`；实测 adopt 后 `revisedView.text['ch01.b002']` 立即变为改后文字、anchor `{blockId,start:11,end:18}`。
+- Windows：`isMainModule`（pathToFileURL+realpath 归一化，修盘符大小写致脚本静默不执行）；`cmpStr` 替 22 处 `localeCompare`；`REPO_ROOT` 锚点；`rmSync` 重试；`.gitattributes` 强制 LF；`tests/viewer-mobile-sync.test.ts` 10 条。
+
+### 8.5 性能（D-062 / D-064 / D-066）
+
+| 项 | 改前 | 改后 |
+| --- | --- | --- |
+| 调用轮数（planted-book） | 68 轮 / 26.1% | **6 轮 / 93.5%**（DAG 并发 S2/S4/S5/S6，并发度 6，maxInflight 24） |
+| 30 万字带 K 包 `buildChapterAffairs` | 340 s | **2.01 s**（倒排索引，169×；JSON 逐字节不变） |
+| 30 万字带包整本 arm B | 386 s（6.4 分钟） | ~17.4 s（`eval/scale.ts --packs`） |
+| planted-book `buildChapterAffairs` | 15.6 s | **1.5 s** |
+| `/usr/bin/time` gate 全流程 | ~10 分钟 | ~90 秒（unit 39 s / latechapter 16 s / perf 4 s） |
+
+### 8.6 仍存在的已知缺口（如实）
+
+见 `docs/STATUS.md`「已知缺口」：知识包 M-K2 五类名录待双签补齐（W-004）、M-K2N mock 包 builtAt 陈旧、
+评测以 mock 回放为主（真模型已冒烟但未做全量黄金集）、真实 dsapi 需用户提供端点、PARSE_REF 只补空、视觉 token 借鉴 MIT 仓库（未搬品牌资产）。
