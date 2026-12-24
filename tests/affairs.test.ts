@@ -154,6 +154,39 @@ test('dataAsOf >14 天 → staleAtReview=true', () => {
   assert.equal(ctx.staleAtReview, true, '超过 14 天应 stale')
 })
 
+test('确定性（task-76）：同输入两次 buildChapterAffairs 的 JSON 逐字节相同', () => {
+  const input = {
+    bm: bm(2),
+    packs: [
+      pack('M-K2N', [{ entryId: 'n1', text: '新口径 事件', meta: { eventId: 'ev1' } }]),
+      pack('M-K2', [{ entryId: 'k2a', text: '某领导讲话 事件' }]),
+    ],
+    asOf: '2026-06-01',
+  }
+  const a = JSON.stringify(buildChapterAffairs(input))
+  const b = JSON.stringify(buildChapterAffairs(input))
+  assert.equal(a, b, '同输入两次调用应逐字节相同（倒排索引不得引入次序漂移）')
+  assert.ok(a.length > 100)
+})
+
+test('倒排索引检索（task-76）：命中数排序与 meta 派生关键词命中不变', () => {
+  const ctx = buildChapterAffairs({
+    bm: bm(1),
+    packs: [pack('M-K2', [
+      { entryId: 'a', text: '无关正文', meta: { eventId: 'ev-a', person: '某领导', title: '某领导讲话' } },
+      { entryId: 'b', text: '无关正文', meta: { eventId: 'ev-b', keywords: ['某会议', '某文件'] } },
+      { entryId: 'z', text: '毫无关系' },
+    ])],
+    asOf: '2026-06-01',
+  })
+  const ids = ctx.chapters[0]!.entries.map((e) => e.sourceEntryId)
+  assert.ok(ids.includes('a'), 'person/title 派生的关键词命中应进入（倒排索引要覆盖 meta 关键词）')
+  assert.ok(ids.includes('b'), 'meta.keywords 命中应进入')
+  assert.equal(ids.includes('z'), false, '关键词全不命中不得进入')
+  const a = ctx.chapters[0]!.entries.find((e) => e.sourceEntryId === 'a')!
+  assert.ok(a.keywords.includes('某领导'), 'keywords 字段应为排序后的完整关键词列表')
+})
+
 // ---------------------------------------------------------------- S3.5
 
 test('窗口裁剪：top-k≤8、单条≤400 字、按关键词命中', () => {

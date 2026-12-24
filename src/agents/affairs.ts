@@ -172,25 +172,67 @@ function truncateChars(s: string, max: number): string {
   return out
 }
 
-/** 从任意文本抽确定性关键词：先按非字/数切断，再取 2–16 字片与 2–8 字滑窗。 */
+const lexCmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/**
+ * 从任意文本抽确定性关键词：先按非字/数切断，再取 2–16 字片与 2–8 字滑窗。
+ *
+ * 输出 = 「去重后的片按（长度降序, 字典序升序）取前 `limit` 个」。
+ * 实现按长度分桶（长度 16→2 依次填充，每桶内只在需要截断时字典序排序），
+ * 与「全量收集 → 全量排序 → 切片」逐项相同（task-76 性能：避免每个条目都生成再排序几十万个子串）。
+ */
 function addTextKeywords(out: Set<string>, text: unknown, limit = 80): void {
   const s = typeof text === 'string' ? text.normalize('NFKC') : ''
-  if (s === '') return
-  const chunks = s.split(/[^\p{L}\p{N}·]+/u).filter((c) => c.length >= 2)
-  const scored: string[] = []
-  for (const chunk of chunks) {
-    if (chunk.length <= 16) scored.push(chunk)
-    for (let size = Math.min(8, chunk.length); size >= 2; size--) {
-      for (let i = 0; i + size <= chunk.length; i++) scored.push(chunk.slice(i, i + size))
-    }
+  if (s === '' || limit <= 0) return
+  const chunks: string[] = []
+  let maxLen = 0
+  // 等价于 `s.split(/[^\p{L}\p{N}·]+/u).filter(c => c.length >= 2)`：取长度 ≥2 的连续字/数/· 段
+  for (const chunk of s.match(/[\p{L}\p{N}·]{2,}/gu) ?? []) {
+    chunks.push(chunk)
+    if (chunk.length > maxLen) maxLen = chunk.length
   }
-  const uniq = [...new Set(scored)].filter((k) => k.length >= 2 && k.length <= 16)
-  uniq.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0))
-  for (const k of uniq.slice(0, limit)) out.add(k)
+  if (chunks.length === 0) return
+  let budget = limit
+  const take = (bucket: Set<string>): void => {
+    if (bucket.size <= budget) {
+      for (const k of bucket) out.add(k)
+      budget -= bucket.size
+      return
+    }
+    const arr = [...bucket].sort(lexCmp)
+    for (let i = 0; i < budget; i++) out.add(arr[i]!)
+    budget = 0
+  }
+  // 9–16 字：只可能是整段（chunk）本身
+  for (let len = Math.min(16, maxLen); len >= 9 && budget > 0; len--) {
+    let bucket: Set<string> | null = null
+    for (const chunk of chunks) if (chunk.length === len) (bucket ??= new Set()).add(chunk)
+    if (bucket) take(bucket)
+  }
+  // 2–8 字：chunk 的滑窗片（整段本身也含在滑窗里）
+  for (let len = Math.min(8, maxLen); len >= 2 && budget > 0; len--) {
+    let bucket: Set<string> | null = null
+    for (const chunk of chunks) {
+      if (chunk.length < len) continue
+      const set = (bucket ??= new Set())
+      for (let i = 0; i + len <= chunk.length; i++) set.add(chunk.slice(i, i + len))
+    }
+    if (bucket) take(bucket)
+  }
 }
 
-/** 条目关键词：结构化 meta 优先（人名 / 机构 / 会议 / 文件号 / 新旧提法），正文兜底。 */
-function keywordsOfEntry(entry: PackEntry, pack: PackInfo): string[] {
+/** 集合 → 旧实现返回值（长度降序, 字典序升序, 前 limit 个）。 */
+function sortedTopKeywords(set: Set<string>, limit = 80): string[] {
+  return [...set].sort((a, b) => b.length - a.length || lexCmp(a, b)).slice(0, limit)
+}
+
+/**
+ * 条目关键词（集合形态）：结构化 meta 优先（人名 / 机构 / 会议 / 文件号 / 新旧提法），正文兜底。
+ * 与旧实现 `keywordsOfEntry` 的返回数组逐项相同 —— 只是在 80 个上限处即截断（截断后集合 == 旧数组
+ * 的成员，仅次序未排）；排序推迟到真正写出 `keywords` 字段时做（`sortedTopKeywords`），
+ * 章级检索全程只按集合用（倒排索引 / 命中计数不依赖次序）→ 省掉每条目一次 80 项排序。
+ */
+function keywordSetOfEntry(entry: PackEntry, pack: PackInfo): Set<string> {
   const m = recordOf(entry.meta)
   const out = new Set<string>()
   for (const key of ['entityRefs', 'keywords', 'topic', 'subject'] as const) {
@@ -219,7 +261,7 @@ function keywordsOfEntry(entry: PackEntry, pack: PackInfo): string[] {
   addTextKeywords(out, entry.text, 60)
   addTextKeywords(out, entry.pattern, 30)
   addTextKeywords(out, pack.packId === 'M-K1' || pack.packId === 'M-K4' ? `${pack.packId} ${entry.entryId}` : '', 8)
-  return [...out].sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0)).slice(0, 80)
+  return out.size > 80 ? new Set(sortedTopKeywords(out, 80)) : out
 }
 
 function chapterTextOf(bm: BookMap, chapterId: string, card: ChapterCard | undefined, ledger: LedgerStore | null, bookCard: BookCard | null): string {
@@ -248,7 +290,8 @@ function chapterTextOf(bm: BookMap, chapterId: string, card: ChapterCard | undef
 interface Candidate {
   pack: PackInfo
   entry: PackEntry
-  keywords: string[]
+  /** 关键词集合（= 旧实现 keywords 数组的成员，次序未排；写出时 sortedTopKeywords 排序） */
+  keywords: Set<string>
   effectiveFrom: string | null
   readOnly: boolean
 }
@@ -355,7 +398,7 @@ export function buildChapterAffairs(input: BuildChapterAffairsInput): ChapterAff
       const cand: Candidate = {
         pack,
         entry,
-        keywords: keywordsOfEntry(entry, pack),
+        keywords: keywordSetOfEntry(entry, pack),
         effectiveFrom: ef.value,
         readOnly: !pack.signedOff,
       }
@@ -381,22 +424,70 @@ export function buildChapterAffairs(input: BuildChapterAffairsInput): ChapterAff
 
   const bookCard = input.cards?.bookCard ?? null
   const chain = countChainGaps(packs, asOf)
+
+  // ---- 倒排索引（task-76 性能）：keyword → 候选下标，整本只建一次 ----
+  // 判定口径不变：原实现逐条 `c.keywords.filter(k => chapterText.includes(k))` 是 O(章 × 条目 × 关键词)
+  // 的字面扫描（30 万字带包 386 s）。等价改写：
+  //   1) hitKeywords(章) = { k ∈ 索引词 : k 是 chapterText 的子串 } —— 按索引里实际出现的词长枚举子串，
+  //      再 `inverted.has(s)` 精确判定（不是模糊匹配：命中即 `chapterText.includes(k)` 为真，反之必然 false）。
+  //   2) 命中条目的 matches 数 = 该条关键词里落在 hitKeywords 的个数（每条关键词唯一，逐条 +1 即计数）。
+  //   3) 未命中 hitKeywords 的条目 matches 必为 0，与原 `.filter(x => x.matches.length > 0)` 完全一致。
+  const inverted = new Map<string, number[]>()
+  for (let ci = 0; ci < candidates.length; ci++) {
+    for (const k of candidates[ci]!.keywords) {
+      const arr = inverted.get(k)
+      if (arr) arr.push(ci)
+      else inverted.set(k, [ci])
+    }
+  }
+  const keywordLens: number[] = []
+  {
+    const seen = new Set<number>()
+    for (const k of inverted.keys()) {
+      if (!seen.has(k.length)) { seen.add(k.length); keywordLens.push(k.length) }
+    }
+    keywordLens.sort((a, b) => a - b)
+  }
+  const hitCount = new Int32Array(candidates.length)
+  const touched: number[] = []
   const chapterResults: ChapterAffairsChapter[] = []
   for (const ch of chapters) {
     const chapterText = chapterTextOf(input.bm, ch.chapterId, input.cards?.chapterCards?.[ch.chapterId], input.ledger ?? null, bookCard)
     const chapterKeywords = new Set<string>()
     for (const kw of addTextKeywordsToSet(chapterText, 200)) chapterKeywords.add(kw)
-    const hit = (k: string): boolean => chapterText.includes(k)
-    const scored = candidates
-      .map((c) => ({ c, matches: c.keywords.filter(hit) }))
-      .filter((x) => x.matches.length > 0 || x.c.keywords.some((k) => chapterText.includes(k)))
+
+    // 本章文本里逐字出现、且确为某候选关键词的词（枚举词长 + 哈希查表）
+    const hitKeywords = new Set<string>()
+    for (let i = 0; i < chapterText.length; i++) {
+      for (const L of keywordLens) {
+        if (i + L > chapterText.length) break
+        const s = chapterText.slice(i, i + L)
+        if (inverted.has(s)) hitKeywords.add(s)
+      }
+    }
+    // 命中计数（只碰命中词的倒排表条目）
+    touched.length = 0
+    for (const k of hitKeywords) {
+      const arr = inverted.get(k)
+      if (!arr) continue
+      for (const ci of arr) {
+        if (hitCount[ci] === 0) touched.push(ci)
+        hitCount[ci]!++
+      }
+    }
+    // 原实现是 `candidates.map(...).filter(matches 非空).sort(...)`；这里只对命中候选（touched）做同一
+    // 比较。按候选原序（touched 升序）取出 → 稳定排序下同键同序，与全量排序结果逐项一致。
+    touched.sort((a, b) => a - b)
+    const scored = touched
+      .map((ci) => ({ c: candidates[ci]!, matches: hitCount[ci]! }))
       .sort((a, b) =>
         priorityOf(a.c.pack.packId) - priorityOf(b.c.pack.packId) ||
-        b.matches.length - a.matches.length ||
+        b.matches - a.matches ||
         cmpDate(a.c.effectiveFrom ?? '', b.c.effectiveFrom ?? '') ||
         (str(a.c.entry.entryId) < str(b.c.entry.entryId) ? -1 : str(a.c.entry.entryId) > str(b.c.entry.entryId) ? 1 : 0),
       )
       .slice(0, chapterTopK)
+    for (const ci of touched) hitCount[ci] = 0
     const entries: ChapterAffairsEntry[] = scored.map(({ c }) => {
       const m = recordOf(c.entry.meta)
       const date = normDate(m.date) || c.effectiveFrom || ''
@@ -414,7 +505,7 @@ export function buildChapterAffairs(input: BuildChapterAffairsInput): ChapterAff
         packVersion: c.pack.version,
         readOnly: c.readOnly,
         hintOnly: c.readOnly,
-        keywords: c.keywords,
+        keywords: sortedTopKeywords(c.keywords, 80),
       }
     })
     chapterResults.push({
