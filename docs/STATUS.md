@@ -117,3 +117,4 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 7. 真实 dsapi 未接入（需用户提供 `--base-url` / `--model` / `--api-key`）。
 8. **PARSE_REF 只补空**：模型抽取的题录字段不覆盖程序已解析的非空字段；含模型字段的题录一律 `ref_llm` → B 类 confirm。
 9. 视觉 token 借鉴自 MIT 仓库（Material 3 系统色 + 严重度形状），未搬品牌资产。
+10. **KV-Cache 命中未达 80% 目标（2026-12-24，D-067）**：`eval/perf.ts` 新增披露项 `perf-kv-cache-reuse-disclosure` —— 实测 **reuseRatio 69.3%**（`LlmClient.prefixCache`，planted-book arm B 92 次调用；同前缀组复用率 78.3%、token 级 59.1%），低于方案 §3.9 Phase 1「KV-Cache 命中 ≥80%」。根因：S2 每章前缀各不相同（8 组×2 次 = 50% 命中；`CHAPTER_CARD` 全部 0% 命中 24,744 B）、task 段占 29% 字节、CHANNEL 11 次里有 3 次是新前缀。**未设为硬门槛**（设了 gate 直接红）；要达标需把 S2 章卡/台账的共享上下文也做成同前缀复用（或把 system 总宪章之外的稳定段纳入 prefix）。
