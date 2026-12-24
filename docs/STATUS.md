@@ -110,7 +110,7 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 
 1. ~~S5 章级归并 0 次调用~~ **已实现**（`src/agents/merge.ts`，2026-12-18）：每章 1 次 MERGE，调用账公式改为 `3N + 7W + 12`（样书 12 章 12 窗 = 132；方案基准 12 章 40 窗 = **328**，与 §3 一致）。
 2. ~~30 万字规模未实测~~ **已实测（2026-12-24，D-064，`eval/scale.ts`）**：309,544 字 / 12 章 / 40 窗 / calls **328 = 3N+7W+12** / rounds **6** → 压降 **98.2%**（并发 6，maxInflight 24）/ 重复 Prefill 可复用 73.7% / wallMs ≈2.1 s（参考）；`--mode analytic` 解析式兜底 95.4%。**新暴露缺口**：30 万字**带 K 包**真跑 386 s（6.4 分钟），热点 `src/agents/affairs.ts:388` 的 `chapterText.includes(k)` O(章×条目×关键词) 字面扫描（无包 2.1 s）→ 建议另立任务做包索引/缓存。窗口/覆盖在 2.5 万字样书 + 2 万字植入书稿上验证。
-3. **知识包为开发期小样**（5 个 mock `.bpkg`，`packs/` gitignored）；M-K2 五类名录 / M-K3 全量属数据工程，未纳入。
+3. **知识包**：`packs/`（缺省）= 开发期 mock 小样（5 个 `.bpkg`，gitignored）；**`packs-prod/` 为真实 prod-baseline 合法自建数据**（2026-12-22 灌库，`tools/kb-ingest/`：M-K1 76,604 条 / M-K3 45,170 部 / M-K4 20 项 / M-K2 153 条，零合成条目；两者均 gitignored 本地产物）。**M-K2 五类名录仍缺**（153 < 3,150 底线 → 凭 `W-004` 豁免，待 `tools/news-studio.ts` A/B 双签补齐，见 D-063）。
 4. **M-K2N mock 包 builtAt 2026-01-15** → 按 today 评审时已 stale，涉政结论降 risk（设计行为）。eval 因此用 `--as-of 2026-01-20`。
 5. ~~`format` 的 `edition` 参数仅记录（R-REF-GBT7714 未消费）~~ **已消费（2026-12-24，D-065）**：`scanRefGbt7714`（`src/mechanical/rules/style.ts`）读 `params.edition` —— `GB/T 7714-2005`（旧版）不判「出版年之前应有逗号分隔」，缺省/2015 版保持现行口径（`tests/format-a.test.ts` 新增 1 条锁定）。
 6. **评测是 mock 回放**：100 个候选来自 `eval/fixtures/mock-candidates.json`，100% 召回验证的是管线与口径，不代表真实模型能力。
