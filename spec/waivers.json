@@ -36,6 +36,17 @@
       "reason": "packs/ 是 gitignored 开发期产物，不入交付制品；构建 2.8s、两次 sha256 一致，底线达标 + 索引完整优先于包体大小。",
       "expiresAt": "B6-prod",
       "blocksWhenExpired": "交付制品清单"
+    },
+    {
+      "id": "W-004",
+      "decision": "D-054",
+      "subject": "M-K2 涉政名录真实条数 153 < 首版底线 3,150（待 news-studio 双签补齐）",
+      "scope": "packs-prod/installed/M-K2-1.0.0.bpkg · eval/gate.ts --prod --packs packs-prod 的 prod-profile 步骤",
+      "reason": "packs-prod/ 是 tools/kb-ingest/ 灌的真实 prod-baseline 包（零合成条目）：M-K1 76,604 条 / M-K3 45,170 部（现行有效 30,572 ≥ 28,387）/ M-K4 20 项均达首版底线；仅 M-K2 只有 153 条法定机构全称（org 153 < 2,000，person/position/ordering/speech 为 0），真实数据须由编辑部经 tools/news-studio.ts 核对权威通稿并 A/B 双签后合入 data-cache/k2/*.jsonl 才可补齐。现有权威口径下以 dev-mock 标记落盘并如实披露缺口，不改写底线、不合成占位条目；prod-profile 步骤凭本豁免放过 M-K2 并披露未达项，其余包照常按底线守卫判定。",
+      "expiresAt": "B6-prod",
+      "blocksWhenExpired": "prod-profile 步骤对 M-K2 的豁免失效：M-K2 必须达首版底线（org ≥2,000 等五类合计 3,150）且 manifest.profile 升为 prod-baseline，否则 eval/gate.ts --prod --packs packs-prod 的 prod-profile 阻断",
+      "packId": "M-K2",
+      "packsDir": "packs-prod"
     }
   ]
 }

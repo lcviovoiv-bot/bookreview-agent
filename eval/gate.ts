@@ -12,21 +12,45 @@
  *   6. eval             eval/eval.ts --mock（缺失则 SKIP，不算失败）
  *   7. prod-profile     仅 `--prod`：已装知识包全部须为 prod-baseline（dev-mock 硬阻断；v2.0 §3.6 pack-baselines）
  *
- * 用法：`node eval/gate.ts [--skip-e2e] [--skip-eval] [--keep] [--prod]`
+ * 用法：`node eval/gate.ts [--skip-e2e] [--skip-eval] [--keep] [--prod] [--packs <dir>]`
+ *    `--packs <dir>`：知识包目录（读 `<dir>/installed`），缺省 `packs`（开发期 mock 包）。
+ *      仓库内真实 prod-baseline 包在 `packs-prod/`（`tools/kb-ingest/` 灌的，gitignored）：
+ *      `node eval/gate.ts --prod --packs packs-prod`。
+ *      不带 `--packs` 且 `packs/installed` 全是 dev-mock → 仍然 FAIL（开发期默认装 mock 是事实，不放宽）。
+ *      prod-profile 步骤按 `spec/waivers.json` 的未到期 `packId` 豁免（W-004 = M-K2）放过并披露；
+ *      `assertProdProfile` / `checkPackBaselines` 底线守卫本身一字未改。
  * 输出：每步一行 `PASS|FAIL|SKIP <step> <ms>ms <detail>`，末尾 JSON 汇总。
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { PackManifest } from '../src/pack/types.ts'
-import { assertProdProfile } from '../src/spec/pack-baselines.spec.ts'
+import { gunzipSync } from 'node:zlib'
+import type { PackEntry, PackManifest } from '../src/pack/types.ts'
+import { checkProdProfileWithWaivers, loadWaiverLedger } from '../src/spec/waivers.spec.ts'
+import type { ProdProfileCandidate } from '../src/spec/waivers.spec.ts'
 import { zipRead } from '../src/util/zip.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const NODE = process.execPath
-const argv = new Set(process.argv.slice(2))
+const rawArgs = process.argv.slice(2)
+const argv = new Set(rawArgs)
+
+/** 取值型参数（`--packs <dir>`）：返回其后的值；缺值返回 null。 */
+function flagValue(name: string): string | null {
+  const i = rawArgs.indexOf(name)
+  if (i < 0) return null
+  const v = rawArgs[i + 1]
+  return v === undefined || v.startsWith('--') ? null : v
+}
+
+/** `--packs <dir>` 的解析结果（缺省 `packs`，相对仓库根）。 */
+function packsDirOf(): { dir: string; rel: string; explicit: boolean } {
+  const v = flagValue('--packs')
+  const rel = v ?? 'packs'
+  return { dir: resolve(ROOT, rel), rel, explicit: v !== null }
+}
 
 interface StepResult { step: string; status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; detail: string }
 const results: StepResult[] = []
@@ -165,28 +189,74 @@ if (!argv.has('--skip-eval')) {
 if (argv.has('--prod')) {
   step('prod-profile', () => {
     // v2.0 §3.6 pack-baselines：生产交付不得带 dev-mock 知识包（硬阻断）。
-    // 只读已装包的 manifest（不重新打包、不改 packs/）。
+    // 只读已装包（不重新打包、不改 packs/）；`--packs <dir>` 指定已装目录（缺省 packs）。
+    // 带豁免（spec/waivers.json 的未到期 packId 豁免）的包在该步骤被放过并如实披露。
+    const pk = packsDirOf()
+    const installed = join(pk.dir, 'installed')
+    const hint = pk.explicit
+      ? ''
+      : existsSync(join(ROOT, 'packs-prod', 'installed'))
+        ? '｜提示：仓库内有 prod-baseline 包，可跑 node eval/gate.ts --prod --packs packs-prod'
+        : ''
     try {
-      const installed = join(ROOT, 'packs', 'installed')
-      if (!existsSync(installed)) return { status: 'SKIP', detail: 'packs/installed 不存在（未构建知识包）' }
+      if (!existsSync(installed)) {
+        // 缺省 packs/ 未构建 → SKIP（历史口径）；显式 --packs 指向无效目录 → FAIL（不能靠打错路径绕过门禁）
+        return pk.explicit
+          ? { status: 'FAIL', detail: `--packs ${pk.rel} 无效：${pk.rel}/installed 不存在` }
+          : { status: 'SKIP', detail: `${pk.rel}/installed 不存在（未构建知识包）${hint}` }
+      }
       const files = readdirSync(installed).filter((f) => f.endsWith('.bpkg'))
-      if (files.length === 0) return { status: 'SKIP', detail: 'packs/installed 下无 .bpkg' }
-      const manifests: PackManifest[] = []
+      if (files.length === 0) {
+        return pk.explicit
+          ? { status: 'FAIL', detail: `--packs ${pk.rel} 无效：${pk.rel}/installed 下无 .bpkg` }
+          : { status: 'SKIP', detail: `${pk.rel}/installed 下无 .bpkg` }
+      }
+      const candidates: ProdProfileCandidate[] = []
       for (const f of files) {
         try {
           const buf = readFileSync(join(installed, f))
-          const m = zipRead(buf).find((e) => e.name === 'manifest.json')
-          if (m) manifests.push(JSON.parse(m.data.toString('utf8')) as PackManifest)
+          const z = zipRead(buf)
+          const m = z.find((e) => e.name === 'manifest.json')
+          if (!m) return { status: 'FAIL', detail: `读 ${f} 失败：缺 manifest.json` }
+          const manifest = JSON.parse(m.data.toString('utf8')) as PackManifest
+          const e = z.find((x) => x.name === 'entries.jsonl.gz')
+          if (!e) return { status: 'FAIL', detail: `读 ${f} 失败：缺 entries.jsonl.gz` }
+          const text = gunzipSync(e.data).toString('utf8')
+          const entries: PackEntry[] = []
+          for (const line of text.split('\n')) {
+            const t = line.trim()
+            if (t) entries.push(JSON.parse(t) as PackEntry)
+          }
+          candidates.push({ manifest, entries })
         } catch (e) {
           return { status: 'FAIL', detail: `读 ${f} 失败：${e instanceof Error ? e.message : String(e)}` }
         }
       }
-      const r = assertProdProfile(manifests)
-      return r.ok
-        ? { status: 'PASS', detail: `${manifests.length} 个已装包均为 prod-baseline` }
-        : { status: 'FAIL', detail: r.reason ?? 'prod profile 门禁失败' }
+      let ledger: ReturnType<typeof loadWaiverLedger>
+      try {
+        ledger = loadWaiverLedger()
+      } catch (e) {
+        return { status: 'FAIL', detail: `读 spec/waivers.json 失败：${e instanceof Error ? e.message : String(e)}${hint}` }
+      }
+      const r = checkProdProfileWithWaivers(candidates, ledger, basename(pk.dir))
+      if (!r.ok) {
+        const waivedNote = r.waived.length > 0
+          ? `（已按豁免放过：${r.waived.map((w) => `${w.packId}←${w.waiverId}`).join('、')}）`
+          : ''
+        return { status: 'FAIL', detail: `prod-profile（${pk.rel}）阻断：${r.blockers.join('；')}${waivedNote}${hint}` }
+      }
+      if (r.waived.length === 0) {
+        return { status: 'PASS', detail: `${pk.rel}：${candidates.length} 个已装包均为 prod-baseline 且达首版底线` }
+      }
+      const waivedNote = r.waived
+        .map((w) => `${w.packId} 凭 ${w.waiverId}（${w.decision}，expiresAt ${w.expiresAt}）豁免放过：${w.reasons.join('；')}`)
+        .join('｜')
+      return {
+        status: 'PASS',
+        detail: `${pk.rel}：${candidates.length} 个已装包 prod-profile 通过（${candidates.length - r.waived.length} 个达首版底线）｜带豁免放过：${waivedNote}`,
+      }
     } catch (e) {
-      return { status: 'FAIL', detail: e instanceof Error ? e.message : String(e) }
+      return { status: 'FAIL', detail: `${e instanceof Error ? e.message : String(e)}${hint}` }
     }
   })
 }

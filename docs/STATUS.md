@@ -25,6 +25,14 @@
 - **真实 DeepSeek API 实测**：`https://api.deepseek.com/v1`（`deepseek-chat`）探活通过（`jsonMode: true`，64.8 tok/s），真库 + 真实 API 端到端审校 `retryCalls: 0`、`audit-review` **21/21 PASS**。
 - **原型工作台直连后端（`src/viewer/prototype-render.ts`）**：完整落地三页签（`① 首页 · 上传书稿` / `② 审校结果（两栏）` / `③ 导出与返稿`）、拖拽上传、格式修改规范上传栏（含 `公式解析/OCR` 与 `版权页/ISBN/地图审图号`）、`对文稿的额外修改建议`、固定最高强度审查（`arm: 'B'` + `precision: 'recall'`）、双向水平对齐与 `actions.jsonl` 实时审计流；零外链 CDN、零硬编码色、零 `innerHTML`；`typecheck` 0 错、`ci-assert` 15/15 OK。
 
+**prod 门禁打通（2026-12-24，task-74；`eval/gate.ts --prod --packs <dir>` + W-004）**：
+- **现状缺陷（已修）**：`eval/gate.ts` 的 prod-profile 步骤写死读 `packs/installed`（开发期 dev-mock 包，5 个包 profile 缺省 dev-mock）→ `node eval/gate.ts --prod` **永远 FAIL**；仓库内真实 prod-baseline 包在 `packs-prod/`（`tools/kb-ingest/` 灌的：`M-K1` 76,604 条 / `M-K3` 45,170 部 / `M-K2` 153 条 / `M-K4` 20 项，零合成条目）。
+- **修复①** `eval/gate.ts` 新增 `--packs <dir>`（缺省仍 `packs`，读 `<dir>/installed`）：prod-profile 步骤对该目录下每个已装包按原守卫判定（dev-mock 硬阻断 + 首版底线缺口），并支持 `spec/waivers.json` 的未到期 `packId` 豁免（**如实披露**放过的包与原因）。`--prod` 不带 `--packs` 且 `packs/installed` 全 dev-mock → **仍 FAIL**（开发期默认装 mock 是事实），并给出可操作提示：`提示：仓库内有 prod-baseline 包，可跑 node eval/gate.ts --prod --packs packs-prod`。显式 `--packs <不存在/无 .bpkg 的目录>` → 该步骤 **FAIL**（不能靠打错路径从 SKIP 绕过门禁）；缺省 `packs/` 未构建时仍按历史口径 SKIP。
+- **修复②** `packs-prod/installed/` 缺 `M-K3-1.0.0.bpkg` 且 `index.json` 的 M-K3 记录 sha256（`6e290e2b…`）与 `packs-prod/M-K3-1.0.0.bpkg` 实际文件（`be8bad29…`）不一致 → 用既有路径重装：`node src/cli.ts pack install packs-prod/M-K3-1.0.0.bpkg --packs packs-prod`（先清掉 index 里的陈旧 M-K3 记录，否则防回滚报 `PACK_ROLLBACK`）；重装后 `index.json` 4 条记录 sha256 与 `installed/*.bpkg` 实际文件逐一一致（M-K1 `5b30e20d…` / M-K2 `208af516…` / M-K3 `be8bad29…` / M-K4 `b694ac5b…`）。
+- **修复③** `assertProdProfile` 是底线守卫，**未放宽**：`packs-prod` 的 `M-K2` 真实条数 153（`org 153 < 2,000`，`person/position/ordering/speech` 为 0）< 首版底线 3,150（`D-054`），且 `manifest.profile` 仍为 `dev-mock`（`build-k2.ts` 在未达底线时如实落盘）→ 在 `spec/waivers.json` 登记 **W-004**（decision `D-054`，subject「M-K2 涉政名录真实条数 153 < 首版底线 3,150（待 news-studio 双签补齐）」，`expiresAt: B6-prod`，`packId: M-K2`，`packsDir: packs-prod`）；`src/spec/waivers.spec.ts` 新增 `checkProdProfileWithWaivers`（**只在 prod-profile 步骤**放过带豁免的包并披露），`tests/prod-profile-waiver.test.ts` 锁六条语义（无豁免/到期/目录不匹配/全 dev-mock → FAIL）。
+- **实测（2026-12-24）**：`git check-ignore packs packs-prod` → 两者均 gitignored（`.gitignore:3` / `:4`，不提交二进制包）；`node eval/gate.ts --prod --packs packs-prod --skip-e2e --skip-eval --skip-phase1` → `PASS prod-profile`（`packs-prod：4 个已装包 prod-profile 通过（3 个达首版底线）｜带豁免放过：M-K2 凭 W-004（D-054，expiresAt B6-prod）… M-K2/org: 153 < 2000 …`），其余 4 步 PASS；`node eval/gate.ts --prod --skip-e2e --skip-eval --skip-phase1`（不带 `--packs`）→ `FAIL prod-profile … 存在 dev-mock 知识包 M-K1、M-K2、M-K2N、M-K3、M-K4`，exit 1（符合预期，不放宽）；`node --test tests/*.test.ts` **1147/1147 pass / 0 fail**（含本任务新增 `tests/prod-profile-waiver.test.ts` 4 条）；`node tools/typecheck.ts` 0 错；`node eval/ci-assert.ts` ok（waiver-not-expired 无到期豁免）。
+- **底线条数（packs-prod 实测）**：`M-K1` place 44,722 ≥ 30,000 且 definition 30,895 ≥ 30,000 ✅；`M-K3` 现行有效 **30,572 ≥ 28,387** ✅；`M-K4` standard 20 ≥ 4 ✅；`M-K2` org 153 < 2,000（person/position/ordering/speech 0）→ **凭 W-004 放过，待 `tools/news-studio.ts` A/B 双签补齐后删豁免**。
+
 ---
 
 ## 结论（2026-12-18 收尾）
@@ -101,7 +109,7 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 ## 已知缺口（如实记录）
 
 1. ~~S5 章级归并 0 次调用~~ **已实现**（`src/agents/merge.ts`，2026-12-18）：每章 1 次 MERGE，调用账公式改为 `3N + 7W + 12`（样书 12 章 12 窗 = 132；方案基准 12 章 40 窗 = **328**，与 §3 一致）。
-2. **30 万字规模未实测**；窗口/覆盖在 2.5 万字样书 + 2 万字植入书稿上验证。
+2. ~~30 万字规模未实测~~ **已实测（2026-12-24，D-064，`eval/scale.ts`）**：309,544 字 / 12 章 / 40 窗 / calls **328 = 3N+7W+12** / rounds **6** → 压降 **98.2%**（并发 6，maxInflight 24）/ 重复 Prefill 可复用 73.7% / wallMs ≈2.1 s（参考）；`--mode analytic` 解析式兜底 95.4%。**新暴露缺口**：30 万字**带 K 包**真跑 386 s（6.4 分钟），热点 `src/agents/affairs.ts:388` 的 `chapterText.includes(k)` O(章×条目×关键词) 字面扫描（无包 2.1 s）→ 建议另立任务做包索引/缓存。窗口/覆盖在 2.5 万字样书 + 2 万字植入书稿上验证。
 3. **知识包为开发期小样**（5 个 mock `.bpkg`，`packs/` gitignored）；M-K2 五类名录 / M-K3 全量属数据工程，未纳入。
 4. **M-K2N mock 包 builtAt 2026-01-15** → 按 today 评审时已 stale，涉政结论降 risk（设计行为）。eval 因此用 `--as-of 2026-01-20`。
 5. `format` 的 `edition` 参数仅记录（R-REF-GBT7714 未消费）。

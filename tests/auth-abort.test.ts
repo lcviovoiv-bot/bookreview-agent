@@ -217,9 +217,14 @@ test('run-review：同 outDir 不带 --resume 重跑并中途失效 → 未完�
       asOf: '2026-12-18', arm: 'B', llm: mk(),
     })
     assert.equal(r.authAborted, true)
-    // 关键：未完成统计必须按**本次**（只跑了 2 窗），不得被上次遗留的结果文件骗过
-    assert.equal(r.reviewedWindows, 2, `本次只评审了 2 窗（实际 ${r.reviewedWindows}）`)
-    assert.equal(r.unfinishedWindows?.length, r.windows! - 2, '其余窗口全部记未完成')
+    // 关键：未完成统计必须按**本次**，不得被上次遗留的结果文件骗过。
+    // 并发口径（run-review 的 STAGE_CONCURRENCY=6）：第 40 次 401 落在第一批 6 窗并发的 VERIFIER 途程中 →
+    // 本轮 0 窗真正完成（串行时是「2 窗」）。断言不写死具体窗数，只要求「本次 < 全部」
+    // —— 若按上次遗留的 window-results 文件统计，会得到 reviewedWindows === windows 而失败。
+    assert.ok((r.reviewedWindows ?? 0) < r.windows!, `本次未评审完全部窗口（实际 ${r.reviewedWindows} / ${r.windows}）`)
+    assert.equal(r.reviewedWindows, 0, '并发下第 40 次 401 落在第一批 6 窗的 VERIFIER 途程中 → 本轮 0 窗完成（确定性：请求启动序固定）')
+    assert.equal(r.unfinishedWindows?.length, r.windows! - (r.reviewedWindows ?? 0), '其余窗口全部记未完成')
+    assert.equal((r.reviewedWindows ?? 0) + (r.unfinishedWindows?.length ?? 0), r.windows!, '已评审 + 未完成 == 总窗口')
     const md = readFileSync(join(out, 'report.md'), 'utf8')
     assert.ok(md.includes('凭证失效中止'))
     assert.ok(!/未完成窗口 \| 无/.test(md), '报告不得说「未完成窗口 无」')

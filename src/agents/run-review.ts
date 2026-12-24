@@ -128,7 +128,8 @@ import { buildOtherChapterHits, mergeContextBudget } from './context.ts'
 import type { WindowContextInput } from './context.ts'
 import { CHANNEL_TASKS } from './prompts.ts'
 import { runProof } from './proof.ts'
-import { runWindowReview } from './verifier.ts'
+import type { ProofResult } from './proof.ts'
+import { mapBounded, runWindowReview } from './verifier.ts'
 import type { WindowReviewResult } from './verifier.ts'
 import { buildCoverage, sliceWindows } from './windows.ts'
 import type { Coverage, Window } from './windows.ts'
@@ -139,6 +140,27 @@ import type { ChannelContext, ChannelRunResult } from './channels/index.ts'
 
 export type Arm = 'A' | 'A+' | 'B'
 export type Precision = 'accurate' | 'recall'
+
+/**
+ * v2.0 Phase 1（§3.9 验收②）：阶段内有界并发度（S2 卡片 / S4 窗口间 / S5 章级归并 / S6 通道）。
+ * 每窗内部的 4 路 VERIFIER 本来就并发（verifier.ts 的 mapBounded）→ 这里只补「项间」并发。
+ * 并发只改变发出顺序 / 墙钟：结果合并、检查点与产物落盘一律仍按**输入序**（窗口序 / 章序 / 通道序），
+ * 所以 review.json / report / audit 与串行逐字节一致。调用账按整段真实 HTTP 增量结算（settleDelta）。
+ */
+export const STAGE_CONCURRENCY = 6
+
+/**
+ * 让事件循环转一圈（1 个 macrotask）。
+ *
+ * 为什么需要：S2.5 / S3.5 的时政检索（buildChapterAffairs / buildAllWindowAffairs）是**同步 CPU** 长任务
+ * （大包全量扫描，秒级），期间事件循环完全阻塞——undici 连接池里 keep-alive 的空闲 socket
+ * 会被服务端（默认 keepAliveTimeout 5s）先关掉，但关闭事件还没被处理。紧接着并发发一批请求时，
+ * 池子会把这些「已被对端关闭」的 socket 发出去 → 一批 ECONNRESET → 白白重发（串行下只偶发 1 次，
+ * 并发下 6 路一起踩中）。每次进并发阶段前让一轮，undici 就能把死 socket 清理掉，只重开新连接。
+ */
+async function yieldEventLoop(): Promise<void> {
+  await new Promise<void>((r) => setTimeout(r, 0))
+}
 
 /** 与 src/fuse/types.ts 的 FuseInput 同形（结构化；这里独立声明以免静态依赖 fuse）。 */
 export interface FuseInputLike {
@@ -512,26 +534,30 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   let hitCap = false
   const reruns = (): number => Math.max(0, llm.stats.reruns - rerunStart)
   const used = (): number => baseCalls + retryCalls + reruns()
-  /** 记一批调用（c = {calls, retries}）；返回是否触顶。 */
-  const spend = (c: { calls: number; retries: number }): void => {
-    baseCalls += Math.max(0, c.calls - c.retries)
-    retryCalls += c.retries
-    if (used() >= hardCap) hitCap = true
-  }
   /**
-   * 按**真实发出的 HTTP 数**记账（rev-dr D-2）。
-   * 各 agent 层的 `calls` 是「计划的 attempt 数」——凭证失效被短路时请求并未发出，
-   * 照它记账会虚高（实测真实 40 次 HTTP，账上 46+7）。
+   * 整段调用账（v2.0 Phase 1 并发口径）：块开始记一次基线（calls / retries / reruns），块结束一次性结算。
+   *
+   * 并发下**不能**再按 `llm.stats.calls` 的 per-item 快照记账——同一批在途调用会互相计入对方的 delta，
+   * 账要虚高；agent 层的 `res.calls` 是「计划的 attempt 数」，凭证失效被短路时请求并未发出，照它记账也虚高
+   * （rev-dr D-2：实测真实 40 次 HTTP，账上 46+7）。改为整段 delta 后：**账上总数 === 真实发出的 HTTP 数**
+   * （无重试/无 JSON 重跑时 baseCalls 精确等于 agent 层口径 3N+7W+12）。
+   *
+   * 分解：真实 HTTP = baseCalls + retryCalls（HTTP 级重试）+ rerunCalls（JSON 重跑，`reruns()` 已是全局增量）。
    */
-  const spendReal = (before: number): void => {
-    const real = Math.max(0, llm.stats.calls - before)
-    const retriesNow = Math.max(0, llm.stats.retries - retryCallsSeen)
-    retryCallsSeen = llm.stats.retries
-    baseCalls += Math.max(0, real - retriesNow)
-    retryCalls += retriesNow
+  const deltaStart = (): { calls: number; retries: number; reruns: number } => ({
+    calls: llm.stats.calls,
+    retries: llm.stats.retries,
+    reruns: llm.stats.reruns,
+  })
+  const settleDelta = (b: { calls: number; retries: number; reruns: number }): { calls: number; retries: number; reruns: number } => {
+    const real = Math.max(0, llm.stats.calls - b.calls)
+    const retryDelta = Math.max(0, llm.stats.retries - b.retries)
+    const rerunDelta = Math.max(0, llm.stats.reruns - b.reruns)
+    baseCalls += Math.max(0, real - retryDelta - rerunDelta)
+    retryCalls += retryDelta
     if (used() >= hardCap) hitCap = true
+    return { calls: real, retries: retryDelta, reruns: rerunDelta }
   }
-  let retryCallsSeen = 0
   const capWarning = (stage: string): boolean => {
     if (used() < hardCap) return false
     hitCap = true
@@ -686,22 +712,23 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   let ledger: LedgerStore = createLedger()
   if (arm === 'B' && !authFailedNow()) {
     let cr: CardsResult
-    // S2 起点快照：中止时按它算真实 HTTP 增量，**不含** S3 PARSE_REF 的调用（那些另计，见 rev-dr2 R-2）
-    const callsBeforeS2 = llm.stats.calls
+    // S2 起点快照：整段 delta 记账（并发下 per-item 快照会互相干扰）；**不含** S3 PARSE_REF 的调用
+    // （那些另计，见 rev-dr2 R-2）
+    const s2Before = deltaStart()
     try {
-      cr = await runCards(llm, bm, { resume: cp })
+      cr = await runCards(llm, bm, { resume: cp, concurrency: STAGE_CONCURRENCY })
     } catch (e) {
       // 凭证失效：中止整轮（cards 保持 null → S4/S6 的上下文降级为空），不抛
       if (!isAuthError(e)) throw e
       authAbort('S2')
-      spendReal(callsBeforeS2)
       cr = { bookCard: { title: bm.title }, chapterCards: {}, ledger: createLedger(), calls: 0, skipped: 0, ran: 0, warnings: [] }
     }
+    // 整段真实 HTTP 结算（成功 / 凭证失效同一条路：账上 === 实际发出的 HTTP，不按 agent 层「计划 attempt 数」）
+    settleDelta(s2Before)
     cards = cr
     ledger = cr.ledger
     skipped += cr.skipped ?? 0
     ran += cr.ran ?? 0
-    spend({ calls: cr.calls ?? 0, retries: 0 })
     warnings.push(...(cr.warnings ?? []))
     put('cards/book-card.json')
     writeJson(join(p.cardsDir, 'book-card.json'), cr.bookCard)
@@ -772,100 +799,105 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   const windowKeysReviewed = new Set<string>()
 
   if (arm === 'B' || arm === 'A+') {
-    for (const win of windows) {
-      const callsBeforeWindow = llm.stats.calls
-      if (authFailedNow()) {
-        authAbort('S4')
-        s4Stopped = true
-        break
-      }
-      if (capWarning('S4')) {
-        s4Stopped = true
-        break
-      }
-      const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
-      const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
-      if (arm === 'B') {
-        let res: WindowReviewResult
+    // S3.5 的时政检索是同步 CPU 长任务（秒级）→ 先进让一轮，让 undici 清掉已被服务端关掉的空闲 socket
+    // （否则并发第一批会踩 ECONNRESET，见 yieldEventLoop 注释）
+    await yieldEventLoop()
+    const s4Before = deltaStart()
+    type S4Outcome =
+      | { kind: 'review'; win: Window; key: string; res: WindowReviewResult }
+      | { kind: 'proof'; win: Window; key: string; res: ProofResult }
+      | { kind: 'reviewHit'; win: Window; key: string; res: WindowReviewResult }
+      | { kind: 'proofHit'; win: Window; key: string; res: ProofResult }
+
+    if (authFailedNow()) {
+      authAbort('S4')
+      s4Stopped = true
+    } else if (capWarning('S4')) {
+      s4Stopped = true
+    } else {
+      // v2.0 Phase 1：窗口**间**有界并发（每窗内部 4 路 VERIFIER 本来已并发）。
+      // worker 只负责「跑 / 读检查点 + 落检查点」，合并与落盘一律等 mapBounded 返回后按**窗口序**做
+      // → candidates / unanchored / rejected / warnings / suspectAgg / ctxBudget / window-results 与串行逐序一致。
+      const outcomes = await mapBounded(windows, STAGE_CONCURRENCY, async (win): Promise<S4Outcome | null> => {
+        // 凭证失效后不再开新窗（在途窗各自收尾）。
+        // 注：触顶（hardCap）在**整块入口**判一次（capWarning('S4') → 整块跳过，见上方）；
+        // 段内不再逐窗判——整段 delta 结算意味着段内 used() 不变，逐窗判是死代码。
+        // 代价：并发 6 时最多 6 个在途窗越过 hardCap 边界（有界过冲），与「有界并发」的取舍一致。
+        if (s4Stopped || authFailedNow()) return null
+        const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
+        const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
         if (hit.hit) {
-          res = hit.value as WindowReviewResult
-          skipped += 1
-          windowKeysReviewed.add(key)
-        } else {
-          try {
-            res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
+          return arm === 'B'
+            ? { kind: 'reviewHit', win, key, res: hit.value as WindowReviewResult }
+            : { kind: 'proofHit', win, key, res: hit.value as ProofResult }
+        }
+        try {
+          if (arm === 'B') {
+            const res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
               precision,
               includeProof: true,
               ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
             })
-          } catch (e) {
-            // 凭证失效（rev-dr D-1）：**不落检查点、不写 window-results**——
-            // 否则 --resume 永不再跑这个窗口，报告却声称「已评审 12/12」。
-            if (!isAuthError(e)) throw e
-            authAbort('S4')
-            spendReal(callsBeforeWindow)
-            s4Stopped = true
-            break
+            cp.save(key, res)
+            return { kind: 'review', win, key, res }
           }
+          // arm A+：只 PROOF（每窗 1 次）
+          const res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
+            precision,
+            ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
+          })
           cp.save(key, res)
-          ran += 1
-          spend({ calls: res.calls, retries: res.retries })
-          windowKeysReviewed.add(key)
+          return { kind: 'proof', win, key, res }
+        } catch (e) {
+          // 凭证失效（rev-dr D-1）：**不落检查点、不写 window-results**——
+          // 否则 --resume 永不再跑这个窗口，报告却声称「已评审 12/12」。
+          if (!isAuthError(e)) throw e
+          authAbort('S4')
+          s4Stopped = true
+          return null
         }
-        candidates.push(...res.candidates)
-        unanchored.push(...res.unanchored)
-        rejected.push(...res.rejected)
-        warnings.push(...res.warnings)
-        if (Array.isArray(res.claimSuspects)) suspectAgg.push(...(res.claimSuspects as ClaimSuspect[]))
-        if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
-        writeJson(join(p.windowResultsDir, `${win.windowId}.json`), {
-          windowId: win.windowId,
-          calls: res.calls,
-          retries: res.retries,
-          partial: res.partial,
-          candidates: res.candidates,
-          rejected: res.rejected,
-          unanchored: res.unanchored,
-        })
-      } else {
-        // arm A+：只 PROOF（每窗 1 次）
-        let res
-        if (hit.hit) {
-          res = hit.value as Awaited<ReturnType<typeof runProof>>
-          skipped += 1
-          windowKeysReviewed.add(key)
+      })
+      for (const oc of outcomes) {
+        if (oc === null) continue
+        windowKeysReviewed.add(oc.key)
+        if (oc.kind === 'reviewHit' || oc.kind === 'proofHit') skipped += 1
+        else ran += 1
+        if (oc.kind === 'review' || oc.kind === 'reviewHit') {
+          const res = oc.res
+          candidates.push(...res.candidates)
+          unanchored.push(...res.unanchored)
+          rejected.push(...res.rejected)
+          warnings.push(...res.warnings)
+          if (Array.isArray(res.claimSuspects)) suspectAgg.push(...(res.claimSuspects as ClaimSuspect[]))
+          if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
+          writeJson(join(p.windowResultsDir, `${oc.win.windowId}.json`), {
+            windowId: oc.win.windowId,
+            calls: res.calls,
+            retries: res.retries,
+            partial: res.partial,
+            candidates: res.candidates,
+            rejected: res.rejected,
+            unanchored: res.unanchored,
+          })
         } else {
-          try {
-            res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
-              precision,
-              ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
-            })
-          } catch (e) {
-            if (!isAuthError(e)) throw e
-            authAbort('S4')
-            spendReal(callsBeforeWindow)
-            s4Stopped = true
-            break
-          }
-          cp.save(key, res)
-          ran += 1
-          spend({ calls: res.calls, retries: res.retries })
-          windowKeysReviewed.add(key)
+          const res = oc.res
+          candidates.push(...res.candidates)
+          unanchored.push(...res.unanchored)
+          warnings.push(...res.warnings)
+          suspectAgg.push(...res.claimSuspects)
+          if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
+          writeJson(join(p.windowResultsDir, `${oc.win.windowId}.json`), {
+            windowId: oc.win.windowId,
+            calls: res.calls,
+            retries: res.retries,
+            candidates: res.candidates,
+            claimSuspects: res.claimSuspects,
+          })
         }
-        candidates.push(...res.candidates)
-        unanchored.push(...res.unanchored)
-        warnings.push(...res.warnings)
-        suspectAgg.push(...res.claimSuspects)
-        if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
-        writeJson(join(p.windowResultsDir, `${win.windowId}.json`), {
-          windowId: win.windowId,
-          calls: res.calls,
-          retries: res.retries,
-          candidates: res.candidates,
-          claimSuspects: res.claimSuspects,
-        })
       }
     }
+    // 整段 delta 结算：S4 的真实 HTTP = baseCalls + retryCalls + rerunCalls（含凭证失效时已发出的那部分）
+    settleDelta(s4Before)
   }
 
   // ---- S5 章级归并（方案 §6 S5 / §3「12 章 × 1」；arm B）----
@@ -875,12 +907,10 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   const unfinishedMergeChapters: string[] = []
   /** 本次真正归并完成的章（命中检查点或跑完）；未完成的章按它判定（与窗口的 R-1 同口径） */
   const mergeChaptersDone = new Set<string>()
-  /** true = S5 的调用已由 spendReal 记过账（凭证失效路径），S5 段末尾不再重复 spend（rev-s5b R-2） */
-  let s5Accounted = false
   let mergeCalls = 0
   let mergeRetries = 0
   if (arm === 'B') {
-    const callsBeforeS5 = llm.stats.calls
+    const s5Before = deltaStart()
     if (authFailedNow()) {
       authAbort('S5')
       unfinishedMergeChapters.push(...(bm.chapters ?? []).map((c) => c.chapterId))
@@ -942,8 +972,10 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
             cp.save(`S5/merge/${chapterId}`, result)
             ran += 1
             mergeChaptersDone.add(chapterId)
-            s5Pending.splice(s5Pending.indexOf(chapterId), 1)
+            const at = s5Pending.indexOf(chapterId)
+            if (at >= 0) s5Pending.splice(at, 1)
           },
+          concurrency: STAGE_CONCURRENCY,
         })
         mergeCalls = mr.calls
         mergeRetries = mr.retries
@@ -969,11 +1001,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         if (!isAuthError(e)) throw e
         authAbort('S5')
         // 凭证失效前已发出的 S5 调用要如实记账（不能因为抛错就报 0）。
-        // `spendReal` 已按真实 HTTP 增量计入 baseCalls；置 `s5Accounted` 防止 S5 段末尾再 spend 一次
-        // （rev-s5b R-2：实测 audit.baseCalls 虚高 4）。
-        mergeCalls = Math.max(0, llm.stats.calls - callsBeforeS5)
-        spendReal(callsBeforeS5)
-        s5Accounted = true
+        // S5 段末尾的 settleDelta 按真实 HTTP 整段结算（rev-s5b R-2：不得重复记账）。
+        mergeCalls = Math.max(0, llm.stats.calls - s5Before.calls)
         // 已完成的章已通过 onChapter 落盘；rejected 汇总也要落
         if (allRejected.length > 0) {
           writeJson(join(outDir, 'chapter-review', 'rejected.json'), { schema: 'bookreview/chapter-rejected/1', rejected: allRejected })
@@ -988,8 +1017,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         }
       }
     }
-    // 正常路径按 agent 层口径记账；凭证失效路径已由 spendReal 记过（s5Accounted），不再重复
-    if (mergeCalls > 0 && !s5Accounted) spend({ calls: mergeCalls, retries: mergeRetries })
+    // 整段 delta 结算（成功 / 凭证失效同一条路 → 账上 === 真实 HTTP，天然不重复记账）
+    settleDelta(s5Before)
   }
 
   // ---- S6 全书 9 通道（arm B） ----
@@ -1013,54 +1042,70 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       citationAudit: mech.citationAudit,
       mechanicalFindings: mech.findings,
     }
-    for (let ci = 0; ci < CHANNEL_TASKS.length; ci++) {
-      const ch = CHANNEL_TASKS[ci]!
-      if (authFailedNow()) {
-        authAbort('S6')
-        for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
-        break
-      }
-      if (capWarning('S6')) {
-        for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
-        break
-      }
-      const key = `S6/channel/${ch}`
-      const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
-      let res: ChannelRunResult
-      if (hit.hit) {
-        res = hit.value as ChannelRunResult
-        skipped += 1
-      } else {
-        const callsBeforeChannel = llm.stats.calls
-        try {
-          res = await runChannelDetailed(ch, llm, bm, channelCtx, {
-            maxBookChars: o.maxBookChars,
-            ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
-          })
-        } catch (e) {
-          // 凭证失效：不落检查点（--resume 会重跑该通道），其余通道记未完成
-          if (!isAuthError(e)) throw e
-          authAbort('S6')
-          spendReal(callsBeforeChannel)
-          for (let k = ci; k < CHANNEL_TASKS.length; k++) unfinishedChannels.push(CHANNEL_TASKS[k]!)
-          break
+    // v2.0 Phase 1：通道**间**有界并发（并发度 6）；合并 / 落盘仍按 CHANNEL_TASKS 序（确定性）。
+    const s6Before = deltaStart()
+    const channelDone = new Set<string>()
+    if (authFailedNow()) {
+      authAbort('S6')
+      for (const ch of CHANNEL_TASKS) unfinishedChannels.push(ch)
+    } else if (capWarning('S6')) {
+      // 触顶：整块跳过（与 S4 同口径）→ 全部通道记未完成
+      for (const ch of CHANNEL_TASKS) unfinishedChannels.push(ch)
+    } else {
+      const chOutcomes = await mapBounded(
+        Array.from(CHANNEL_TASKS),
+        STAGE_CONCURRENCY,
+        async (ch): Promise<{ ch: string; res: ChannelRunResult; hit: boolean } | null> => {
+          // 凭证失效 / 触顶后不再开新通道（在途通道各自收尾）
+          if (authFailedNow()) return null
+          const key = `S6/channel/${ch}`
+          const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
+          if (hit.hit) return { ch, res: hit.value as ChannelRunResult, hit: true }
+          try {
+            const res = await runChannelDetailed(ch, llm, bm, channelCtx, {
+              maxBookChars: o.maxBookChars,
+              ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
+            })
+            cp.save(key, res)
+            return { ch, res, hit: false }
+          } catch (e) {
+            // 凭证失效：不落检查点（--resume 会重跑该通道），该通道记未完成
+            if (!isAuthError(e)) throw e
+            authAbort('S6')
+            return null
+          }
+        },
+      )
+      for (let ci = 0; ci < CHANNEL_TASKS.length; ci++) {
+        const ch = CHANNEL_TASKS[ci]!
+        const oc = chOutcomes[ci] ?? null
+        if (oc === null) {
+          unfinishedChannels.push(ch)
+          continue
         }
-        cp.save(key, res)
-        ran += 1
-        spend({ calls: res.calls, retries: res.retries })
+        const res = oc.res
+        channelDone.add(ch)
+        if (oc.hit) skipped += 1
+        else ran += 1
+        candidates.push(...res.candidates)
+        unanchored.push(...res.unanchored)
+        warnings.push(...res.warnings)
+        if (res.failed) unfinishedChannels.push(ch)
+        writeJson(join(p.globalDir, `${ch}.json`), {
+          channel: ch,
+          calls: res.calls,
+          retries: res.retries,
+          failed: res.failed,
+          candidates: res.candidates,
+        })
       }
-      candidates.push(...res.candidates)
-      unanchored.push(...res.unanchored)
-      warnings.push(...res.warnings)
-      if (res.failed) unfinishedChannels.push(ch)
-      writeJson(join(p.globalDir, `${ch}.json`), {
-        channel: ch,
-        calls: res.calls,
-        retries: res.retries,
-        failed: res.failed,
-        candidates: res.candidates,
-      })
     }
+    if (authFailedNow()) {
+      // 中止后未完成的通道（本次没跑完、也没命中检查点的）全部披露
+      for (const ch of CHANNEL_TASKS) if (!channelDone.has(ch) && !unfinishedChannels.includes(ch)) unfinishedChannels.push(ch)
+    }
+    // 整段 delta 结算（S6 的真实 HTTP 计入 baseCalls / retryCalls，与 S4 同口径）
+    settleDelta(s6Before)
     if (unfinishedChannels.length > 0) warnings.push(`未完成通道: ${unfinishedChannels.join(', ')}`)
   }
   if (unfinishedWindows.length > 0) {

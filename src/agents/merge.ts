@@ -33,7 +33,7 @@ import type { LlmClient } from '../llm/index.ts'
 import { isAuthError, prefixFirstMessages } from '../llm/index.ts'
 import { errMsg } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
-import { candidateFromRaw } from './verifier.ts'
+import { candidateFromRaw, mapBounded } from './verifier.ts'
 import { renderPromptSegments } from './prompts.ts'
 import type { PromptSegments } from './prompts.ts'
 
@@ -64,6 +64,12 @@ export interface RunMergeOptions {
   maxRetries?: number
   /** 温度（缺省 0：归并是收敛任务，不要发散） */
   temperature?: number
+  /**
+   * v2.0 Phase 1（DAG 并发）：**章间**有界并发度。缺省 1 = 纯串行（既有行为逐字节不变）。
+   * 并发只改变发出顺序 / 墙钟：结果数组、`onChapter` / `saveChapter` 回调顺序、warnings 汇总
+   * 一律仍按 `bm.chapters` 序（与串行一致 → 产物确定性）。调用账（calls / retries）口径不变。
+   */
+  concurrency?: number
   /** 逐章检查点读取（命中则复用，**不发调用**）；返回 null 表示未命中 */
   loadChapter?: (chapterId: string) => ChapterMergeResult | null
   /** 逐章检查点写入（调用方负责存盘与 skipped/ran 记账） */
@@ -131,6 +137,8 @@ export async function runChapterMerge(
 ): Promise<MergeResult> {
   const maxRetries = typeof opts.maxRetries === 'number' && opts.maxRetries >= 0 ? Math.floor(opts.maxRetries) : 1
   const temperature = typeof opts.temperature === 'number' ? opts.temperature : 0
+  // v2.0 Phase 1（DAG 并发）：缺省 1 = 纯串行（既有行为不变）；run-review 传 6。
+  const concurrency = typeof opts.concurrency === 'number' && opts.concurrency > 0 ? Math.floor(opts.concurrency) : 1
   const warnings: string[] = []
   const chapters: ChapterMergeResult[] = []
   let totalCalls = 0
@@ -152,7 +160,8 @@ export async function runChapterMerge(
     else windowsByChapter.set(w.chapterId, [w.windowId])
   }
 
-  for (const chapter of bm.chapters ?? []) {
+  /** 单章归并：只做调用与解析，**不**触碰 chapters / failed / 回调（由外层按章序统一做，并发下顺序确定）。 */
+  const mergeOne = async (chapter: Chapter): Promise<{ res: ChapterMergeResult; cached: boolean; empty: boolean }> => {
     const chapterCandidates = byChapter.get(chapter.chapterId) ?? []
     const chapterWindows = windowsByChapter.get(chapter.chapterId) ?? []
     // 本章**没有任何窗口被评审**（触顶 / 凭证失效导致 S4 未跑完）→ 不发调用：
@@ -162,9 +171,7 @@ export async function runChapterMerge(
         chapterId: chapter.chapterId, title: chapter.title, candidates: [], unanchored: [], rejected: [],
         chapterComment: '', calls: 0, retries: 0, failed: false, warnings: [], windows: [],
       }
-      opts.onChapter?.(empty)
-      chapters.push(empty)
-      continue
+      return { res: empty, cached: false, empty: true }
     }
     // 本章有窗口但候选为空（窗口被评审过、确实没报问题）→ 仍发 1 次归并：
     // 方案 §3 的「12 章 × 1」是按章计的固定口径，章评（chapterComment）也要靠它产出。
@@ -175,9 +182,7 @@ export async function runChapterMerge(
     // 检查点命中 → 复用（不发调用）
     const cached = opts.loadChapter?.(chapter.chapterId) ?? null
     if (cached !== null) {
-      opts.onChapter?.(cached)
-      chapters.push(cached)
-      continue
+      return { res: cached, cached: true, empty: false }
     }
 
     const prompt = buildPrompt(chapter, mechTextByChapter[chapter.chapterId] ?? '', chapterCandidates)
@@ -204,25 +209,18 @@ export async function runChapterMerge(
         if (attempt < maxRetries) retries += 1
       }
     }
-    totalCalls += calls
-    totalRetries += retries
-
     const res: ChapterMergeResult = {
       chapterId: chapter.chapterId, title: chapter.title, candidates: [], unanchored: [], rejected: [],
       chapterComment: '', calls, retries, failed: !ok, warnings: [], windows: chapterWindows,
     }
     if (!ok) {
       res.warnings.push(`S5 ${chapter.chapterId} 归并失败（已重试 ${retries} 次）: ${lastErr || 'unknown'}`)
-      failed.push(chapter.chapterId)
-      chapters.push(res)
-      continue
+      return { res, cached: false, empty: false }
     }
     if (!isRecord(value)) {
       res.failed = true
       res.warnings.push(`S5 ${chapter.chapterId} 返回不是 JSON 对象`)
-      failed.push(chapter.chapterId)
-      chapters.push(res)
-      continue
+      return { res, cached: false, empty: false }
     }
 
     res.chapterComment = strOf(value.chapterComment).trim()
@@ -256,10 +254,47 @@ export async function runChapterMerge(
       res.rejected.push({ raw: chapterCandidates[idx]!, reason: reason || '（模型未给理由）' })
     }
 
-    // 失败 / 返回非对象的章**不落检查点**（--resume 要能重跑）
-    if (!res.failed) opts.saveChapter?.(chapter.chapterId, res)
-    opts.onChapter?.(res)
+    return { res, cached: false, empty: false }
+  }
+
+  // 章间有界并发（默认 1 = 串行）：mapBounded 保留输入序；所有回调 / 汇总在返回后按章序做，
+  // 所以 chapters / failed / warnings / 磁盘产物与串行完全一致。
+  // 凭证失效**不**在 worker 里直接抛（否则已完成章的产物会随 mapBounded 短路一起丢）：
+  // 记为 'auth' 标记 → 按章序先落已完成章 → 最后再上抛 LLM_AUTH（与串行「已完成的照常落盘」一致）。
+  type Outcome = { kind: 'result'; res: ChapterMergeResult; cached: boolean; empty: boolean } | { kind: 'auth' } | { kind: 'notrun' }
+  const authDead = (): boolean => (llm as { authFailed?: boolean }).authFailed === true
+  const mergeResults = await mapBounded<Chapter, Outcome>(bm.chapters ?? [], concurrency, async (chapter) => {
+    if (authDead()) return { kind: 'auth' }
+    try {
+      const r = await mergeOne(chapter)
+      return { kind: 'result', ...r }
+    } catch (e) {
+      if (isAuthError(e)) return { kind: 'auth' }
+      throw e
+    }
+  })
+  let authHit = false
+  for (const oc of mergeResults) {
+    if (oc.kind !== 'result') { authHit = true; continue }
+    const { res, cached, empty } = oc
     chapters.push(res)
+    if (cached || empty) {
+      // 命中检查点 / 本章无窗口：复用上次结果，不发调用、不重落检查点
+      // （口径同串行：命中检查点的章**不计入**本次 calls / retries）
+      opts.onChapter?.(res)
+      continue
+    }
+    totalCalls += res.calls
+    totalRetries += res.retries
+    if (res.failed) failed.push(res.chapterId)
+    // 失败 / 返回非对象的章**不落检查点**（--resume 要能重跑），也不回调 onChapter（与串行一致）
+    if (res.failed) continue
+    opts.saveChapter?.(res.chapterId, res)
+    opts.onChapter?.(res)
+  }
+  if (authHit) {
+    // 原样上抛 LLM_AUTH（不吞成 failed），由 run-review 中止整轮并记未完成章
+    throw Object.assign(new Error('LLM 端点凭证已失效，中止 S5'), { code: 'LLM_AUTH' })
   }
 
   if (failed.length > 0) logger.warn(`S5 章级归并：${failed.length} 章失败（${failed.join(', ')}）`)
