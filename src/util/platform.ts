@@ -43,20 +43,20 @@ export function samePath(a: string, b: string): boolean {
  */
 export function isMainModule(metaUrl: string, argv1: string | undefined = process.argv[1]): boolean {
   if (typeof argv1 !== 'string' || argv1.length === 0) return false
-  const norm = (s: string): string => {
-    let file = s
+  const norm = (input: string, isUrl: boolean): string => {
+    let file = input
     try {
-      file = s.startsWith('file:') ? fileURLToPath(s) : s
+      file = isUrl ? fileURLToPath(input) : input
+      // argv[1] 永远是文件系统路径（不是 URL）；只有 metaUrl 是 URL。
       file = realpathSync(file)
     } catch {
-      // 文件不存在（极少数场景：被重定向的 stdout 等）→ 退回 resolve
-      try { file = resolve(s) } catch { /* keep */ }
+      try { file = isUrl ? fileURLToPath(input) : resolve(input) } catch { /* keep */ }
     }
     const href = pathToFileURL(file).href
     return process.platform === 'win32' ? href.toLowerCase() : href
   }
   try {
-    return norm(argv1) === norm(metaUrl)
+    return norm(argv1, false) === norm(metaUrl, true)
   } catch {
     return false
   }

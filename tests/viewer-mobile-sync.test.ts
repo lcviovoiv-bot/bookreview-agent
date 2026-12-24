@@ -15,6 +15,8 @@ import assert from 'node:assert/strict'
 
 import { revisedView, revisedBlockTexts } from '../src/viewer/state.ts'
 import { renderPrototypeHtml } from '../src/viewer/prototype-render.ts'
+import { fileURLToPath } from 'node:url'
+
 import { isMainModule, toPosixPath, samePath } from '../src/util/platform.ts'
 import { cmpStr } from '../src/util/text.ts'
 import type { ActionRecord, BookBlock, BookMap, EffectiveDocument, ReviewComment } from '../src/contracts.ts'
@@ -106,15 +108,17 @@ test('renderPrototypeHtml：字体/配色走 wb-* token（Swiss 设计系统）�
   assert.equal(/📄|✨|🚀|🎉/.test(html), false, '不应用 emoji 当图标')
 })
 
-test('isMainModule：路径大小写 / 分隔符不同仍判 true（Windows 盘符大小写差异）', () => {
-  const self = new URL(import.meta.url).href
-  assert.equal(isMainModule(self, import.meta.url), true, '同一文件应判 true')
-  const upper = import.meta.url.toUpperCase()
-  // 大小写不同：win32 下应仍判 true；非 win32 上路径本身大小写敏感 → 判 false 也合理
-  const r = isMainModule(self, upper)
+test('isMainModule：argv[1] 是文件系统路径（不是 URL）；大小写差异在 Windows 下仍判 true', () => {
+  // argv[1] 真实形态：文件系统路径（process.argv[1]），不是 file:// URL。
+  const selfPath = fileURLToPath(import.meta.url)
+  assert.equal(isMainModule(import.meta.url, selfPath), true, '同一文件（路径 vs URL）应判 true')
+  const r = isMainModule(import.meta.url, selfPath.toUpperCase())
   if (process.platform === 'win32') assert.equal(r, true, 'Windows 下大小写差异应判 true')
-  assert.equal(isMainModule(self, '/definitely/not/this/file.ts'), false, '不同文件判 false')
-  assert.equal(isMainModule(self, ''), false, '空 argv[1] 判 false')
+  assert.equal(isMainModule(import.meta.url, '/definitely/not/this/file.ts'), false, '不同文件判 false')
+  assert.equal(isMainModule(import.meta.url, ''), false, '空 argv[1] 判 false')
+  // 关键：把 file:// URL 当作 argv[1]（node -e 调脚本时会出现）**不能**误判为主模块
+  // （gen_docx.py 曾因此把 make-fixtures.ts 误当主模块执行 CLI → --check 断链）。
+  assert.equal(isMainModule(import.meta.url, import.meta.url), false, 'URL 形态的 argv[1] 不判主模块')
 })
 
 test('toPosixPath / samePath：反斜杠归一化与同一路径比较', () => {

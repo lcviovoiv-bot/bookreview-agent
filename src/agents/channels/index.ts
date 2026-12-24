@@ -235,11 +235,23 @@ function cpSliceText(s: string, n: number): string {
 }
 
 /** 从 FTS 命中 entryId 反查 bm blockId；命中 entryId 本身是 blockId 时直接使用。 */
+/** 把 `CHANNEL_FTS_QUERIES` 的 FTS5 语法查询（如 `"表格" OR "图" OR "公式"`）拆成若干词组。
+ *  注：`ftsMatch` 会把查询当作**字面短语**（`"…"`），整串送进去必然 0 命中 —— 必须先拆 OR 再逐词查、取并集。 */
+function splitChannelFtsTerms(query: string): string[] {
+  const parts = query.split(/\s+OR\s+/i).map((x) => x.trim().replace(/^"|"$/g, '')).filter((x) => x.length > 0)
+  return parts.length > 0 ? parts : [query.trim()]
+}
+
 function resolveFtsBlockIds(db: DatabaseSync, query: string, bm: BookMap, topK: number): string[] {
   if (!query || topK <= 0) return []
-  let ids: string[]
+  let ids: string[] = []
   try {
-    ids = ftsMatchFromDb(db, query)
+    const terms = splitChannelFtsTerms(query)
+    const seenIds = new Set<string>()
+    for (const t of terms) {
+      const got = ftsMatchFromDb(db, t) ?? []
+      for (const id of got) if (!seenIds.has(id)) { seenIds.add(id); ids.push(id) }
+    }
   } catch {
     return []
   }
