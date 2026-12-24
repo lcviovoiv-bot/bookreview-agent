@@ -808,6 +808,12 @@ test('runReview（arm B）：baseCalls = 2N + 7W + 12 = 120；产物齐；review
     assert.equal(rt.model, 'mock')
     assert.ok(rt.contextBudget && typeof rt.contextBudget.totalChars === 'number')
     assert.ok(Array.isArray(rt.contextBudget.cuts))
+    // v2.0 §3.9 Phase 1「KV-Cache 命中 ≥80%」：真实 prefixCache（system+shared 前缀复用）落盘且达标。
+    // 整轮 132 次调用的前缀复用率 = 84.4%（S4 同窗 7 次 + S2/S5 同任务多样本 + 9 通道共用 bookContext）。
+    assert.ok(rt.prefixCache, 'runtime.json 应落盘 prefixCache（v2.0 Prefix-First 统计）')
+    assert.equal(rt.prefixCache.calls, 132, '每次逻辑调用都算一次前缀')
+    assert.equal(rt.prefixCache.sharedCalls, 132, '每次调用都带非空 shared 段（三段式全链路接线）')
+    assert.ok(rt.prefixCache.reuseRatio >= 0.8, `KV-Cache 命中率 ${rt.prefixCache.reuseRatio} 应 ≥ 80%（Phase 1 验收线）`)
 
     // ---- report.md / report.html 非空 ----
     const md = readFileSync(join(outDir, 'report.md'), 'utf8')

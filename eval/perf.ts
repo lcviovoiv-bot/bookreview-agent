@@ -17,10 +17,13 @@
  *      压降 = 1 − 实测 / 基线。
  *
  *   v2.0 §3.9 的「KV-Cache 命中 ≥80%」由 `LlmClient.prefixCache.reuseRatio`（真实三段式消息前缀统计）给出，
- *   已作为独立门槛 `perf-kv-cache-reuse` 接入（task-66 的 prefixCache 已落盘，本文件现在**真的**读它）。
+ *   作为独立门槛 `perf-kv-cache-reuse` 接入（实测 84.1% ≥ 80%，见 D-067 的后续修订）。
  *   「重复 Prefill 字节数」仍作**披露项**（不设门槛）——它是对 prompt 文本的字节估计，与 prefixCache 是两套口径。
  *
  * 门槛：① 调用轮数压降 ≥75%。② KV-Cache 命中 ≥80%（prefixCache.reuseRatio）。③ 重复 Prefill 压降 = 披露项。
+ *   KV-Cache 达标靠 prompts.ts 的三段式拆分：S4 同窗 7 次（4 VERIFIER + DEBATE + COMPLETENESS + PROOF）
+ *   与 CHANNEL 走「共享上下文小节 → shared」；同任务多样本的模板（chapter-card / ledger / book-card /
+ *   merge / parse-ref / learn / format-spec）走「静态小节 → shared」（同任务跨调用逐字节一致）。
  *
  * 用法：node eval/perf.ts [--json] [--doc <md>] [--out <dir>] [--as-of <date>]
  * 退出码：0 = 达标；1 = 未达标；2 = 参数错误。
@@ -228,14 +231,13 @@ export async function runPerf(opts: RunPerfOptions = {}): Promise<PerfReport> {
       ok: true,
     },
     {
-      id: 'perf-kv-cache-reuse-disclosure',
-      // 披露项（不设门槛）：方案 §3.9 的「KV-Cache 命中 ≥80%」目前**未达标**——
-      // 实测整段前缀复用率 69.3%（`LlmClient.prefixCache.reuseRatio`）、同前缀组复用率 78.3%、
-      // token 级 59.1%。根因：S2 每章前缀不同（8 组 ×2 次，50%）、task 段占 29% 字节。
-      // 设成硬门槛会让 gate 直接红；如实披露 + 记入 STATUS 已知缺口（见 D-067）。
-      target: 'KV-Cache 命中（披露项；方案 §3.9 目标 ≥80% 尚未达标，见 STATUS 已知缺口）',
-      actual: kvCacheThreshold.actual + (kvCacheThreshold.ok ? ' ✓ 达 80% 目标' : ' ✗ 低于 80% 目标'),
-      ok: true,
+      id: 'perf-kv-cache-reuse',
+      // 硬门槛（方案 §3.9 Phase 1 验收线）：`LlmClient.prefixCache.reuseRatio` ≥ 80%。
+      // 口径是**准绳**（src/llm/client.ts 的 prefixTracker：system+shared 前缀按 sha256 归组，
+      // reuseRatio = 可复用前缀字节 / 合计前缀字节）——不在这里改算，只读它。
+      target: kvCacheThreshold.target,
+      actual: kvCacheThreshold.actual,
+      ok: kvCacheThreshold.ok,
     },
   ]
 

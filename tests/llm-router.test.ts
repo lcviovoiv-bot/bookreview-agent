@@ -178,3 +178,74 @@ test('prefixCache 写入 runtime.json：normalizeRuntime 归一化 / 缺省 / �
   // prefixCache 不被当作「未知字段」重复保留
   assert.equal(Object.keys(n).filter((k) => k === 'prefixCache').length, 1)
 })
+
+// ============================================================ KV-Cache 前缀结构性回归（D-067 修订）
+
+test('renderPromptSegments：static 模式 —— 同任务多样本（每章 1 次）shared 逐字节一致，只有 task 变', async () => {
+  const { renderPromptSegments } = await import('../src/agents/prompts.ts')
+  // chapter-card：每章 chapterText / chapterId / chapterTitle 不同 → 8 个不同调用
+  const a = renderPromptSegments('chapter-card', { chapterId: 'ch01', chapterTitle: '第一章', chapterText: '甲章正文' })
+  const b = renderPromptSegments('chapter-card', { chapterId: 'ch02', chapterTitle: '第二章', chapterText: '乙章正文' })
+  assert.notEqual(a.task, b.task, '章号 / 章题 / 正文在 task 段（每章不同）')
+  assert.equal(a.shared, b.shared, '同任务的静态小节（字段 / 输出规则 / schema）在 shared 段 → 逐字节一致')
+  assert.ok(a.shared.includes('## 输出规则'), '输出规则进 shared（同任务跨调用一致）')
+  assert.ok(a.shared.includes('## 字段'), '字段说明进 shared')
+  assert.ok(a.task.includes('甲章正文') && a.task.includes('chapterId: ch01'), '每章变量在 task 段')
+  // ledger：`## 三本台账` / `## 输出规则` / `## 输出 schema` 都是静态块 → 全进 shared
+  const l1 = renderPromptSegments('ledger', { chapterId: 'ch01', chapterTitle: 'T1', chapterText: '甲' })
+  const l2 = renderPromptSegments('ledger', { chapterId: 'ch02', chapterTitle: 'T2', chapterText: '乙' })
+  assert.equal(l1.shared, l2.shared, 'LEDGER 同任务跨章 shared 逐字节一致')
+  for (const kw of ['## 三本台账', '## 输出规则', '## 输出 schema']) assert.ok(l1.shared.includes(kw), `LEDGER ${kw} 进 shared`)
+  assert.ok(a.task.startsWith('TASK: CHAPTER_CARD\n'), 'TASK 契约行仍在 task 段首行')
+  // 逐字节可还原：full === renderPrompt（两段只是重排，不丢字）
+  const { renderPrompt } = await import('../src/agents/prompts.ts')
+  assert.equal(a.full, renderPrompt('chapter-card', { chapterId: 'ch01', chapterTitle: '第一章', chapterText: '甲章正文' }))
+  assert.equal(
+    [...a.shared.split('\n'), ...a.task.split('\n')].sort().join('\n'),
+    a.full.split('\n').sort().join('\n'),
+    'shared + task 的行多重集 = full（含空行，不丢字节）',
+  )
+  // merge（S5 每章 1 次）：同样 static 模式
+  const m1 = renderPromptSegments('merge', { chapterId: 'ch01', chapterTitle: 'T', mechanicalKnown: 'M1', windowCandidates: '[1]' })
+  const m2 = renderPromptSegments('merge', { chapterId: 'ch07', chapterTitle: 'T7', mechanicalKnown: 'M7', windowCandidates: '[7]' })
+  assert.equal(m1.shared, m2.shared, 'MERGE 同任务跨章 shared 逐字节一致')
+  assert.ok(m1.shared.length > 500, 'MERGE shared 段非空（`## 任务` / `## 输出规则` / `## 输出 schema`）')
+  assert.notEqual(m1.task, m2.task)
+})
+
+test('renderPromptSegments：S4 同窗 7 次（4 VERIFIER + DEBATE + COMPLETENESS + PROOF）shared 仍逐字节一致', async () => {
+  const { renderPromptSegments } = await import('../src/agents/prompts.ts')
+  const ctx = '【窗口正文】\n地方文献是地方记忆的真实记录。'
+  const segs = [
+    renderPromptSegments('verifier', { pass: 1, passes: 4, context: ctx }),
+    renderPromptSegments('verifier', { pass: 4, passes: 4, context: ctx }),
+    renderPromptSegments('debate', { context: ctx, candidates: '[]' }),
+    renderPromptSegments('completeness', { context: ctx, candidates: '[]' }),
+    renderPromptSegments('proof', { context: ctx }),
+  ]
+  for (const s of segs) assert.equal(s.shared, segs[0]!.shared, '同窗 7 次调用 shared 段逐字节一致')
+  assert.ok(segs[0]!.shared.includes('【窗口正文】'), '窗口正文进 shared')
+  assert.equal(segs[0]!.system, segs[4]!.system, 'system 段跨任务恒定')
+  // 9 条全书通道共用同一份 bookContext → shared 一致
+  const c1 = renderPromptSegments('C1', { bookContext: '全书材料', direction: '正序' })
+  const c6 = renderPromptSegments('C6', { bookContext: '全书材料', direction: '正序' })
+  assert.equal(c1.shared, c6.shared, '通道 shared = bookContext')
+})
+
+test('PrefixCacheTracker：同任务多样本（每章 1 次）static shared → reuseRatio ≥ 80% 可门禁验证', async () => {
+  const { renderPromptSegments } = await import('../src/agents/prompts.ts')
+  await withStub(() => ({}), async (baseUrl) => {
+    const llm = new LlmClient({ baseUrl, model: 'base' })
+    // 8 章各 1 次 chapter-card（每章变量不同：正文 / 章号）→ 只有 shared 段相同
+    for (let i = 1; i <= 8; i++) {
+      const seg = renderPromptSegments('chapter-card', { chapterId: `ch0${i}`, chapterTitle: `第 ${i} 章`, chapterText: `第 ${i} 章正文`.repeat(200) })
+      await llm.chat(prefixFirstMessages(seg), { temperature: 0 })
+    }
+    const s = llm.prefixCache
+    assert.equal(s.calls, 8)
+    assert.equal(s.distinctPrefixes, 1, '同任务 8 次调用前缀逐字节一致 → 1 个不同前缀')
+    const prefixBytes = Buffer.byteLength(`${renderPromptSegments('chapter-card', { chapterId: 'ch01', chapterTitle: '第 1 章', chapterText: 'x' }).system}\n${renderPromptSegments('chapter-card', { chapterId: 'ch01', chapterTitle: '第 1 章', chapterText: 'x' }).shared}`, 'utf8')
+    assert.equal(s.reusablePrefixBytes, prefixBytes * 7, '第 1 次 Prefill，后 7 次全部命中')
+    assert.ok(s.reuseRatio >= 0.8, `KV-Cache 命中率 ${s.reuseRatio} 应 ≥ 80%（Phase 1 验收线）`)
+  })
+})

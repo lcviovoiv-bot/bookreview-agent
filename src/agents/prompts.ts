@@ -231,14 +231,18 @@ export interface PromptSegments {
    */
   system: string
   /**
-   * messages[1]（user）：本窗共享的大段稳定上下文（`## 上下文` / `## 全书材料` / `## 正文` … 小节正文）。
-   * 同窗各路调用（4 路 VERIFIER + DEBATE + COMPLETENESS + PROOF）逐字节一致。
+   * messages[1]（user）：**跨调用逐字节一致**的那部分模板字节（KV-Cache 前缀的主体），两种模式：
+   *   - context 模式：`## 上下文` / `## 全书材料` 小节正文 —— 同窗 7 次调用（4 路 VERIFIER +
+   *     DEBATE + COMPLETENESS + PROOF）逐字节一致；9 条全书通道共用同一份 bookContext；
+   *   - static 模式（无上述小节的模板：chapter-card / ledger / book-card / merge / parse-ref /
+   *     learn / format-spec）：模板里不含 {{变量}} 的静态小节（`## 字段` / `## 输出规则` /
+   *     `## 输出 schema` …）—— 同任务每次调用逐字节一致（同任务多样本也能命中）。
    */
   shared: string
   /**
-   * messages[2]（user）：**本窗动态段**——`TASK:` 契约行 + 任务专属角色说明 + 静态输出协议
-   * + 含 {{变量}} 的动态行（路号 / 候选池 JSON / 章号）。
-   * 每次调用都不同，故放在最后，不破坏前缀。
+   * messages[2]（user）：**本调用独有的动态段**——`TASK:` 契约行 + 任务专属角色说明
+   * + 含 {{变量}} 的动态小节（本章正文 / 候选池 JSON / 路号 / 章号 / 方向 …）。
+   * 每次调用都可能不同，故放在最后，不破坏前缀。
    * 注意：`TASK:` 首行落在本段首行仍满足 D-003（mock-dsapi 逐条消息按 `^TASK:` 行锚定扫描）。
    */
   task: string
@@ -262,13 +266,32 @@ export const GLOBAL_CONSTITUTION = [
   '- 只输出一个 JSON 对象（可带 ```json 围栏），围栏外不要任何解释文字。',
 ].join('\n')
 
-/** 「共享上下文」小节的标题（其正文进 shared 段）。 */
-const SHARED_SECTION_RE = /^##[ \t]*(?:上下文|全书材料|正文|题录原文|需求原文|反馈摘要)[ \t]*$/
+/**
+ * 「共享上下文」小节的标题（其正文进 shared 段）——**只收「同窗 / 同书跨调用逐字节一致」的大段上下文**：
+ * `## 上下文`（S4 同窗 7 次调用：4 路 VERIFIER + DEBATE + COMPLETENESS + PROOF）、
+ * `## 全书材料`（9 条全书通道共用同一份 bookContext）。
+ *
+ * 其余「一次调用一份」的输入素材（`## 正文` 每章各一份 / `## 题录原文` 每条一份 / `## 需求原文` /
+ * `## 反馈摘要`）**不算**共享上下文：它们每章/每条都不同，放进 shared 会让每次调用的前缀都不同
+ * （0% 命中）。这些模板没有上面的共享上下文小节 → 走 static 模式（见 splitTemplateLines ②）。
+ */
+const SHARED_SECTION_RE = /^##[ \t]*(?:上下文|全书材料)[ \t]*$/
 
 /**
- * 模板按行分类：shared = 共享上下文小节正文；task = 其余全部行（保持原顺序，TASK 行仍在最前）。
+ * 模板按行分类（两种模式，都只是**同一批字节的重排**：不丢字、不改语义）：
+ *
+ * ① **context 模式**（模板有「共享上下文」小节：`## 上下文` / `## 全书材料`）：shared = 该小节正文
+ *    （同窗 7 次调用逐字节一致的大段上下文），task = 其余全部行（保持原顺序，TASK 行仍在最前）。
+ *    用于 S4 同窗调用（verifier / debate / completeness / proof / 四路透镜）与 9 条全书通道。
+ *
+ * ② **static 模式**（模板没有共享上下文小节：chapter-card / ledger / book-card / merge —— 它们是
+ *    「同任务多样本」：每章 1 次、跨调用各不一样）：shared = 模板里**不含 {{变量}}** 的静态小节
+ *    （`## 字段` / `## 输出规则` / `## 输出 schema` …），同任务每次调用逐字节一致；
+ *    task = `TASK:` 契约块 + 含 {{变量}} 的动态小节（本章正文 / 本章候选 JSON …）。
+ *    这样 8 章各 1 次的章节任务才能共享同一个缓存前缀（否则每章前缀不同 → 0% 命中）。
+ *
  * system 不来自模板（是 GLOBAL_CONSTITUTION 常量），故模板的每一行都必须落进 shared 或 task，
- * 保证 `full` 的行多重集与模板渲染结果一致（不丢字、不改语义）。
+ * 且行多重集（含空行）与模板渲染结果**完全一致**（不丢字节）。
  */
 function splitTemplateLines(body: string): { shared: string; task: string } {
   const lines = body.split('\n')
@@ -283,6 +306,12 @@ function splitTemplateLines(body: string): { shared: string; task: string } {
     if (sharedStart >= 0 && /^##[ \t]+/.test(lines[i]!)) { sharedEnd = i; break }
   }
 
+  // ② static 模式：没有共享上下文小节 → 静态小节（不含 {{变量}}）进 shared，动态小节留 task。
+  if (sharedStart < 0) {
+    const staticSplit = splitStaticSections(lines)
+    if (staticSplit !== null) return staticSplit
+  }
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     if (sharedStart >= 0 && i >= sharedStart && i < sharedEnd) shared.push(line)
@@ -292,14 +321,50 @@ function splitTemplateLines(body: string): { shared: string; task: string } {
 }
 
 /**
+ * static 模式拆分（见 splitTemplateLines ②）。
+ *
+ * 块 = 非空行的连续区间（块之间以空行分隔）。块的分类：
+ *   - 第 1 块（`TASK:` 契约块）：**恒在 task 段**（`TASK:` 首行契约 / mock-dsapi 行锚定分派）；
+ *   - 块内含 `{{变量}}`：task 段（每章 / 每窗不同的动态内容）；
+ *   - 其余块：shared 段（同任务跨调用逐字节一致的静态小节）。
+ *
+ * 空行账（行多重集必须与模板逐行一致）：shared 内 N 个静态块用 '\n\n' 连接 → 补 N−1 个空行；
+ * 对应地从 task 段删掉 N−1 个空行（除第一个静态块外，每个静态块前面紧邻的那个空行）。
+ * 返回 null 表示模板里没有静态小节（交回 context 模式的老路）。
+ */
+function splitStaticSections(lines: string[]): { shared: string; task: string } | null {
+  const blocks: { s: number; e: number }[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.trim() === '') continue
+    const s = i
+    while (i < lines.length && lines[i]!.trim() !== '') i++
+    blocks.push({ s, e: i })
+  }
+  const staticBlocks = blocks.filter((b, k) => k > 0 && !VAR_LINE_RE.test(lines.slice(b.s, b.e).join('\n')))
+  if (staticBlocks.length === 0) return null
+
+  const shared = staticBlocks.map((b) => lines.slice(b.s, b.e).join('\n')).join('\n\n')
+  const drop = new Set<number>()
+  staticBlocks.forEach((b, k) => {
+    if (k > 0 && b.s > 0 && lines[b.s - 1]!.trim() === '') drop.add(b.s - 1)
+    for (let i = b.s; i < b.e; i++) drop.add(i)
+  })
+  return { shared, task: lines.filter((_, i) => !drop.has(i)).join('\n') }
+}
+
+/**
  * Prefix-First 三段式渲染（v2.0 §3.2.1）。
  *
  * 拆法（对模板结构的最小假设，全部确定性）：
  *   - `system` = `GLOBAL_CONSTITUTION` 常量（跨任务 / 跨窗口 / 跨路号逐字节恒定）；
- *   - `shared` = 第一个「共享上下文」小节（`## 上下文` / `## 全书材料` / `## 正文` …）的正文；
- *   - `task`   = 模板其余全部行（`TASK:` 首行 + 角色说明 + 输出协议 + 含变量的动态行）。
+ *   - `shared` = 第一个「共享上下文」小节（`## 上下文` / `## 全书材料`）的正文；
+ *                没有该小节的模板（chapter-card / ledger / book-card / merge / parse-ref / learn /
+ *                format-spec）→ 模板里不含
+ *                {{变量}} 的静态小节（`## 字段` / `## 输出规则` / `## 输出 schema` …）；
+ *   - `task`   = 模板其余全部行（`TASK:` 首行 + 角色说明 + 含变量的动态行）。
  *
- * 缓存前缀 = `system + shared`，同窗各路调用逐字节一致 → KV-Cache 命中。
+ * 缓存前缀 = `system + shared`：同窗 7 次调用（S4）逐字节一致；同任务多样本（S2 章卡/台账、S5 归并、
+ * 9 条通道）也逐字节一致 → KV-Cache 命中。
  * `full` 始终等于 `renderPrompt()` 的返回值（逐字节）；三段只是同一批字节的**重排**（外加常量宪章），
  * 不改语义、不丢字。
  */
