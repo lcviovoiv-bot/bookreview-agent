@@ -134,6 +134,6 @@ test('edit/replace.ts：confirm-channel 入口文件存在且导出薄封装（�
       (e: unknown) => String((e as { code?: string }).code) === 'UNCONFIRMED_PENDING',
     )
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

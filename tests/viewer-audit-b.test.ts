@@ -145,7 +145,7 @@ test('B-4① 服务端 /api/edit 接受 computeEditSpan 的结果（after.charEn
     assert.equal(r.json.actionId !== undefined, true)
     void ne
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -195,7 +195,7 @@ test('B-4② 服务端：不传 targetActionId 时同源跳过 undo（连续两�
     assert.equal(u3.status, 400)
     assert.equal(u3.json.error.code, 'UNDO_TARGET_MISSING')
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -210,7 +210,7 @@ test('B-4② 每次 action 响应带 ui.lastActionId（跳过 undo 的撤销目�
     const u = await postJson(srv, '/api/undo', { action: 'undo', targetActionId: r2.json.actionId })
     assert.equal(u.json.ui.lastActionId, r1.json.actionId, '撤销后下一次 Ctrl+Z 应指向 r1')
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -305,7 +305,7 @@ test('B-6 server：/api/action 响应带 ui + cards + blocks（前端据此局�
     assert.ok(r.json.blocks && r.json.blocks['ch01.b001'], '应带左栏块 HTML')
     assert.ok(r.json.ui.stats.handled >= 1)
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -317,7 +317,7 @@ test('B-6 /api/state 也带 ui 快照', async () => {
     assert.ok(r.ui && r.ui.stats && typeof r.ui.countsText === 'string')
     assert.ok(Array.isArray(r.ui.comments))
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -341,7 +341,7 @@ test('B-7 userPrompt：runtime.json 值随 /api/review 透传到 runReview opts'
     assert.ok((rv.json.userPrompt ?? '').includes('请重点核查第三章表格'), '响应应回显透传的 userPrompt')
     assert.ok(JSON.stringify(rv.json.job).length > 0)
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -378,7 +378,7 @@ test('B-8 /api/spec：.docx 规范走 parseDocument 取文本（不直接 utf8 �
     assert.ok(r.json.ruleIds.includes('F-QUOTE-CURLY'), '应识别出 F-QUOTE-CURLY（docx 文本被正确解析）')
     assert.ok(r.json.ruleIds.includes('F-NUM-THOUSAND'))
   } finally {
-    await srv.close(); rmSync(dir, { recursive: true, force: true })
+    await srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

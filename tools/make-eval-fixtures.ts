@@ -18,7 +18,7 @@
  * 运行：`node tools/make-eval-fixtures.ts`
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -597,7 +597,7 @@ export function generateEvalFixtures(evalDir: string = EVAL_DIR): EvalFixtureRep
   for (const d of [plantedDir, probesDir, fixturesDir]) mkdirSync(d, { recursive: true })
 
   const files: { name: string; bytes: number }[] = []
-  const write = (p: string, text: string): void => { writeFileSync(p, text, 'utf8'); files.push({ name: p.replace(evalDir + '/', ''), bytes: Buffer.byteLength(text, 'utf8') }) }
+  const write = (p: string, text: string): void => { writeFileSync(p, text, 'utf8'); files.push({ name: relative(evalDir, p).replace(/\\/g, '/'), bytes: Buffer.byteLength(text, 'utf8') }) }
 
   const { blocks, expected } = buildChapters()
   const poison = findPoisonSamples(expected)

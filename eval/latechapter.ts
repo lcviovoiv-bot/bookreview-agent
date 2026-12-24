@@ -37,6 +37,7 @@ import { buildBookmap } from '../src/structure/bookmap.ts'
 import { runReview } from '../src/agents/run-review.ts'
 import { startMockDsapi } from '../tools/mock-dsapi.ts'
 import { errMsg } from '../src/util/errors.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const PLANTED_DIR = join(ROOT, 'eval', 'planted-book')
@@ -372,8 +373,7 @@ function printReport(r: LateChapterReport): void {
 
 const USAGE = '用法: node eval/latechapter.ts [--json] [--regen] [--out <dir>] [--as-of <YYYY-MM-DD>] [--packs <dir>]'
 
-const ENTRY = fileURLToPath(import.meta.url)
-if (process.argv[1] && resolve(process.argv[1]) === ENTRY) {
+if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2)
   let json = false
   let regen = false

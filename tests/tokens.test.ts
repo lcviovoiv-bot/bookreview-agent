@@ -134,6 +134,6 @@ test('runReview：runtime.json 落 tokenEstimate；contextWindow 不足出告警
     assert.ok(small.doc && small.doc.comments.length >= 0)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

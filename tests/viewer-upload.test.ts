@@ -44,7 +44,7 @@ async function withServer(
     await fn(srv, dir, post)
   } finally {
     await srv.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 }
 
@@ -126,7 +126,7 @@ test('saveUpload：data URL 前缀、文件名清洗、同名不覆盖', () => {
     assert.throws(() => saveUpload(dir, 'x.zip', payload), (e: any) => e.code === 'UPLOAD_BAD_EXT')
     assert.throws(() => saveUpload(dir, '..', payload), (e: any) => e.code === 'UPLOAD_BAD_NAME')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

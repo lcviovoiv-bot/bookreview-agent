@@ -24,6 +24,7 @@ import {
   PROD_BUILT_AT,
 } from './common.ts'
 import { ensureGovBmRules, GOV_BM_API } from './fetch-gov-bm.ts'
+import { isMainModule } from '../../src/util/platform.ts'
 
 const LIST_URL = 'https://raw.githubusercontent.com/whthomas/china-laws/main/new_list.json'
 const RULES_URL = 'https://raw.githubusercontent.com/whthomas/china-laws/main/new_rules.json'
@@ -234,9 +235,7 @@ export async function runBuildK3(packsDir?: string) {
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

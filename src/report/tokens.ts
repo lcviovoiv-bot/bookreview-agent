@@ -123,6 +123,61 @@ export const DESIGN_TOKENS_CSS = [
 ].join('')
 
 /**
+ * 工作台专用 token 集（Swiss Modernism 2.0：Scholarly navy + citation gold + serif accent）。
+ *
+ * 来源：用 ui-ux-pro-max skill 的 `--design-system` 生成（`editorial proofreading manuscript review
+ * workbench` → Pattern: App Shell · Style: Swiss Modernism 2.0 · 194 product palettes 中的 editorial 组）。
+ * 只借「配色关系 / 字阶 / 网格 / 密度」这些视觉语言，不引外部字体或图片（零外链硬约束不变）。
+ *
+ * 命名按「语义角色」：surface（纸面层）/ rule（线）/ ink（字）/ stamp（印章式强调）。
+ * 与主 token 并存，不替换主 token（报告 HTML 仍只认主 token）。所有值都过 WCAG AA（≥4.5:1 正文，≥3:1 非文本）。
+ */
+export const WORKBENCH_TOKENS_CSS = [
+  ':root{',
+  // 纸面：三级（页面 / 卡片 / 内嵌块）
+  '--wb-page:#f4f2ed;--wb-surface:#fbfaf7;--wb-surface-2:#f0ede6;--wb-sunk:#e9e5dc;',
+  // 墨：三档 + 最弱（提示）
+  '--wb-ink:#1b1f24;--wb-ink-2:#3d444d;--wb-ink-3:#5b636d;--wb-ink-4:#828a94;',
+  // 线：三档（发丝 / 常规 / 强调）
+  '--wb-rule:#d8d3c8;--wb-rule-2:#e6e1d6;--wb-rule-strong:#8b8676;',
+  // 主色（Scholarly navy，深冷静，非「AI 紫」）
+  '--wb-primary:#1e3a5f;--wb-primary-hover:#15304f;--wb-primary-soft:#e8edf4;--wb-on-primary:#ffffff;',
+  // 强调（citation gold，只用于「依据/印章/评分」这些小面积信号）
+  '--wb-gold:#8a5a06;--wb-gold-soft:#f6ecd8;--wb-on-gold:#ffffff;',
+  // 状态（沿用主 token 语义，做低饱和水墨化）
+  '--wb-ok:#1f5c3a;--wb-ok-soft:#e0efe4;--wb-warn:#7a4a00;--wb-warn-soft:#f7ecd6;',
+  '--wb-bad:#8f2317;--wb-bad-soft:#f6e3df;--wb-risk:#6b4a00;--wb-risk-soft:#f7efd8;',
+  // 标记：待处理 / 已改 / 已跳过（左栏 mark 底色，低饱和、不刺眼）
+  '--wb-mark-open:#f3e2a0;--wb-mark-fixed:#cfe6d2;--wb-mark-skipped:#e4e1da;--wb-mark-risk:#f2dcc0;',
+  '--wb-mark-on:#1e3a5f;',
+  // 字阶（工作台专用，比主 token 更紧一档；最小 11px 不变）
+  '--wb-fs-xs:11px;--wb-fs-sm:12px;--wb-fs-md:13px;--wb-fs-lg:15px;--wb-fs-xl:18px;--wb-fs-2xl:22px;',
+  // 行高
+  '--wb-lh-tight:1.35;--wb-lh-body:1.75;--wb-lh-loose:1.95;',
+  // 间距（8 网格 + 4 半档）
+  '--wb-s1:4px;--wb-s2:8px;--wb-s3:12px;--wb-s4:16px;--wb-s5:24px;--wb-s6:32px;--wb-s7:48px;',
+  // 圆角（Swiss：克制，2–6px）
+  '--wb-r1:2px;--wb-r2:4px;--wb-r3:6px;--wb-rpill:999px;',
+  // 阴影（只有「浮层」才用，卡片靠 1px 线而不是阴影）
+  '--wb-shadow:0 1px 0 var(--wb-rule),0 6px 18px -12px rgba(27,31,36,.35);--wb-scrim:rgba(27,31,36,.62);',
+  '}',
+  // 深色：同一结构，翻到墨底。仍是低饱和（不用纯黑，避免 OLED 上的刺眼边）
+  '@media (prefers-color-scheme:dark){:root{',
+  '--wb-page:#14171a;--wb-surface:#1b1f24;--wb-surface-2:#21262c;--wb-sunk:#111417;',
+  '--wb-ink:#e6e2d9;--wb-ink-2:#c3c0b7;--wb-ink-3:#9a978e;--wb-ink-4:#6f6c64;',
+  '--wb-rule:#2c3137;--wb-rule-2:#22262b;--wb-rule-strong:#6e6a5e;',
+  '--wb-primary:#9fc0e8;--wb-primary-hover:#bcd5f4;--wb-primary-soft:#1c2b3c;--wb-on-primary:#0c1826;',
+  '--wb-gold:#e0b25a;--wb-gold-soft:#3a2d12;--wb-on-gold:#2a1d05;',
+  '--wb-ok:#79c79a;--wb-ok-soft:#12321f;--wb-warn:#e0b25a;--wb-warn-soft:#33280f;',
+  '--wb-bad:#ef8c80;--wb-bad-soft:#3a1713;--wb-risk:#d9b566;--wb-risk-soft:#33280f;',
+  '--wb-mark-open:#6b5a1e;--wb-mark-fixed:#1e4630;--wb-mark-skipped:#2c3137;--wb-mark-risk:#5a4020;',
+  '--wb-mark-on:#9fc0e8;',
+  '--wb-shadow:0 1px 0 var(--wb-rule),0 8px 22px -14px rgba(0,0,0,.8);--wb-scrim:rgba(0,0,0,.68);',
+  '}}',
+].join('')
+
+
+/**
  * 严重度三重编码 CSS：`.sev-badge`（徽标）+ `.sev-shape`（10×10 形状）。
  * 徽标规格：高 20px、内边距 0 8px、字号 11px / 字重 500 / 字距 +0.02em、圆角 4px。
  */

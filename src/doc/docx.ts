@@ -33,6 +33,7 @@ import type { BlockType } from '../contracts.ts'
 import type { DocDiagnostics, DocParseResult, RawBlock } from './types.ts'
 import { buildDocxIndex, locateInPart, locatorKey, type DocxLocatorRef, type DocxPackageIndex, type LocatedParagraph } from '../edit/docx-locator.ts'
 import { ommlToLatex } from '../stem/omml-to-latex.ts'
+import { cmpStr } from '../util/text.ts'
 
 /**
  * B-10：从 .docx 正文中确定性抽取 OMML 公式（`<m:oMath>` / `<m:oMathPara>`）并转为 LaTeX。
@@ -573,10 +574,10 @@ function parseDocxInner(buf: Buffer): DocParseResult {
 
   // 页眉 / 页脚：按尾号排序后追加
   const headerNames = entries.map(e => e.name.replace(/^\/+/, '')).filter(n => numSuffix(n, 'header') >= 0)
-  headerNames.sort((a, b) => numSuffix(a, 'header') - numSuffix(b, 'header') || a.localeCompare(b))
+  headerNames.sort((a, b) => numSuffix(a, 'header') - numSuffix(b, 'header') || cmpStr(a, b))
   for (const n of headerNames) out.push(...headerFooterBlocks(files.get(n)!.toString('utf8'), 'header'))
   const footerNames = entries.map(e => e.name.replace(/^\/+/, '')).filter(n => numSuffix(n, 'footer') >= 0)
-  footerNames.sort((a, b) => numSuffix(a, 'footer') - numSuffix(b, 'footer') || a.localeCompare(b))
+  footerNames.sort((a, b) => numSuffix(a, 'footer') - numSuffix(b, 'footer') || cmpStr(a, b))
   for (const n of footerNames) out.push(...headerFooterBlocks(files.get(n)!.toString('utf8'), 'footer'))
 
   // 诊断：页数 = 1 + 显式分页符 + 渲染分页标记

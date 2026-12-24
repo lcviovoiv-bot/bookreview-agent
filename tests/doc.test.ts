@@ -23,7 +23,7 @@ import { BrError } from '../src/util/errors.ts'
 import type { ParsedDoc } from '../src/doc/index.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'bookreview-doc-test-'))
-process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ } })
 
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 const RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

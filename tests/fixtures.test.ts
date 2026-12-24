@@ -117,8 +117,8 @@ test('generateFixtures(tmpDir) 两次落盘产物相同且与仓库 fixtures 相
       assert.ok(a.equals(c), `${f.name}: tmp generation differs from fixtures/`)
     }
   } finally {
-    rmSync(d1, { recursive: true, force: true })
-    rmSync(d2, { recursive: true, force: true })
+    rmSync(d1, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
+    rmSync(d2, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -528,7 +528,7 @@ test('gen_docx.py 无参默认运行写临时目录、不碰 fixtures/sample-boo
   assert.ok(wrote.length > 0, `expected a "wrote ..." line, got: ${r.stdout}`)
   const outPath = wrote.slice('wrote '.length).split(/\s+/)[0]!
   assert.ok(!outPath.includes(FIXTURES_DIR), `default output must stay out of fixtures/: ${outPath}`)
-  assert.ok(!outPath.startsWith(ROOT + '/'), `default output must stay out of the repo: ${outPath}`)
+  assert.ok(!outPath.startsWith(ROOT + '/') && !outPath.startsWith(ROOT + '\\'), `default output must stay out of the repo: ${outPath}`)
   assert.match(outPath, /sample-book\.pydocx\.docx$/)
   assert.ok(existsSync(outPath), `default output should exist in temp: ${outPath}`)
   assert.match(r.stdout, /sha256: [0-9a-f]{64}/, 'should print sha256 of the written file')

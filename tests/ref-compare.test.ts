@@ -231,7 +231,7 @@ test('run-review 端到端：脏题录 → ref_llm → B 类 confirm/pending/sus
     assert.equal(findingsA.filter((f: { ruleTag?: string }) => f.ruleTag === 'ref_llm').length, 0)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -256,6 +256,6 @@ test('run-review：无脏题录 → 不发 PARSE_REF 调用', async () => {
     assert.equal(findings.filter((f: { ruleTag?: string }) => f.ruleTag === 'ref_llm').length, 0)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

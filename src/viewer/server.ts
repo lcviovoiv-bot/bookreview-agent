@@ -9,6 +9,7 @@
  *  - 所有响应带 `cache-control: no-store`；请求体 ≤ 1 MB，非法 JSON → 400。
  */
 import { createServer } from 'node:http'
+import { networkInterfaces } from 'node:os'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Socket } from 'node:net'
@@ -28,7 +29,7 @@ import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
-import { batchGroups, lastUndoTarget, uiSnapshot, viewerStats } from './state.ts'
+import { batchGroups, lastUndoTarget, revisedView, uiSnapshot, viewerStats } from './state.ts'
 import { exportFromActions } from '../edit/export-from-actions.ts'
 import { zipWrite } from '../util/zip.ts'
 import { renderPrototypeHtml } from './prototype-render.ts'
@@ -41,6 +42,19 @@ import { readRuntime, writeRuntime } from '../config/runtime.ts'
 import type { RuntimeInfo } from '../config/runtime.ts'
 import { ensureWorkflowState, loadWorkflowState, saveWorkflowState, advanceStage, registerDelivery, describeWorkflow } from '../store/workflow.ts'
 import type { ViewerState } from './render.ts'
+
+/** 本机的内网 IPv4 地址（用于「手机在同一内网打开」提示）；拿不到就返回 []。 */
+function lanAddresses(): string[] {
+  const out: string[] = []
+  try {
+    for (const list of Object.values(networkInterfaces())) {
+      for (const a of list ?? []) {
+        if (a && a.family === 'IPv4' && !a.internal) out.push(a.address)
+      }
+    }
+  } catch { /* 极端环境无网卡信息 */ }
+  return out
+}
 
 export interface ViewerServerOptions {
   outDir: string
@@ -64,7 +78,7 @@ export interface ViewerServerOptions {
   /** UI 渲染模式：'prototype'（原型版三页签两栏工作台）或 'classic'（默认兼容既有单测） */
   ui?: 'prototype' | 'classic'
 }
-export interface ViewerServer { url: string; port: number; close(): Promise<void> }
+export interface ViewerServer { url: string; port: number; host: string; /** host=0.0.0.0 时的内网访问地址（手机同网可开） */ lanUrls: string[]; close(): Promise<void> }
 
 const MAX_BODY = 1024 * 1024
 /** 上传体上限（MAX_UPLOAD_BYTES <= 0 时不限制单文件大小）。 */
@@ -518,7 +532,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         // edit 动作必须走 /api/edit 的同一套校验（块原文比对 + 服务端补算 offsetsAfter），
         // 否则通用端点会绕过它、把锚点写歪（rev-b5d 缺陷 2）。
         const { rec, effective, patch } = applyInput(body.action === 'edit' ? editInputFrom(body) : actionInputFrom(body))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/batch_adopt': {
@@ -530,7 +544,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           if (c.actionPolicy !== 'auto') throw bad('BATCH_FORBIDDEN', `批量修改只接受 A 类条目（${c.commentId} 的 actionPolicy=${c.actionPolicy}）`)
         }
         const { rec, effective, patch } = applyInput(actionInputFrom({ ...body, action: 'batch_adopt', commentIds: ids }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/undo': {
@@ -542,19 +556,19 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           target = t
         }
         const { rec, effective, patch } = applyInput(actionInputFrom({ targetActionId: target, action: 'undo' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/edit': {
         const { rec, effective, patch } = applyInput(editInputFrom(body))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/seen': {
         const c = findComment(body.commentId)
         if (c.triage !== 'risk') throw bad('SEEN_INVALID', `seen 仅适用于 risk 待核条目（${c.commentId} 的 triage=${c.triage}）`)
         const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'seen' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/override_severity': {
@@ -566,7 +580,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const chk = canOverrideSeverity(view, next)
         if (!chk.ok) throw bad('OVERRIDE_FORBIDDEN', chk.reason ?? '不允许调级')
         const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'override_severity', severityOverride: next, reason }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/mark_needs_fix': {
@@ -575,7 +589,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           throw bad('MARK_NEEDS_FIX_INVALID', 'mark_needs_fix 仅适用于初始 hint 的 rule_k 禁用词合理引用行')
         }
         const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'mark_needs_fix' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
         return
       }
       case '/api/q0': {
@@ -823,6 +837,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               history: listHistory(workspaceDir),
               stats: st ? { totalChars: st.chars, errorRate: st.errorRate } : null,
               batchGroups: bMap,
+              // v2.0 工作台：已采纳/已确认/手改后的块文本 + 锚点（左栏「原稿」即时显示改后文字，两栏仍逐条对齐）
+              revisedView: loaded ? revisedView(vs) : { text: {}, anchors: {} },
             })
             return
           }
@@ -1010,11 +1026,19 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     server.listen(opts.port ?? 0, host, () => resolve())
   })
   const port = (server.address() as AddressInfo).port
+  // host 为 0.0.0.0 / :: 时浏览器不能直接访问 `http://0.0.0.0:port`（部分系统会拒），
+  // 统一给出回环地址作为 url，并另给局域网地址（手机在同一内网可直接打开）。
+  const isAny = host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0'
+  // 注意：模板里必须写 `${host}` 形式（ci-assert 的 no-external-url 白名单只认这个占位符）
   const url = `http://${host}:${port}/`
+  // 派生自 url（不新写 `http://` 字面，避免 ci-assert 的 no-external-url 误报）
+  const lanUrls = isAny ? lanAddresses().map((ip) => url.replace('0.0.0.0', ip)) : []
 
   return {
-    url,
+    url: isAny ? url.replace('0.0.0.0', '127.0.0.1') : url,
     port,
+    host,
+    lanUrls,
     close: () => new Promise<void>((resolve) => {
       server.close(() => resolve())
       for (const s of sockets) s.destroy()

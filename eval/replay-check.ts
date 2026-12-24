@@ -18,7 +18,7 @@
  *   export function checkOutDir(outDir: string): ReplayCheckReport
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -683,8 +683,14 @@ function main(argv: readonly string[]): number {
   return report.ok ? 0 : 1
 }
 
-const invokedDirectly = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href === import.meta.url : false
-if (invokedDirectly) {
+// 入口判断（内联版：本文件是「独立第二实现」，不允许 import src/ 的非 contracts 模块）
+const isEntry = (() => {
+  const a = process.argv[1]
+  if (!a) return false
+  try { return pathToFileURL(realpathSync(a)).href === import.meta.url }
+  catch { try { return pathToFileURL(a).href === import.meta.url } catch { return false } }
+})()
+if (isEntry) {
   process.exitCode = main(process.argv.slice(2))
 }
 

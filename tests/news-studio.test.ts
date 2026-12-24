@@ -174,7 +174,7 @@ test('news-studio：CLI 导入→双签→seal 端到端可跑并产出 JSON', (
     assert.equal(payload[0].enteredBy, '录入员A')
     void out
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -196,6 +196,6 @@ test('news-studio：CLI 对同人双签/无 provenance 返回非零退出码', (
     } catch (e) { signCode = (e as { status?: number }).status ?? 1 }
     assert.equal(signCode, 1)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

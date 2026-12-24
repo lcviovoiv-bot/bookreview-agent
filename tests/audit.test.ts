@@ -661,7 +661,7 @@ test('replay-check：磁盘产物（review.json + actions.jsonl + review.effecti
     assert.equal(r.actions, actions.length)
     assert.equal(r.replayedSha256, r.effectiveSha256)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -701,7 +701,7 @@ test('replay-check：篡改磁盘 effective → mismatch 被检出（字段级 +
     assert.equal(r3.ok, false)
     assert.ok(r3.mismatches.length >= 3)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -724,7 +724,7 @@ test('replay-check：effective 缺失 / review 缺失 / 目录不存在 → ok:f
     assert.equal(r3.ok, false)
     assert.ok(typeof r3.reason === 'string' && r3.reason.length > 0)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -763,7 +763,7 @@ test('replay-check：actions 为空（空文件 / 文件缺失）→ effective �
     assert.equal(r4.ok, false)
     assert.ok(r4.mismatches.some(m => m.includes('appliedActions')))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -794,7 +794,7 @@ test('replay-check：actions.jsonl 末行截断 → 告警 + 按已合法行重�
     assert.equal(r2.droppedActionLines, 1)
     assert.equal(r2.ok, true)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -815,7 +815,7 @@ test('replay-check：seq 缺号 / 重复 → 独立重放报错（checkOutDir ok
     assert.equal(r.ok, false)
     assert.ok(r.reason?.includes('独立重放失败'))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -851,6 +851,6 @@ test('replay-check CLI：node eval/replay-check.ts <outDir> → exit 0（一致�
     assert.equal(noArg.status, 1)
     assert.ok(noArg.stdout.includes('用法'))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

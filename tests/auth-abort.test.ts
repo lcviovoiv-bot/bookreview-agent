@@ -119,7 +119,7 @@ test('run-review：凭证失效 → 立刻中止、未完成清单齐全、产�
     assert.ok(md.includes('未完成通道'), '报告披露未完成通道')
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -182,7 +182,7 @@ test('run-review：S4 窗口**中途**凭证失效 → 不落检查点、该窗�
     }
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -225,7 +225,7 @@ test('run-review：同 outDir 不带 --resume 重跑并中途失效 → 未完�
     assert.ok(!/未完成窗口 \| 无/.test(md), '报告不得说「未完成窗口 无」')
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -257,7 +257,7 @@ test('run-review：S2 中止时 PARSE_REF 的 HTTP 不进 baseCalls（rev-dr2 R-
       `baseCalls 不得含 PARSE_REF（真实 HTTP ${n} − parseRefCalls ${parseRef}）`)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -287,7 +287,7 @@ test('run-review：audit.json 记真实 HTTP 数（含 client 透明重试；rev
     assert.equal(r.calls.baseCalls, 132, 'baseCalls 仍是 3N+7W+12 口径（S5 已接入）')
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -309,6 +309,6 @@ test('run-review：凭证正常 → authAborted=false，不影响既有流程', 
     assert.equal(res.warnings.filter((w) => w.includes('凭证失效')).length, 0)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

@@ -27,6 +27,7 @@ import type { PackEntry, PackOrigin, PackId } from '../src/pack/types.ts'
 import { buildPack } from '../src/tools/build-pack.ts'
 import { buildNewsPack, validateNews } from './build-news-pack.ts'
 import type { NewsItem, Signoff } from './build-news-pack.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 export const MOCK_BUILT_AT = '2026-01-15T00:00:00.000Z'
 export const MOCK_SIGNED_OFF_AT = '2026-01-15T00:00:00.000Z'
@@ -405,9 +406,7 @@ export async function buildMockPacks(packsDir = join(REPO_ROOT, 'packs')): Promi
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

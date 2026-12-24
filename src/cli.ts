@@ -23,6 +23,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** 仓库根（以本文件位置锚定）：跨盘符 / 任意 cwd 下都能正确解析仓内模块路径（Windows 兼容）。 */
+const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
 import { BrError, errMsg } from './util/errors.ts'
 import { logger, setLogLevel } from './util/logger.ts'
@@ -232,8 +237,8 @@ async function cmdServe(a: Args): Promise<number> {
     createViewerServer: (o: {
       outDir: string; host?: string; port?: number; allowEmpty?: boolean
       baseUrl?: string; model?: string; apiKey?: string; packsDir?: string; ui?: 'prototype' | 'classic'
-    }) => Promise<{ url: string; port: number; close(): Promise<void> }>
-  }>(pathToFileURL(resolve('src/viewer/index.ts')).href)
+    }) => Promise<{ url: string; port: number; host?: string; lanUrls?: string[]; close(): Promise<void> }>
+  }>(pathToFileURL(resolve(REPO_ROOT, 'src/viewer/index.ts')).href)
   const port = num(a.flags.port)
   const o = commonOpts(a)
   // `--new`（或该 outDir 还没有 review.json）→ 空目录起服务，浏览器里「上传 → 审阅 → 工作台」。
@@ -252,6 +257,9 @@ async function cmdServe(a: Args): Promise<number> {
     ui: str(a.flags.ui) === 'classic' ? 'classic' : 'prototype',
   })
   process.stdout.write(`serve: ${srv.url}${allowEmpty ? '（新建审阅：浏览器里上传书稿）' : ''}\n`)
+  if (Array.isArray((srv as { lanUrls?: string[] }).lanUrls) && (srv as { lanUrls?: string[] }).lanUrls!.length > 0) {
+    for (const u of (srv as { lanUrls?: string[] }).lanUrls!) process.stdout.write(`内网: ${u}（手机与电脑同一 Wi-Fi 时直接打开）\n`)
+  }
   await new Promise<void>((done) => {
     const stop = () => { void srv.close().then(() => done()) }
     process.once('SIGINT', stop)
@@ -385,7 +393,7 @@ async function cmdPack(a: Args): Promise<number> {
 
 async function cmdFixture(): Promise<number> {
   const mod = await load<{ generateFixtures: (dir?: string) => { outDir: string; files: { name: string; bytes: number; sha256: string }[] } }>(
-    pathToFileURL(resolve('tools/make-fixtures.ts')).href,
+    pathToFileURL(resolve(REPO_ROOT, 'tools/make-fixtures.ts')).href,
   )
   const r = mod.generateFixtures()
   outJson(r)
@@ -396,7 +404,7 @@ async function cmdFixture(): Promise<number> {
 
 async function cmdEval(a: Args): Promise<number> {
   const mod = await load<{ runEval?: (opts: Record<string, unknown>) => Promise<unknown> }>(
-    pathToFileURL(resolve('eval/eval.ts')).href,
+    pathToFileURL(resolve(REPO_ROOT, 'eval/eval.ts')).href,
   )
   if (typeof mod.runEval !== 'function') throw new BrError('MODULE_MISSING', 'eval/eval.ts 未导出 runEval')
   const res = await mod.runEval({ outDir: str(a.flags.out), mock: bool(a.flags.mock), arm: str(a.flags.arm) })
@@ -419,7 +427,7 @@ async function cmdFormat(a: Args): Promise<number> {
     applyFormat: (o: Record<string, unknown>) => Promise<{ ok: boolean; applied: number; skipped: number; outputFile?: string; problems?: string[] }>
     rollbackFormat: (outDir: string, id: string) => { ok: boolean; reverted: number; problems: string[] }
     draftFormatSpec: (llm: unknown, text: string, outDir: string) => Promise<unknown>
-  }>(pathToFileURL(resolve('src/format/index.ts')).href)
+  }>(pathToFileURL(resolve(REPO_ROOT, 'src/format/index.ts')).href)
   // list-rules 不需要输出目录（format 默认关闭，未给 --out 时也不建任何目录）
   if (sub === 'list-rules') { outJson(mod.listRules()); return 0 }
   const outDir = await resolveOutDir(a)

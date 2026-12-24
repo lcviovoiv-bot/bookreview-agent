@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import type { PackEntry, PackOrigin } from '../../src/pack/types.ts'
 import { buildAndVerifyProdPack, makeEntry, PROD_BUILT_AT } from './common.ts'
+import { isMainModule } from '../../src/util/platform.ts'
 
 interface StandardSeed {
   code: string
@@ -218,9 +219,7 @@ export async function runBuildK4(packsDir?: string) {
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

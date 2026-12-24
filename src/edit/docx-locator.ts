@@ -21,6 +21,7 @@
 import { readFileSync } from 'node:fs'
 import { zipRead } from '../util/zip.ts'
 import { BrError } from '../util/errors.ts'
+import { cmpStr } from '../util/text.ts'
 
 /** 与 docx-track.ts 的 TrackedChange 扩展字段同形（独立声明，避免循环 import）。 */
 export interface DocxLocatorRef {
@@ -364,7 +365,7 @@ export function buildDocxIndex(sourcePath: string): DocxPackageIndex {
       if (n === 'word/comments.xml') return 5
       return 9
     }
-    return rank(a) - rank(b) || a.localeCompare(b)
+    return rank(a) - rank(b) || cmpStr(a, b)
   }
   const relevant = entries
     .filter(e => /^word\/(document|footnotes|endnotes|comments|header\d*|footer\d*)\.xml$/i.test(e.name))

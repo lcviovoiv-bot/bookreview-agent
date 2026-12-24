@@ -21,6 +21,8 @@ import type { DiffOp } from '../src/mechanical/myers-diff.ts'
 import { isIsoDate, isIsoDateTime } from '../src/pack/validate.ts'
 import { NEWS_CATEGORIES, validateNews } from './build-news-pack.ts'
 import type { NewsItem } from './build-news-pack.ts'
+import { isMainModule } from '../src/util/platform.ts'
+import { cmpStr } from '../src/util/text.ts'
 
 export { validateNews } from './build-news-pack.ts'
 export type { NewsItem } from './build-news-pack.ts'
@@ -376,7 +378,7 @@ export function extractCandidates(text: string, opts: { source: string; kind: 'f
       })
     }
   }
-  candidates.sort((a, b) => a.sourceOffset - b.sourceOffset || a.type.localeCompare(b.type))
+  candidates.sort((a, b) => a.sourceOffset - b.sourceOffset || cmpStr(a.type, b.type))
   return { source: opts.source, kind: opts.kind, textLength: plain.length, candidates }
 }
 
@@ -627,9 +629,7 @@ const USAGE = `usage: node tools/news-studio.ts <command> [options]
 `
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 function sourceOf(flags: Record<string, string | boolean>): string {

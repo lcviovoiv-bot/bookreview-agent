@@ -730,7 +730,7 @@ test('runtime：writeRuntime → readRuntime 往返（目录或文件路径均�
     assert.deepEqual(readRuntime(file2), info)
     assert.equal(runtimePath(dir), join(dir, RUNTIME_FILE))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -762,7 +762,7 @@ test('runtime：readRuntime 缺失 → null；坏 JSON → BrError RUNTIME_INVAL
     const withExtra = normalizeRuntime({ contextBudget: { totalChars: 19600, level: 1, cuts: [], trimmed: { affairs: 5 } } })
     assert.deepEqual((withExtra.contextBudget as { trimmed?: unknown }).trimmed, { affairs: 5 })
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -787,7 +787,7 @@ test('runtime：doctor 产出的 RuntimeInfo 直接可写 runtime.json（source:
       assert.ok(back.warnings !== undefined && back.warnings.length > 0)
     })
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

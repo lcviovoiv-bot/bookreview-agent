@@ -263,7 +263,7 @@ test('scenario: normalizeScenario 接受裸数组 / 空值；loadScenarioFile �
     assert.ok((g.scenario.candidates?.length ?? 0) >= 2)
     assert.ok(existsSync(good))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -763,7 +763,7 @@ test('cli: node tools/mock-dsapi.ts 可独立运行，stdout 第一行是 baseUr
     assert.equal(stderr.includes('Error'), false, `stderr 不应含 Error：${stderr}`)
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL')
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -818,7 +818,7 @@ test('cli: tools/mock-scenario.ts --out 生成可加载的样例场景', async (
       await mock.close()
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

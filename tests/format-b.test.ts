@@ -18,7 +18,7 @@ import type { FormatPlanItem } from '../src/format/scan.ts'
 import type { BookMap } from '../src/contracts.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'bookreview-format-b-'))
-process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ } })
 
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 const P0 = '他说"甲"。'

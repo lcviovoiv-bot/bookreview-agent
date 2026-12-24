@@ -145,3 +145,15 @@ export function countChars(s: string): number {
   for (const _ of s) n++
   return n
 }
+
+/**
+ * 确定性字符串比较（跨平台一致）：按 UTF-16 码元序，**不依赖系统 locale**。
+ *
+ * 为什么不用 `a.localeCompare(b)`：`localeCompare` 的缺省 collation 随 OS / 系统区域设置变化
+ * （macOS·Linux 多为 en_US，Windows 多为 zh-CN），中文排序结果会不同 →
+ * 同一输入在不同平台产出的「排序后产物」不一致（测试断言随机失败、文件 sha 漂移）。
+ * 需要按语言规则排序的地方应显式写 `localeCompare(b, 'zh-Hans-CN')`；其余一律用本函数。
+ */
+export function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}

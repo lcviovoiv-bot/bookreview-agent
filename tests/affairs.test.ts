@@ -243,6 +243,6 @@ test('runReview 落盘两个时政上下文产物（0 次额外调用）', async
       await srv.close()
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

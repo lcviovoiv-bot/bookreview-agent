@@ -258,7 +258,7 @@ test('run-dir: runPaths / outFile / initRunDir（幂等、不创建 format/、�
     writeFileSync(p2.review, '{}\n')
     assert.equal(isRunDir(out), true)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -288,7 +288,7 @@ test('run-dir: sha256 助手（缺失返回 null、稳定、canonical 与 JSON.s
     assert.ok(KEY_ARTIFACTS.includes('review.json') && KEY_ARTIFACTS.includes('review.effective.json'))
     assert.equal(sha256File(f), sha256(readFileSync(f)))
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -380,7 +380,7 @@ test('actions: appendAction 自动 seq / actionId=`act-<seq>-<hash8>` / at 默�
     assert.deepEqual(back[0], a1)
     assert.deepEqual(back[1], a2)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -413,7 +413,7 @@ test('actions: readActions 严格（坏 JSON / 缺字段 / seq 缺号 / seq 重�
     writeFileSync(file, JSON.stringify(good(1, 'c1')) + '\n' + JSON.stringify(good(1, 'c2')) + '\n')
     expectBrError(() => readActions(file), 'SEQ_DUP')
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -463,7 +463,7 @@ test('actions: readActionsLenient 末行截断 → 截断到最后合法 JSON、
     assert.match(r2.warning!, /invalid ActionRecord/)
     assert.equal(r2.droppedLines, 2)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1308,7 +1308,7 @@ test('checkpoint: save / load 往返，原子写（无残留 tmp），key saniti
     assert.equal(cp.load('S4/window/ch01-w01').hit, false)
     assert.throws(() => cp.fileFor('   '), (e: unknown) => e instanceof BrError && (e as BrError).code === 'CHECKPOINT_INVALID')
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1359,7 +1359,7 @@ test('checkpoint: --resume 语义 —— 已完成 stage 复用（skipped N / ra
     assert.equal(resumed.load('S2/cards/ch01').hit, false)
     assert.equal(resumed.clear(), 0)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1413,7 +1413,7 @@ test('F1: offsetsAfter[cid]=null 是合法值 —— validateAction / appendActi
     // c-mk 不是 risk → replay 报 SEEN_INVALID，但 append 本身只做字段校验（seq=3）
     assert.equal(a3.seq, 3)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1434,7 +1434,7 @@ test('F1/F6: readActionsLenient 的损坏判定只看「JSON / validateAction / 
     assert.equal(r.actions.length, 2)
     assert.deepEqual(readActions(file).length, 2)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1471,7 +1471,7 @@ test('F6: readActionsLenient 校验 seq 连续性 —— [1,3] / [1,1] 按损坏
     // 后续 replay 不再炸
     assert.deepEqual(readActions(file), [])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1514,7 +1514,7 @@ test('F7: nextSeq 无磁盘副作用（不重写文件、不建 backup）；appe
     assert.equal(b.seq, 4)
     assert.equal(readFileSync(file, 'utf8').split('\n').filter(Boolean).length, 4)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1673,7 +1673,7 @@ test('F9: checkpoint save(undefined) → CHECKPOINT_INVALID；key 折叠碰撞�
     // 同一 key 稳定
     assert.equal(cp.fileFor('S4/window/ch01-w01'), f1)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

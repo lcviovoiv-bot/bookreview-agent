@@ -1,0 +1,21 @@
+# 统一行尾：所有文本文件在仓库里存 LF，检出时也保持 LF。
+# 理由：本仓库的产物 sha256 / 快照断言 / JSONL 逐行解析都以 LF 为前提；
+# Windows 默认 core.autocrlf=true 会把 .ts/.md/.json 检出成 CRLF，导致
+# tests 里的 sha256 对比、逐行 split('\n') 解析（actions.jsonl 的 seq 校验）在 Windows 上失败。
+* text=auto eol=lf
+*.ts text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.csv text eol=lf
+# 二进制：不做行尾转换
+*.docx binary
+*.pdf binary
+*.bpkg binary
+*.sqlite binary
+*.png binary
+*.jpg binary
+*.woff binary
+*.woff2 binary

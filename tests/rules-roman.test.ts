@@ -143,6 +143,6 @@ test('eval 误报百分比口径：rate = hits / (chars/100)，hint 白名单排
     assert.equal(t!.ok, fp.rate <= 0.02)
     assert.ok(typeof fp.whitelisted === 'number' && fp.whitelisted >= 0)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

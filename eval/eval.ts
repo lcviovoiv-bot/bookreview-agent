@@ -61,6 +61,7 @@ import { today } from '../src/util/date.ts'
 import { errMsg } from '../src/util/errors.ts'
 import { startMockDsapi } from '../tools/mock-dsapi.ts'
 import { runCiAssert } from './ci-assert.ts'
+import { isMainModule as isEntryModule } from '../src/util/platform.ts'
 
 // ================================================================ 类型
 
@@ -1167,16 +1168,9 @@ function parseCli(argv: string[]): { opts: RunEvalOptions; json: boolean; help: 
   return { opts, json, help }
 }
 
-const ENTRY = fileURLToPath(import.meta.url)
 
 function isMainModule(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try {
-    return resolve(entry) === ENTRY
-  } catch {
-    return false
-  }
+  return isEntryModule(import.meta.url)
 }
 
 if (isMainModule()) {

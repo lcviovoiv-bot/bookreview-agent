@@ -1,0 +1,132 @@
+/**
+ * tests/viewer-mobile-sync.test.ts —— 手机版布局 + 「点击修改→书稿同步」的回归测试。
+ *
+ * 覆盖用户点名的三件事：
+ *   1) 手机版：审校页**上半原稿、下半结果**（CSS 顺序 + 窄屏断点）；每一条**同步对齐**（isMobile + scrollIntoView）。
+ *   2) 点击「修改」→ 书稿文本**真的变成改后的文字**（revisedView.text），且该条锚点按改后位置重算（revisedView.anchors）。
+ *   3) 反例：未采纳的条目不进 revisedView（不许提前「假改」）。
+ *
+ * 还顺带锁住 Windows 兼容的两条：
+ *   - isMainModule（src/util/platform.ts）在大小写/分隔符不同的路径下仍判 true；
+ *   - cmpStr 不受系统 locale 影响（同输入任何平台同序）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { revisedView, revisedBlockTexts } from '../src/viewer/state.ts'
+import { renderPrototypeHtml } from '../src/viewer/prototype-render.ts'
+import { isMainModule, toPosixPath, samePath } from '../src/util/platform.ts'
+import { cmpStr } from '../src/util/text.ts'
+import type { ActionRecord, BookBlock, BookMap, EffectiveDocument, ReviewComment } from '../src/contracts.ts'
+
+function comment(over: Partial<ReviewComment> & { commentId: string }): ReviewComment {
+  return {
+    origin: 'rule', lane: 'proofreading', triage: 'error', severity: 'MAJOR', category: 'typo',
+    confidence: 'certain', summary: 's', bodyMarkdown: 'b',
+    location: { book: { chapterId: 'ch01', blockId: 'ch01.b001', charStart: 1, charEnd: 3, quoteSelector: { exact: '做为', prefix: '', suffix: '' } } },
+    evidence: [], basis: {}, suggestedEdit: { kind: 'replace', text: '作为' },
+    actionPolicy: 'auto', editorState: 'open', confirmState: 'pending',
+    ...over,
+  } as ReviewComment
+}
+
+function stateOf(comments: ReviewComment[]): any {
+  const bm: BookMap = {
+    schemaVersion: '1', source: 'md', sourcePath: '/x', sourceSha256: '', bookId: 'b', title: 't',
+    chapters: [{ chapterId: 'ch01', title: '第一章', blockIds: ['ch01.b001'], charCount: 20 }],
+    blocks: [{ blockId: 'ch01.b001', chapterId: 'ch01', type: 'paragraph', text: '他做为编辑，认真核对。', bookStart: 0, bookEnd: 20 } as BookBlock],
+    notes: [],
+  } as unknown as BookMap
+  const effective = { schemaVersion: 'bookreview/1.7', effectiveOf: 'x', appliedActions: 0, comments } as unknown as EffectiveDocument
+  return { bm, effective, actions: [] as ActionRecord[], bookTitle: 't', bookId: 'b', loaded: true }
+}
+
+test('revisedView：已采纳（adopted）的条目 → 块文本变成改后文字，锚点落在改后区间', () => {
+  const c = comment({ commentId: 'c1', editorState: 'adopted' })
+  const st = stateOf([c])
+  const rv = revisedView(st)
+  assert.equal(rv.text['ch01.b001'], '他作为编辑，认真核对。', 'block text 应为改后文字')
+  const a = rv.anchors['c1']!
+  assert.equal(a.blockId, 'ch01.b001')
+  assert.equal(rv.text['ch01.b001']!.slice(a.start, a.end), '作为', '锚点区间应正好覆盖改后文字')
+  assert.equal(revisedBlockTexts(st)['ch01.b001'], '他作为编辑，认真核对。', '兼容入口一致')
+})
+
+test('revisedView：confirmState=confirmed 也算已确认（B 类确认修改后同样同步）', () => {
+  const c = comment({ commentId: 'c2', editorState: 'open', confirmState: 'confirmed' })
+  const rv = revisedView(stateOf([c]))
+  assert.equal(rv.text['ch01.b001'], '他作为编辑，认真核对。')
+})
+
+test('revisedView：未采纳（open / dismissed）的条目不进表——不许提前「假改」', () => {
+  for (const es of ['open', 'dismissed', 'stale'] as const) {
+    const c = comment({ commentId: 'c3', editorState: es })
+    const rv = revisedView(stateOf([c]))
+    assert.equal(Object.keys(rv.text).length, 0, `${es} 不该改文本`)
+    assert.equal(Object.keys(rv.anchors).length, 0, `${es} 不该有锚点`)
+  }
+})
+
+test('revisedView：删除类修改 → 文本里该片段被删掉，锚点为零宽', () => {
+  const c = comment({ commentId: 'c4', editorState: 'adopted', suggestedEdit: { kind: 'delete', text: '' } as never })
+  const rv = revisedView(stateOf([c]))
+  // 原块「他做为编辑，认真核对。」去掉 [1,3) 的「做为」→「他编辑，认真核对。」
+  assert.equal(rv.text['ch01.b001'], '他编辑，认真核对。', '删除后文本')
+  const a = rv.anchors['c4']!
+  assert.equal(a.start, a.end, '删除的锚点应是零宽')
+  assert.equal(a.start, 1, '零宽锚点落在被删处')
+})
+
+test('renderPrototypeHtml：手机版媒体查询存在（≤640px），且审校页两栏按「原稿在上、结果在下」排', () => {
+  const html = renderPrototypeHtml()
+  assert.match(html, /@media\(max-width:640px\)/, '应有手机断点')
+  // 手机断点里把 wb-grid 改 flex 列，并显式 order：左栏 1、右栏 2
+  assert.match(html, /#leftManuscriptPane\{order:1\}/, '手机版原稿在上')
+  assert.match(html, /#rightCardsPane\{order:2\}/, '手机版结果在下')
+  // 触控目标 ≥40px（手机断点里给按钮最小高度）
+  assert.match(html, /\.btn,\.fpill,\.chip\{min-height:40px\}/, '触控目标放大')
+  // 逐条同步：isMobile 判断 + 滚动时 syncActiveOnScroll
+  assert.match(html, /function isMobile\(\)/, '应有 isMobile')
+  assert.match(html, /syncActiveOnScroll/, '应有滚动逐条同步')
+  assert.match(html, /scrollIntoViewMobile/, '手机版把对侧那一条滚进视口')
+})
+
+test('renderPrototypeHtml：零 innerHTML / 零外链 / 单文件（沿用既有硬约束）', () => {
+  const html = renderPrototypeHtml()
+  assert.equal(/\.innerHTML\s*=|\bouterHTML\s*=|insertAdjacentHTML|document\.write/.test(html), false, '不得用 innerHTML 类 API')
+  assert.equal(/<link\b/i.test(html), false, '不得有 <link>')
+  assert.equal(/\bsrc\s*=/.test(html), false, '不得有 src= 外链')
+  assert.equal(/https?:\/\//.test(html), false, '不得出现外部 URL')
+})
+
+test('renderPrototypeHtml：字体/配色走 wb-* token（Swiss 设计系统），且无 emoji 图标', () => {
+  const html = renderPrototypeHtml()
+  assert.match(html, /--wb-primary:#1e3a5f/, 'Scholarly navy 主色 token')
+  assert.match(html, /--wb-page:#f4f2ed/, '暖纸面 token')
+  assert.equal(/📄|✨|🚀|🎉/.test(html), false, '不应用 emoji 当图标')
+})
+
+test('isMainModule：路径大小写 / 分隔符不同仍判 true（Windows 盘符大小写差异）', () => {
+  const self = new URL(import.meta.url).href
+  assert.equal(isMainModule(self, import.meta.url), true, '同一文件应判 true')
+  const upper = import.meta.url.toUpperCase()
+  // 大小写不同：win32 下应仍判 true；非 win32 上路径本身大小写敏感 → 判 false 也合理
+  const r = isMainModule(self, upper)
+  if (process.platform === 'win32') assert.equal(r, true, 'Windows 下大小写差异应判 true')
+  assert.equal(isMainModule(self, '/definitely/not/this/file.ts'), false, '不同文件判 false')
+  assert.equal(isMainModule(self, ''), false, '空 argv[1] 判 false')
+})
+
+test('toPosixPath / samePath：反斜杠归一化与同一路径比较', () => {
+  assert.equal(toPosixPath('a\\b\\c'), 'a/b/c')
+  assert.equal(toPosixPath('a/b/c'), 'a/b/c')
+  assert.equal(samePath('a/b', 'a/b'), true)
+})
+
+test('cmpStr：与 locale 无关的码元序比较（跨平台一致）', () => {
+  const arr = ['乙', '甲', 'a', 'B', '1']
+  const sorted = arr.slice().sort(cmpStr)
+  assert.deepEqual(sorted, ['1', 'B', 'a', '乙', '甲'], '按 UTF-16 码元序（与 localeCompare 不同，但平台间一致）')
+  assert.equal(cmpStr('a', 'a'), 0)
+  assert.ok(cmpStr('a', 'b') < 0)
+})

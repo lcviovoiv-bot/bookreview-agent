@@ -45,6 +45,7 @@ import { checkEtypeRegistry, checkCoverageParity } from '../src/spec/etype-regis
 import { checkPackBaselinesSpec } from '../src/spec/pack-baselines.spec.ts'
 import { checkWorkflowSpec } from '../src/spec/workflow-fsm.spec.ts'
 import { checkWaivers, loadWaiverLedger } from '../src/spec/waivers.spec.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SRC = join(ROOT, 'src')
@@ -364,7 +365,7 @@ export function runCiAssert(): CiCheck[] {
 
   return checks
 }
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
+const isMain = isMainModule(import.meta.url)
 if (isMain) {
   const checks = runCiAssert()
   const ok = checks.every((c) => c.ok)

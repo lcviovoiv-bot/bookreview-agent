@@ -57,7 +57,7 @@ function twelveChapters(mutate?: (i: number, text: string) => string): BookMap {
 
 function withDir(fn: (dir: string) => void | Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'br-recheck-'))
-  return Promise.resolve(fn(dir)).finally(() => rmSync(dir, { recursive: true, force: true }))
+  return Promise.resolve(fn(dir)).finally(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }))
 }
 
 // ---------------------------------------------------------------- diff

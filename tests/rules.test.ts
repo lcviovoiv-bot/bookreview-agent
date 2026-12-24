@@ -787,7 +787,7 @@ test('D19/D20 lexicon：stateFile:null 真正关闭社内词库；clearLexiconCa
     assert.equal(noState.typoPairs.some((p) => p.wrong === '社内错'), false, 'stateFile:null 应关闭社内词库')
   } finally {
     clearLexiconCache()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1173,7 +1173,7 @@ test('lexicon：loadLexicon(dir) 读自定义目录；state 社内词库（kind 
     assert.equal(hits[0]!.newText, '社内对')
   } finally {
     clearLexiconCache()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1190,6 +1190,6 @@ test('lexicon：parseTsv 跳过 # 注释与空行；坏行记 warnings 不抛', 
     assert.ok(lex.warnings.length >= 1, '坏行应记 warnings')
   } finally {
     clearLexiconCache()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

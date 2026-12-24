@@ -382,7 +382,7 @@ async function withServer(
     await fn(srv, dir, post)
   } finally {
     await srv.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 }
 
@@ -537,7 +537,7 @@ test('listHistory：runs/ 下的书稿按 bookId 升序；resumable = 有检查�
     assert.equal(h[0]!.hasReview, false)
     assert.equal(h[1]!.resumable, false)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

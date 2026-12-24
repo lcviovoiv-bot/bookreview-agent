@@ -51,6 +51,7 @@ import { loadTrust } from '../src/pack/trust.ts'
 import { buildPack, entriesToJsonl, originsToJsonl } from '../src/tools/build-pack.ts'
 import { AFFAIRS } from '../src/config/constants.ts'
 import { countChars } from '../src/util/text.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 export const NEWS_CATEGORIES = ['会议', '文件', '讲话', '人事', '口径'] as const
 export const DAILY_ENTRY_LIMIT = AFFAIRS.dailyEntryLimit
@@ -407,9 +408,7 @@ function parseArgs(argv: string[]): { positional: string[]; flags: Record<string
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 /** 内容 sha256（与审签人无关；只由 items 的逐条 enteredBy/reviewedBy/reviewedAt 决定）。 */

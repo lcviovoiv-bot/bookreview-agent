@@ -161,7 +161,7 @@ describe('eval fixtures · 动态命中', () => {
         assert.ok(a.equals(b), `重跑产物不一致：${n}`)
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
     }
   })
 

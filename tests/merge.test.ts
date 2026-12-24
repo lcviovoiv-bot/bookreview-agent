@@ -208,7 +208,7 @@ test('S5 未完成章必须披露到报告 §12.3（不得把没归并的章报�
     assert.ok(files.length > 0 && files.length < 12, `已完成章应落产物（实际 ${files.length} 个）`)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -250,7 +250,7 @@ test('run-review 集成：rejected.json 汇总落盘 + 章评落盘（方案 §6
     assert.equal(ch12.rejected.length, 1)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -303,7 +303,7 @@ test('run-review 集成：401 中断 → --resume 命中的章不得误报为未
     assert.equal(a2.calls.baseCalls + a2.calls.retryCalls, a2.realHttpCalls, '续跑后账实相符')
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -349,6 +349,6 @@ test('run-review 集成：baseCalls = 3N+7W+12；chapter-review/ 齐全；arm A 
     assert.equal(aFiles.length, 0, 'arm A 不跑 S5 → 无 chapter-review 产物')
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

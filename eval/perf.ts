@@ -37,6 +37,7 @@ import { LlmClient } from '../src/llm/index.ts'
 import type { ChatMessage } from '../src/llm/types.ts'
 import { startMockDsapi } from '../tools/mock-dsapi.ts'
 import { errMsg } from '../src/util/errors.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -241,8 +242,7 @@ function printReport(r: PerfReport): void {
 
 const USAGE = '用法: node eval/perf.ts [--json] [--doc <md>] [--out <dir>] [--as-of <YYYY-MM-DD>] [--arm A|A+|B]'
 
-const ENTRY = fileURLToPath(import.meta.url)
-if (process.argv[1] && resolve(process.argv[1]) === ENTRY) {
+if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2)
   let json = false
   const opts: RunPerfOptions = {}

@@ -626,3 +626,75 @@ export function editOffsetsAfter(
   }
   return out
 }
+
+// ---------------------------------------------------------------- 修订后文本（已采纳/已确认/手改的块）
+
+export interface RevisedView {
+  /** 块 id → 已应用修改后的文本（未变的块不在表里） */
+  text: Record<string, string>
+  /** commentId → 该条修改落进改后文本的锚点区间（用于左栏 mark 与两栏逐条对齐） */
+  anchors: Record<string, { blockId: string; start: number; end: number }>
+}
+
+/**
+ * 按有效视图把已采纳（adopted / confirmed / edited）条目的替换文本应用到原块 → 「修订后块文本 + 锚点」。
+ *
+ * 用途（用户要求「点击修改→书稿同步」的即时反馈）：
+ *  两栏工作台左栏「原稿」在编辑点过「修改 / 确认修改」后，该处文本**立即变成改后的文字**，
+ *  并继续带一条「已修改」的 mark（锚点按改后文本重新定位）——两栏的「逐条对齐」不断线。
+ *
+ * 口径：
+ *  - 只应用 editorState ∈ {adopted, edited} 或 confirmState === 'confirmed' 且带 suggestedEdit 的条目；
+ *  - 同块多条**按 start 升序**依次应用；与前一条区间重叠的跳过（不把文本改坏），
+ *    并在锚点表里保留该条（锚点退化为「前一条改后的尾部」→ 仍可对齐，只是不精确高亮）；
+ *  - suggestedEdit.kind === 'delete' → 删除（锚点零宽）；insert / replace → 用 text。
+ *  - 纯函数、确定性；不改入参。
+ */
+export function revisedView(state: ViewerState): RevisedView {
+  const byBlock = new Map<string, { commentId: string; start: number; end: number; text: string }[]>()
+  for (const c of state.effective?.comments ?? []) {
+    const adopted = c.editorState === 'adopted' || c.editorState === 'edited' || c.confirmState === 'confirmed'
+    if (!adopted || !c.suggestedEdit) continue
+    const loc = c.location?.work ?? c.location?.book
+    if (!loc || typeof loc.blockId !== 'string') continue
+    const start = typeof loc.charStart === 'number' ? loc.charStart : -1
+    const end = typeof loc.charEnd === 'number' ? loc.charEnd : -1
+    if (start < 0 || end < start) continue
+    const text = c.suggestedEdit.kind === 'delete' ? '' : (typeof c.suggestedEdit.text === 'string' ? c.suggestedEdit.text : '')
+    const arr = byBlock.get(loc.blockId) ?? []
+    arr.push({ commentId: c.commentId, start, end, text })
+    byBlock.set(loc.blockId, arr)
+  }
+  const text: Record<string, string> = {}
+  const anchors: RevisedView['anchors'] = {}
+  for (const blk of state.bm?.blocks ?? []) {
+    const edits = byBlock.get(blk.blockId)
+    if (!edits || edits.length === 0) continue
+    const src = String(blk.text ?? '')
+    const sorted = edits.slice().sort((a, b) => a.start - b.start || a.end - b.end)
+    let out = ''
+    let cursor = 0
+    let touched = false
+    for (const ed of sorted) {
+      if (ed.start < cursor || ed.start > src.length || ed.end > src.length) {
+        // 与已应用区间重叠 / 越界：不改文本，锚点退化到当前位置（仍可对齐）
+        anchors[ed.commentId] = { blockId: blk.blockId, start: out.length, end: out.length }
+        continue
+      }
+      out += src.slice(cursor, ed.start)
+      const anchorStart = out.length
+      out += ed.text
+      anchors[ed.commentId] = { blockId: blk.blockId, start: anchorStart, end: out.length }
+      cursor = ed.end
+      touched = true
+    }
+    out += src.slice(cursor)
+    if (touched) text[blk.blockId] = out
+  }
+  return { text, anchors }
+}
+
+/** 兼容旧调用：只要「修订后块文本」表。 */
+export function revisedBlockTexts(state: ViewerState): Record<string, string> {
+  return revisedView(state).text
+}

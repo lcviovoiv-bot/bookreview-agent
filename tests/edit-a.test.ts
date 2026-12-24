@@ -17,7 +17,7 @@ import type { ChangeRecord } from '../src/edit/types.ts'
 import type { BookMap } from '../src/contracts.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'bookreview-edit-a-'))
-process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ } })
 
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -457,7 +457,7 @@ test('未处理区：文本框宿主段也进 unprocessed（方案 §8「文本�
     assert.match(un[0]!.reason, /文本框/)
     assert.deepEqual(r.appliedIndexes, [0], '账本只记真正写入的')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -494,7 +494,7 @@ test('未处理区：文本框**内层段落**（w:txbxContent 里的 w:p）也�
     const xml = (zipRead(readFileSync(out)).find((e: { name: string }) => e.name === 'word/document.xml')!.data as Buffer).toString('utf8')
     assert.equal(/<w:txbxContent[\s\S]{0,300}?<w:ins/.test(xml), false, '成稿的 txbxContent 内不得出现 w:ins')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -529,6 +529,6 @@ test('未处理区：段落含他人删除修订（w:del 内的 w:delText）时 
     assert.equal(un.length, 1, 'delText 区间须进 unprocessed')
     assert.match(un[0]!.reason, /delText/)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

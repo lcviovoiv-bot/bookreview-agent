@@ -268,7 +268,7 @@ describe('runEval：缺植入数据', () => {
       assert.equal(r.falsePositives.per10k, 0)
       assert.deepEqual(r.wilson, [])
     } finally {
-      rmSync(root, { recursive: true, force: true })
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
     }
   })
 })
@@ -293,7 +293,7 @@ describe('runEval：自造小数据（mock 回放）', () => {
 
   after(() => {
     try {
-      rmSync(fx.root, { recursive: true, force: true })
+      rmSync(fx.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
     } catch {
       /* ignore */
     }
@@ -448,7 +448,7 @@ describe('runEval：编校漏检不放宽阈值', () => {
       assert.equal(t.status, 'fail')
       assert.equal(r.ok, false)
     } finally {
-      rmSync(root, { recursive: true, force: true })
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
     }
   })
 })

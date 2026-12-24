@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_DATA_CACHE_DIR } from './common.ts'
+import { isMainModule } from '../../src/util/platform.ts'
 
 export const GOV_BM_API = 'https://sousuo.www.gov.cn/search-gov/data?t=zhengcelibrary_bm&n=100&q='
 export const GOV_BM_CACHE = join(DEFAULT_DATA_CACHE_DIR, 'k3', 'gov_bm_rules.jsonl')
@@ -120,9 +121,7 @@ export async function ensureGovBmRules(opts: { force?: boolean; cachePath?: stri
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

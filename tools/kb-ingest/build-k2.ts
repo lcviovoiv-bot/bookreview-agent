@@ -22,6 +22,7 @@ import {
   makeEntry,
   PROD_BUILT_AT,
 } from './common.ts'
+import { isMainModule } from '../../src/util/platform.ts'
 
 const CENTRAL_ORGS: readonly [string, string, string][] = [
   // 最高国家机构
@@ -242,9 +243,7 @@ export async function runBuildK2(packsDir?: string) {
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

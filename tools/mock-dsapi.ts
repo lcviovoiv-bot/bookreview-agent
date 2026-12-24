@@ -88,6 +88,7 @@ import {
   findTaskMarkerInMessages,
 } from './mock-scenario.ts'
 import type { MockCandidate, MockScenario, MockTaskKind } from './mock-scenario.ts'
+import { isMainModule as isEntryModule } from '../src/util/platform.ts'
 
 // ---------------------------------------------------------------- 类型
 
@@ -931,16 +932,9 @@ export async function runMockCli(argv: string[]): Promise<number> {
   })
 }
 
-const ENTRY = fileURLToPath(import.meta.url)
 
 function isMainModule(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try {
-    return resolve(entry) === ENTRY
-  } catch {
-    return false
-  }
+  return isEntryModule(import.meta.url)
 }
 
 if (isMainModule()) {

@@ -257,7 +257,7 @@ test('bookIdFromPath: sha1(realpath).slice(0,10)；同路径稳定、相对/绝�
     assert.match(gid, /^[0-9a-f]{10}$/)
     assert.equal(bookIdFromPath(ghost), gid)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

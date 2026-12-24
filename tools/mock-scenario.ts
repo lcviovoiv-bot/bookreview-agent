@@ -27,6 +27,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainModule as isEntryModule } from '../src/util/platform.ts'
 
 export const MOCK_SCENARIO_SCHEMA = 'bookreview/mock-scenario/1'
 
@@ -515,16 +516,9 @@ export function runScenarioCli(argv: string[]): number {
   return 0
 }
 
-const ENTRY = fileURLToPath(import.meta.url)
 
 function isMainModule(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try {
-    return resolve(entry) === ENTRY
-  } catch {
-    return false
-  }
+  return isEntryModule(import.meta.url)
 }
 
 if (isMainModule()) {

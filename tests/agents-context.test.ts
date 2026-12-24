@@ -713,7 +713,7 @@ test('runCards（mock-dsapi）：12 章样书 → 25 次调用（12+1+12），�
     assert.equal(res2.ledgerAdded, 0)
   } finally {
     await mock.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

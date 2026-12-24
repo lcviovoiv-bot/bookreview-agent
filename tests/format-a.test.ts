@@ -29,7 +29,7 @@ import { scanBook } from '../src/format/scan.ts'
 import { summarizePlan, writePlanArtifacts } from '../src/format/plan.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'bookreview-format-a-'))
-process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ } })
 
 // ---------------------------------------------------------------- 目录
 

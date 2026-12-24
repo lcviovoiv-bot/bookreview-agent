@@ -270,7 +270,7 @@ test('ocr sidecar: 只读加载、候选按置信度排序、chosen 优先', () 
     assert.equal(b.source, 'human')
     assert.equal(b.riskOnly, false)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -298,7 +298,7 @@ test('ocr sidecar: 缺失返回 null；低置信候选只进 risk；登记项可
     assert.equal(lowDisclosure.enabled, true)
     assert.equal(lowDisclosure.entries, 2)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -321,6 +321,6 @@ test('ocr sidecar: 格式错误抛 BrError；engine URL 被视为不安全并披
       detail: 'confidence=0.50',
     }, 0).category, 'low_confidence_formula')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

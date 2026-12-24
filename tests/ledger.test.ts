@@ -343,7 +343,7 @@ test('ledger: saveLedger / loadLedger 往返 —— 写 ledger/terms.json、clai
     const after = loadLedger(dir)
     assert.deepEqual(after.terms.map((e) => [e.claimId, e.stage]), [['t-1', 'S2'], ['t-2', 'S2'], ['t-3', 'S4'], ['t-4', 'S5']])
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -390,7 +390,7 @@ test('ledger: loadLedger 缺文件 → 该本为空；损坏 JSON / 缺字段 �
     assert.throws(() => saveLedger(dir2, bad), (e: unknown) => e instanceof BrError && e.code === 'LEDGER_ENTRY_INVALID')
     assert.ok(!existsSync(join(dir2, 'terms.json')))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1163,7 +1163,7 @@ test('D9 saveLedger 按 claimId 去重（保留首次）：手工重复 ledger �
     assert.equal(back.terms.length, 2)
     assert.deepEqual(back, { terms: onDisk, claims: [], crossRefs: [] })
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1199,7 +1199,7 @@ test('D11 orderLedgerEntry / appendEntries 保留未知字段（不静默丢弃�
     // 未知字段也保留在 ledgerCompleteness 检查中不报错
     assert.equal(ledgerCompleteness(back).rate, 1)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1520,7 +1520,7 @@ test('R3 回归：P5 纯职称（无 org）不参与跨章比对，其余无 org
     assert.equal(back.claims[1]!.noCrossChapter, true)
     assert.equal(ledgerCompleteness(back).rate, 1)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -1668,9 +1668,9 @@ test('v2.0 四本台账：save/load(mode=v2) 落盘 7 份；缺省仍只写三�
       assert.deepEqual(Object.keys(p2), ['terms', 'claims', 'crossRefs'])
       assert.ok(!existsSync(join(dir2, 'ledger', 'entityTimeline.json')))
     } finally {
-      rmSync(dir2, { recursive: true, force: true })
+      rmSync(dir2, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

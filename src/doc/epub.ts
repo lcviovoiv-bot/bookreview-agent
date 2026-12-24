@@ -18,6 +18,7 @@ import { zipRead } from '../util/zip.ts'
 import { localName, parseXml, textOf } from './xml.ts'
 import type { XmlNode } from './xml.ts'
 import type { DocParseResult, RawBlock } from './types.ts'
+import { cmpStr } from '../util/text.ts'
 
 function attrLocal(node: XmlNode, local: string): string | undefined {
   for (const k of Object.keys(node.attrs)) if (localName(k) === local) return node.attrs[k]
@@ -225,7 +226,7 @@ function parseEpubInner(buf: Buffer): DocParseResult {
   if (orderedHrefs.length === 0) {
     // spine 缺失：退回 manifest 中所有 XHTML，按名字排序（确定性）
     for (const it of [...manifest.values()].filter(v => /html|xml/i.test(v.mediaType) || /\.x?html?$/i.test(v.href))) orderedHrefs.push(resolveHref(opfDir, it.href))
-    orderedHrefs.sort((a, b) => a.localeCompare(b))
+    orderedHrefs.sort((a, b) => cmpStr(a, b))
   }
   if (orderedHrefs.length === 0) throw new BrError('EPUB_INVALID', 'epub 的 OPF 中没有 spine 文档')
 

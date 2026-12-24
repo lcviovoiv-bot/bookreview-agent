@@ -125,7 +125,7 @@ test('runWindowReview：四路透镜 + 有界并发 + DEBATE 池不变；一致�
     assert.equal((mock.stats.byTask.COMPLETENESS ?? 0) - (beforeStats.COMPLETENESS ?? 0), 1)
     assert.ok(r2.candidates.some((c) => c.path.endsWith(':verifier#1')))
     assert.ok(r2.candidates.some((c) => c.path.endsWith(':debate')), '短路仍确定性生成 debate 合并代表')
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   } finally {
     await mock.close()
   }

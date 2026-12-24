@@ -822,7 +822,7 @@ test('runReview（arm B）：baseCalls = 2N + 7W + 12 = 120；产物齐；review
     assert.ok(Array.isArray(claims))
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -840,8 +840,8 @@ test('runReview：确定性——两次运行 review.json 逐字节相同', asyn
     assert.equal(readFileSync(join(a, 'disagreement.json'), 'utf8'), readFileSync(join(b, 'disagreement.json'), 'utf8'))
   } finally {
     await mock.close()
-    rmSync(a, { recursive: true, force: true })
-    rmSync(b, { recursive: true, force: true })
+    rmSync(a, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
+    rmSync(b, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -866,7 +866,7 @@ test('runReview（arm A）：只 L1+K —— 0 次 LLM 调用（不调 VERIFIER/
     assert.equal(rt.arm, 'A')
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -893,7 +893,7 @@ test('runReview（arm A+）：只加 PROOF —— 调 PROOF（每窗 1 次）不
     )
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -935,7 +935,7 @@ test('runReview：--resume 第二次 0 调用（skipped N / ran M）；--precisi
     assert.equal(r2.mergeCalls, 0, 'resume 时 S5 不发调用')
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -963,7 +963,7 @@ test('runReview：调用账触顶（hardCap 注入 10）→ 停止新增调用 +
     assert.equal(audit.calls.hardCap, 10)
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -982,7 +982,7 @@ test('runReview（scanOnly）：只跑确定性层（0 次 LLM 调用），仍�
     assert.equal(audit.scanOnly, true)
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -998,6 +998,6 @@ test('runReviewFromBookMap：内存 BookMap 注入可跑（不重读文件）', 
     assert.equal(r.fuse, 'ok')
   } finally {
     await mock.close()
-    rmSync(outDir, { recursive: true, force: true })
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

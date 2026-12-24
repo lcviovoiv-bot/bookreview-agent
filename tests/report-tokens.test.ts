@@ -41,7 +41,7 @@ test('组件层 0 处硬编码颜色；token 唯一来源是 src/report/tokens.t
     lines.forEach((line, i) => {
       if (/^\s*\*/.test(line)) return // 注释里的示例不算
       const m = COLOR_RE.exec(line)
-      if (m) hits.push(`${f.replace(ROOT + '/', '')}:${i + 1} ${m[0]}`)
+      if (m) hits.push(`${f.replace(ROOT + '/', '').replace(ROOT + '\\', '')}:${i + 1} ${m[0]}`)
     })
   }
   assert.deepEqual(hits, [], '组件层出现硬编码颜色（应走 tokens.ts 的 CSS 变量）')
@@ -153,7 +153,7 @@ test('no-hardcoded-colors 覆盖现代色彩函数与具名色（rev-dr D-5）',
     writeFileSync(target, original, 'utf8')
     assert.equal(colorCheck().ok, true, '还原后应通过')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 

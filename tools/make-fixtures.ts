@@ -31,6 +31,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { zipWrite } from '../src/util/zip.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 // ------------------------------------------------------------------ 常量
 
@@ -847,13 +848,7 @@ export function generateFixtures(outDir: string = FIXTURES_DIR): FixtureReport {
 }
 
 function isMain(): boolean {
-  const argv1 = process.argv[1]
-  if (!argv1) return false
-  try {
-    return import.meta.url === pathToFileURL(argv1).href
-  } catch {
-    return false
-  }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

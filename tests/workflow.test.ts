@@ -46,7 +46,7 @@ function withDir(fn: (dir: string) => void): void {
   try {
     fn(dir)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 }
 

@@ -27,6 +27,7 @@ import {
   PROD_BUILT_AT,
   REPO_ROOT,
 } from './common.ts'
+import { isMainModule } from '../../src/util/platform.ts'
 
 const PCAS_URL = 'https://raw.githubusercontent.com/modood/Administrative-divisions-of-China/master/dist/pcas-code.json'
 const IDIOM_URL = 'https://raw.githubusercontent.com/pwxcoo/chinese-xinhua/master/data/idiom.json'
@@ -420,9 +421,7 @@ export async function runBuildK1(packsDir?: string) {
 }
 
 function isMain(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try { return resolve(entry) === fileURLToPath(import.meta.url) } catch { return false }
+  return isMainModule(import.meta.url)
 }
 
 if (isMain()) {

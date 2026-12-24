@@ -13,7 +13,7 @@ import { exportTrackedDocx, docxTextStats } from '../src/edit/docx-track.ts'
 
 const require = createRequire(import.meta.url)
 const tmp = mkdtempSync(join(tmpdir(), 'bookreview-docx-track-'))
-process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ } })
+process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ } })
 
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 const M_NS = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'

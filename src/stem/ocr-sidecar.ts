@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { BrError } from '../util/errors.ts'
 import type { FormulaLocation } from './symbol-ledger.ts'
 import { formulaRegistryItemFromOcr } from './symbol-ledger.ts'
+import { cmpStr } from '../util/text.ts'
 
 export const OCR_CONFIDENCE_FLOOR = 0.85
 export const OCR_SIDECAR_FORMAT = 'bookreview/formula-ocr-sidecar/1'
@@ -166,7 +167,7 @@ export function normalizeOcrSidecar(parsed: unknown, label: string): LoadedOcrSi
     const rawCandidates = Array.isArray(value.candidates) ? value.candidates : []
     const candidates = rawCandidates.map((c, i) => normalizeCandidate(c, blockId, i, warnings))
       .filter((c): c is FormulaOcrCandidate => c !== null)
-      .sort((a, b) => b.confidence - a.confidence || a.latex.localeCompare(b.latex))
+      .sort((a, b) => b.confidence - a.confidence || cmpStr(a.latex, b.latex))
     const chosen = value.chosen ? normalizeCandidate(value.chosen, blockId, -1, warnings) : undefined
     if (!candidates.length && !chosen) {
       warnings.push(`${blockId} 没有可用候选，已忽略`)
@@ -180,7 +181,7 @@ export function normalizeOcrSidecar(parsed: unknown, label: string): LoadedOcrSi
     if (typeof value.quote === 'string' && value.quote) entry.quote = value.quote
     entries.push(entry)
   }
-  entries.sort((a, b) => a.blockId.localeCompare(b.blockId))
+  entries.sort((a, b) => cmpStr(a.blockId, b.blockId))
   const byBlockId = new Map(entries.map((e) => [e.blockId, e]))
   const engine = typeof parsed.engine === 'string' && isSafeEngine(parsed.engine) ? parsed.engine.trim() : undefined
   if (typeof parsed.engine === 'string' && !engine) warnings.push('sidecar.engine 含 URL/绝对路径，已按未标注处理')

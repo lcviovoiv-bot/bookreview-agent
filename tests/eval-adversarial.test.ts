@@ -51,8 +51,8 @@ test('Tier-1：语料生成确定性（两次生成逐字节相同）', () => {
       assert.equal(readFileSync(join(a, c.file), 'utf8'), readFileSync(join(b, c.file), 'utf8'))
     }
   } finally {
-    rmSync(a, { recursive: true, force: true })
-    rmSync(b, { recursive: true, force: true })
+    rmSync(a, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
+    rmSync(b, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -124,7 +124,7 @@ test('Phase 1②：perf 报告结构（阈值 id 与门槛常量一致）', asyn
   const { runPerf } = await import('../eval/perf.ts')
   const out = mkdtempSync(join(tmpdir(), 'br-perf-'))
   const r = await runPerf({ outDir: out, docPath: join(ROOT, 'eval', 'planted-book', 'planted-book.md') })
-  rmSync(out, { recursive: true, force: true })
+  rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   assert.ok(r.calls > 0, '一次调用都没有')
   assert.ok(r.rounds <= r.roundsBaseline, `轮次 ${r.rounds} > 基线 ${r.roundsBaseline}`)
   assert.ok(r.reusablePrefixBytes <= r.prefillBaselineBytes)

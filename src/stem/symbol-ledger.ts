@@ -19,6 +19,7 @@ import type { BookBlock, BookMap, ReviewComment } from '../contracts.ts'
 import type { LedgerEntry, LedgerEntryInput } from '../structure/ledger.ts'
 import type { OmmlConversion } from './omml-to-latex.ts'
 import { ommlToLatex } from './omml-to-latex.ts'
+import { cmpStr } from '../util/text.ts'
 
 export type SymbolRole = 'definition' | 'use'
 
@@ -315,9 +316,9 @@ export function buildSymbolFormulaLedger(records: SymbolFormulaInput[]): SymbolF
   const issues: SymbolFormulaIssue[] = []
 
   const sorted = records.map((r, i) => ({ ...r, order: i })).sort((a, b) => {
-    const ci = (a.location.chapterId ?? '').localeCompare(b.location.chapterId ?? '')
+    const ci = cmpStr(a.location.chapterId ?? '', b.location.chapterId ?? '')
     if (ci) return ci
-    const bi = (a.location.blockId ?? '').localeCompare(b.location.blockId ?? '')
+    const bi = cmpStr(a.location.blockId ?? '', b.location.blockId ?? '')
     if (bi) return bi
     return a.order - b.order
   })
@@ -388,7 +389,7 @@ export function buildSymbolFormulaLedger(records: SymbolFormulaInput[]): SymbolF
       g.meaning = o.meaning
       bySymbol.set(o.normalized, g)
     }
-    for (const [norm, g] of [...bySymbol.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [norm, g] of [...bySymbol.entries()].sort(([a], [b]) => cmpStr(a, b))) {
       const charStart = rec.location.charStart ?? 0
       const charEnd = rec.location.charEnd ?? charStart + (rec.location.quote?.length ?? latex.length)
       const occurrenceAnchors = occurrences.filter((o) => o.formulaId === formulaId && o.normalized === norm).length
@@ -428,9 +429,9 @@ export function buildSymbolFormulaLedger(records: SymbolFormulaInput[]): SymbolF
     arr.push(o)
     grouped.set(o.normalized, arr)
   }
-  for (const [norm, arr] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [norm, arr] of [...grouped.entries()].sort(([a], [b]) => cmpStr(a, b))) {
     const defs = arr.filter((o) => o.role === 'definition')
-    const ordered = [...arr].sort((a, b) => (a.location.chapterId + '\u0000' + a.location.blockId + '\u0000' + a.formulaId).localeCompare(b.location.chapterId + '\u0000' + b.location.blockId + '\u0000' + b.formulaId))
+    const ordered = [...arr].sort((a, b) => cmpStr(a.location.chapterId + '\u0000' + a.location.blockId + '\u0000' + a.formulaId, b.location.chapterId + '\u0000' + b.location.blockId + '\u0000' + b.formulaId))
     const firstUse = ordered[0]!
     if (!defs.length) {
       issues.push({
@@ -451,7 +452,7 @@ export function buildSymbolFormulaLedger(records: SymbolFormulaInput[]): SymbolF
     if (definitions.size > 1) {
       const chapters = defs
         .map((d) => ({ chapterId: d.location.chapterId, meaning: d.meaning, formulaId: d.formulaId }))
-        .sort((a, b) => a.chapterId.localeCompare(b.chapterId) || a.formulaId.localeCompare(b.formulaId))
+        .sort((a, b) => cmpStr(a.chapterId, b.chapterId) || cmpStr(a.formulaId, b.formulaId))
         .filter((d, i, arr) => i === 0 || d.chapterId !== arr[i - 1]!.chapterId || d.formulaId !== arr[i - 1]!.formulaId)
       const first = defs[0]!
       issues.push({
@@ -473,9 +474,9 @@ export function buildSymbolFormulaLedger(records: SymbolFormulaInput[]): SymbolF
     if (issueKey.has(k)) return false
     issueKey.add(k)
     return true
-  }).sort((a, b) => a.location.chapterId.localeCompare(b.location.chapterId) || a.formulaId.localeCompare(b.formulaId) || a.kind.localeCompare(b.kind) || (a.symbol ?? '').localeCompare(b.symbol ?? ''))
+  }).sort((a, b) => cmpStr(a.location.chapterId, b.location.chapterId) || cmpStr(a.formulaId, b.formulaId) || cmpStr(a.kind, b.kind) || cmpStr(a.symbol ?? '', b.symbol ?? ''))
 
-  inputs.sort((a, b) => (a.chapterId ?? '').localeCompare(b.chapterId ?? '') || (a.blockId ?? '').localeCompare(b.blockId ?? '') || (a.normalized ?? '').localeCompare(b.normalized ?? '') || a.claimId.localeCompare(b.claimId))
+  inputs.sort((a, b) => cmpStr(a.chapterId ?? '', b.chapterId ?? '') || cmpStr(a.blockId ?? '', b.blockId ?? '') || cmpStr(a.normalized ?? '', b.normalized ?? '') || cmpStr(a.claimId, b.claimId))
   const entries: LedgerEntry[] = inputs.map((e) => ({ ...e, stage: 'S2' as const }))
   const comments = uniqueIssues.map(toIssueComment)
 

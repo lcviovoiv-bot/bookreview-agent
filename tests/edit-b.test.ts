@@ -185,7 +185,7 @@ test('exportFromActions：已确认 B 类进 changes，pending B 类进 skipped 
     assert.ok(onDisk.every(c => typeof c.appliedAt === 'string'))
     assert.ok(res.outputFiles.some(f => f.endsWith('changes.jsonl')))
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -204,7 +204,7 @@ test('exportFromActions：requireAllConfirmed 抛 UNCONFIRMED_PENDING 且不写�
     assert.equal(existsSync(join(out, 'skipped.jsonl')), false)
     assert.equal(existsSync(join(out, 'unconfirmed-list.md')), false)
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -244,8 +244,8 @@ test('exportFromActions：human 通道开关；includeHumanEdits 不改 confirmS
     const after = effective.comments.find(c => c.commentId === 'c-edit')!.confirmState
     assert.equal(after, 'pending')
   } finally {
-    rmSync(outOff, { recursive: true, force: true })
-    rmSync(outOn, { recursive: true, force: true })
+    rmSync(outOff, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
+    rmSync(outOn, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -271,7 +271,7 @@ test('exportFromActions：autoAdoptA 写 batch_adopt 到 actions.jsonl 且 A 类
     assert.equal(a.batchId, recs[0]!.batchId)
     assert.equal(a.new, '作为')
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -340,7 +340,7 @@ test('exportFromActions：tracked + docx → 账本条数 == 成稿 ins/del 数�
     // 保真自检通过（delta == Σ(new-old)）
     assert.equal(res.problems.filter((p) => p.includes('字数变化') || p.includes('段落数')).length, 0)
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -364,7 +364,7 @@ test('exportFromActions：写回全部失败 → 账本为空（不记成稿里�
     // 未确认清单照常产出
     assert.ok(existsSync(join(out, 'unconfirmed-list.md')))
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -378,7 +378,7 @@ test('exportFromActions：tracked + 非 docx → 降级为勘误表并记 proble
     assert.equal(res.modeUsed, 'errata')
     assert.ok(res.problems.some(p => p.includes('.docx')))
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -424,7 +424,7 @@ test('ingestFeedback：白名单键稳定、edited 不入白名单、adopted 计
     const c = effective.comments.find(x => x.commentId === 'c-dis')!
     assert.equal(entry.key, whitelistKey('R-LEX-001', '做为→作为', contextHash(c)))
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -437,7 +437,7 @@ test('ingestFeedback：undo 掉 dismiss 后不进白名单', () => {
     const r = ingestFeedback({ outDir: out, actions: withUndo, effective })
     assert.equal(r.whitelist.length, 0)
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -460,7 +460,7 @@ test('runLearn：无 llm → 纯统计降级，calls = 0', async () => {
     assert.ok(res.candidates.some(c => c.ruleId === 'R-LEX-001'))
     assert.ok(existsSync(join(out, 'learn-candidates.jsonl')))
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -493,7 +493,7 @@ test('runLearn：有 llm → 提示词首行 TASK: LEARN，temperature=0，候�
     assert.equal(lines.length, 1)
     void effective
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -508,7 +508,7 @@ test('runLearn：llm 返回形状不符 → warnings + 统计降级', async () =
     assert.equal(res.warnings.length, 1)
     assert.ok(res.candidates.length >= 0)
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
 
@@ -558,6 +558,6 @@ test('writeDiffMine：写出 JSON', () => {
     assert.equal(j.pairs[0].wrong, '做')
     assert.equal(j.pairs[0].right, '作')
   } finally {
-    rmSync(out, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })

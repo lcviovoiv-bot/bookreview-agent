@@ -32,6 +32,7 @@ import { loadPack, readInstalledIndex } from '../src/pack/load.ts'
 import { loadTrust } from '../src/pack/trust.ts'
 import type { LoadedPack } from '../src/pack/types.ts'
 import { errMsg } from '../src/util/errors.ts'
+import { isMainModule } from '../src/util/platform.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const ADV_DIR = join(ROOT, 'eval', 'fixtures', 'adversarial')
@@ -550,8 +551,7 @@ const USAGE = [
   '退出码：0 = 全部达标；1 = 有门槛未达标；2 = 参数错误。',
 ].join('\n')
 
-const ENTRY = fileURLToPath(import.meta.url)
-if (process.argv[1] && resolve(process.argv[1]) === ENTRY) {
+if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2)
   let json = false
   let regen = false

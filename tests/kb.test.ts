@@ -1075,7 +1075,7 @@ test('真包冒烟：buildMockPacks(临时目录) → loadPack → checkKb 不�
     const trust = loadTrust(join(dir, 'trust.json'))
     packs = ['M-K1', 'M-K2', 'M-K2N', 'M-K3', 'M-K4'].map((id) => loadPack(join(dir, `${id}-1.0.0.bpkg`), trust))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
   assert.ok(packs.every((p) => p.signedOff), 'mock packs 应为已审签')
   const blocks = [
