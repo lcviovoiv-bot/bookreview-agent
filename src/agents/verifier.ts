@@ -234,8 +234,11 @@ export function candidateFromRaw(bm: BookMap, raw: unknown, o: RawToCandidateOpt
   // 才写入 secondAnchor；ruleId 为稳定规则 id。二者都不是 evidence 自由文本。
   const basis: Record<string, unknown> = {}
   const rid = strOf(r.ruleId).trim()
-  // P1-5：只接受标准规则号格式（R-*/C-*/KB-*/F-*），防止模型自由文本幻觉冒充程序可复现 ruleId
-  if (/^(?:R|C|KB|F)-[A-Z0-9-]+$/.test(rid)) basis.ruleId = rid
+  // P1-5：只接受标准规则号格式（R-*/C-*/KB-*/F-*/REVIEW:*），防止模型自由文本幻觉冒充程序可复现 ruleId。
+  // REVIEW:<category> 是评测夹具（tools/make-eval-fixtures.ts）给「审读组」候选生成的标准 id 形态
+  // —— 之前被本正则误杀 → 40 条 VERIFIER 候选的 basis.ruleId 全丢 → clusterHasReproducibleEvidence 假
+  // → multi_pass 升不上去 → eval 的 review-blocker-critical-recall 从 40/40 掉到 10/40（已复现）。
+  if (/^(?:R|C|KB|F)-[A-Z0-9-]+$/.test(rid) || /^REVIEW:[a-z][a-z_-]*$/i.test(rid)) basis.ruleId = rid
   const secondQuote = strOf(r.secondQuote).trim()
   if (secondQuote.length > 0) {
     // anchorQuote 只搜显式给定的 blockId / searchBlockIds；第二锚点在别章，故传全书块 id
