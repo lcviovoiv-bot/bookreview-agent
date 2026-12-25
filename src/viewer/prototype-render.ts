@@ -32,6 +32,17 @@ body{margin:0;padding:0;background:var(--wb-page);color:var(--wb-ink);font:var(-
 .hidden{display:none!important}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
+/* ---- 顶栏折叠（手机/小屏省屏幕） ---- */
+.hdr-collapsed-bar{display:none;align-items:center;gap:var(--wb-s2);min-width:0}
+.hdr-mini-info{flex:1 1 auto;min-width:0;font-size:var(--wb-fs-xs);color:var(--wb-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.hdr-collapsed .hdr-row,body.hdr-collapsed #metricsBar{display:none}
+body.hdr-collapsed .hdr-collapsed-bar{display:flex}
+body.hdr-collapsed .hdr{padding:6px var(--wb-s2);gap:0}
+body.hdr-collapsed .hdr-collapsed-bar .brand-logo{width:22px;height:22px;font-size:10px}
+body.hdr-collapsed .hdr-collapsed-bar .brand-title{font-size:var(--wb-fs-md)}
+.hdr-collapse-btn{flex:none;white-space:nowrap}
+.hdr-collapsed-bar .btn{white-space:nowrap;flex:none;min-height:26px;padding:3px 8px;font-size:11px}
+
 /* ---- 顶栏（App Shell 的 Top Nav） ---- */
 .hdr{position:sticky;top:0;z-index:30;background:var(--wb-surface);border:1px solid var(--wb-rule);border-radius:var(--wb-r3);padding:var(--wb-s3) var(--wb-s4);display:flex;flex-direction:column;gap:var(--wb-s3)}
 .hdr-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--wb-s3)}
@@ -234,6 +245,10 @@ mark{padding:1px 2px;border-radius:var(--wb-r1)}
   body.wb-fixed #expandTocBtn{display:inline-flex;min-height:26px;padding:2px 8px;font-size:11px}
   /* 手机：顶栏压缩（hdr 从 223px → 约 100px，把屏留给两栏）——指标/筛选各压成一行可横滑 */
   body.wb-fixed .hdr{padding:6px var(--wb-s2);gap:4px}
+  body.wb-fixed .hdr-collapse-btn{display:inline-flex}
+  body.wb-fixed .hdr-collapsed-bar .brand-title{display:inline}
+  .hdr-collapse-btn{display:none}
+  body.wb-fixed.hdr-collapsed .hdr{padding:4px var(--wb-s2)}
   body.wb-fixed .brand-logo{width:22px;height:22px;font-size:10px}
   body.wb-fixed .brand-title{font-size:var(--wb-fs-md)}
   body.wb-fixed .nav-tabs .btn{padding:6px 8px;font-size:11px;min-height:30px}
@@ -309,6 +324,7 @@ const PROTO_SCRIPT = `(function(){
   function renderHeader(){
     var d = S.data || {};
     var loaded = !!d.loaded;
+    try { updateHdrMini(); } catch(e){}
     var pill = $('currentBookPill');
     if(pill){
       if(loaded){
@@ -888,6 +904,28 @@ const PROTO_SCRIPT = `(function(){
   $('exportMdBtn').addEventListener('click', function(){ window.open('/api/download?file=report.md', '_blank'); });
   $('exportActionsBtn').addEventListener('click', function(){ window.open('/api/download?file=actions.jsonl', '_blank'); });
 
+  // ── 顶栏折叠（手机省屏）：点「▴ 收起顶栏」→ body.hdr-collapsed（只剩一条细条 + ▾ 展开）──
+  // 选择记忆在 localStorage（同一台手机下次打开仍收起）。
+  var HDR_KEY = 'br.hdrCollapsed';
+  function setHdrCollapsed(v){
+    try { document.body.classList.toggle('hdr-collapsed', !!v); } catch(e){}
+    try { localStorage.setItem(HDR_KEY, v ? '1' : '0'); } catch(e){}
+    updateHdrMini();
+  }
+  function updateHdrMini(){
+    var el = $('hdrMiniInfo'); if(!el) return;
+    var d = S.data || {};
+    var parts = [];
+    if(d.bookTitle) parts.push('《'+d.bookTitle+'》');
+    var ps = $('progressSummary'); if(ps && ps.textContent) parts.push(ps.textContent);
+    el.textContent = parts.join(' · ');
+  }
+  try {
+    if($('hdrCollapseBtn')) $('hdrCollapseBtn').addEventListener('click', function(){ setHdrCollapsed(true); });
+    if($('hdrExpandBtn')) $('hdrExpandBtn').addEventListener('click', function(){ setHdrCollapsed(false); });
+    if(localStorage.getItem(HDR_KEY) === '1') document.body.classList.add('hdr-collapsed');
+  } catch(e){}
+
   // Collapsible left Book TOC sidebar
   // 手机版（固定上下两栏）：目录默认收起（css body.wb-fixed #tocSidebar{display:none}），
   // 点「▶ 书稿目录」展开（加 .toc-open）；桌面版行为不变（still .hidden 切换）。
@@ -924,6 +962,13 @@ export function renderPrototypeHtml(): string {
 <body class="home-mode">
 <div class="wrap">
   <header class="panel hdr">
+    <!-- 折叠后的细条（只显示这一行）：书名 + 进度 + 「展开」 -->
+    <div class="hdr-collapsed-bar" id="hdrCollapsedBar">
+      <span class="brand-logo" aria-hidden="true">BR</span>
+      <span class="brand-title">BookReview</span>
+      <span id="hdrMiniInfo" class="hdr-mini-info"></span>
+      <button id="hdrExpandBtn" class="btn btn-sm" title="展开顶栏">▾ 展开</button>
+    </div>
     <div class="hdr-row">
       <div class="brand-box">
         <div class="brand-logo" aria-hidden="true">BR</div>
@@ -940,6 +985,7 @@ export function renderPrototypeHtml(): string {
           <button data-tab="export" class="btn" disabled>导出与返稿</button>
         </nav>
         <button id="undoBtn" class="btn" disabled title="撤销上一步操作">↩ 撤销 (<span id="actionCount">0</span>)</button>
+        <button id="hdrCollapseBtn" class="btn btn-sm hdr-collapse-btn" title="收起顶栏，把屏幕让给原稿/结果">▴ 收起顶栏</button>
       </div>
     </div>
     <div id="metricsBar" class="metrics hidden">

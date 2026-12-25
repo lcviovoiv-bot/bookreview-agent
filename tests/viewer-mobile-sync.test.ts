@@ -112,6 +112,24 @@ test('手机版固定上下两栏：wb-fixed 锁屏 + 两栏各自内滚（不�
   assert.equal(/window\.scrollTo\(/.test(html), false, '手机版不再滚整页')
 })
 
+test('手机版顶栏可折叠：收起后只剩 39px 细条（书名 + 进度 + ▾ 展开），把屏让给两栏', () => {
+  const html = renderPrototypeHtml()
+  assert.match(html, /id="hdrCollapsedBar"/, '有折叠后的细条')
+  assert.match(html, /id="hdrExpandBtn"[^>]*>▾ 展开</, '细条上有「▾ 展开」')
+  assert.match(html, /id="hdrCollapseBtn"[^>]*>▴ 收起顶栏</, '顶栏上有「▴ 收起顶栏」')
+  // 折叠态样式：隐藏 hdr-row 与 metricsBar，只显示细条
+  assert.match(html, /body\.hdr-collapsed \.hdr-row,body\.hdr-collapsed #metricsBar\{display:none\}/, '收起后隐藏主行与指标行')
+  assert.match(html, /body\.hdr-collapsed \.hdr-collapsed-bar\{display:flex\}/, '收起后显示细条')
+  assert.match(html, /body\.hdr-collapsed \.hdr\{padding:6px var\(--wb-s2\);gap:0\}/, '收起后顶栏内边距收紧')
+  // 折叠按钮在手机上才出现（桌面不占地方）；细条里 mini 信息（书名+进度）
+  assert.match(html, /body\.wb-fixed \.hdr-collapse-btn\{display:inline-flex\}/, '手机显示折叠按钮')
+  assert.match(html, /id="hdrMiniInfo"/, '细条有 mini 信息位')
+  // localStorage 记忆 + 两个按钮的绑定
+  assert.match(html, /br\.hdrCollapsed/, '折叠状态记忆在 localStorage')
+  assert.match(html, /hdrCollapseBtn'\).addEventListener\('click', function\(\)\{ setHdrCollapsed\(true\)/, '收起按钮绑定')
+  assert.match(html, /hdrExpandBtn'\).addEventListener\('click', function\(\)\{ setHdrCollapsed\(false\)/, '展开按钮绑定')
+})
+
 test('renderPrototypeHtml：零 innerHTML / 零外链 / 单文件（沿用既有硬约束）', () => {
   const html = renderPrototypeHtml()
   assert.equal(/\.innerHTML\s*=|\bouterHTML\s*=|insertAdjacentHTML|document\.write/.test(html), false, '不得用 innerHTML 类 API')
