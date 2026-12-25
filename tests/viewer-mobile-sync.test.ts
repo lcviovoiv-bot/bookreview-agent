@@ -93,6 +93,25 @@ test('renderPrototypeHtml：手机版媒体查询存在（≤640px），且审�
   assert.match(html, /scrollIntoViewMobile/, '手机版把对侧那一条滚进视口')
 })
 
+test('手机版固定上下两栏：wb-fixed 锁屏 + 两栏各自内滚（不再靠整页滚动）', () => {
+  const html = renderPrototypeHtml()
+  // 锁屏（只在审校页生效，由 setTab 打 body.wb-fixed）
+  assert.match(html, /body\.wb-fixed\{height:100dvh;overflow:hidden\}/, '审校页锁屏（100dvh + overflow hidden）')
+  assert.match(html, /body\.wb-fixed #tab-workbench\{flex:1 1 auto;min-height:0/, '#tab-workbench 满高 flex column')
+  assert.match(html, /body\.wb-fixed #leftManuscriptPane,body\.wb-fixed #rightCardsPane\{flex:1 1 0;min-height:0/, '两栏各占一半 + min-height:0（否则撑破不会内滚）')
+  assert.match(html, /body\.wb-fixed \.ms-scroll,body\.wb-fixed \.cards-scroll\{flex:1 1 auto;height:100%;min-height:0;max-height:none;overflow-y:auto/, '两栏各自内滚（overflow-y:auto）')
+  assert.match(html, /#leftManuscriptPane\{order:1\}/, '原稿在上（第一格）')
+  assert.match(html, /#rightCardsPane\{order:2\}/, '结果在下（第二格）')
+  // setTab 里给 body 打 wb-fixed（仅 workbench 且手机）
+  assert.match(html, /classList\.toggle\('wb-fixed', t === 'workbench' && isMobile\(\)\)/, 'setTab 按 tab/手机切 wb-fixed')
+  // 容器内 scroll 监听（不再用 window scroll）
+  assert.match(html, /addEventListener\('scroll', function\(\)\{ if\(isMobile\(\)\) onPaneScroll\(/, '两栏容器各自 scroll 监听')
+  assert.match(html, /function syncActiveOnScroll\(sourceSide\)/, '逐条同步按来源栏驱动对侧栏')
+  // scrollIntoViewMobile 只滚容器（不再 window.scrollTo）
+  assert.match(html, /box\.getBoundingClientRect\(\)\.top \+ box\.scrollTop/, '滚的是滚动容器不是整页')
+  assert.equal(/window\.scrollTo\(/.test(html), false, '手机版不再滚整页')
+})
+
 test('renderPrototypeHtml：零 innerHTML / 零外链 / 单文件（沿用既有硬约束）', () => {
   const html = renderPrototypeHtml()
   assert.equal(/\.innerHTML\s*=|\bouterHTML\s*=|insertAdjacentHTML|document\.write/.test(html), false, '不得用 innerHTML 类 API')

@@ -217,16 +217,52 @@ mark{padding:1px 2px;border-radius:var(--wb-r1)}
   .nav-tabs .btn{padding:9px 10px;font-size:var(--wb-fs-xs)}
   .metrics{font-size:var(--wb-fs-xs)}
   .metrics-items{gap:var(--wb-s3)}
-  /* 手机：稿子上半、意见下半（用户指定），顺序写死，不靠 flex 反转 */
-  #tab-workbench .wb-grid{display:flex;flex-direction:column}
+  /* ── 手机：固定上下两栏（用户指定）────────────────────────────────────────
+     原稿占上半屏、结果占下半屏，**两栏各自在容器内滚动**，整页不滚（不再靠整体页面滚动对齐）。
+     只在审校页生效：body.wb-fixed 由 setTab('workbench') 打上。做法：
+       · body.wb-fixed → 100dvh + overflow hidden（锁屏）
+       · #tab-workbench 满高 flex column；#leftManuscriptPane / #rightCardsPane 各 flex:1 1 0 + min-height:0
+       · 两个滚动容器 .ms-scroll / .cards-scroll 一律 height:100% + overflow-y:auto（各自滚） */
+  body.wb-fixed{height:100dvh;overflow:hidden}
+  body.wb-fixed .wrap{height:100dvh;max-height:100dvh;overflow:hidden;padding:0;gap:0}
+  body.wb-fixed .hdr{flex:0 0 auto;border-radius:0;border-left:0;border-right:0;border-top:0;padding:var(--wb-s2) var(--wb-s3);gap:6px}
+  body.wb-fixed .wrap{display:flex;flex-direction:column}
+  body.wb-fixed #tab-workbench{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:var(--wb-s2);padding:0 var(--wb-s2) var(--wb-s2);overflow:hidden}
+  /* 手机：目录默认收起（点「▶ 书稿目录」展开）——把屏全让给原稿/结果两栏 */
+  body.wb-fixed #tocSidebar{display:none}
+  body.wb-fixed #tocSidebar.toc-open{display:flex;flex:0 0 auto;max-height:18vh;overflow-y:auto;width:100%;border-radius:var(--wb-r2);overflow-x:hidden}
+  body.wb-fixed #expandTocBtn{display:inline-flex;min-height:26px;padding:2px 8px;font-size:11px}
+  /* 手机：顶栏压缩（hdr 从 223px → 约 100px，把屏留给两栏）——指标/筛选各压成一行可横滑 */
+  body.wb-fixed .hdr{padding:6px var(--wb-s2);gap:4px}
+  body.wb-fixed .brand-logo{width:22px;height:22px;font-size:10px}
+  body.wb-fixed .brand-title{font-size:var(--wb-fs-md)}
+  body.wb-fixed .nav-tabs .btn{padding:6px 8px;font-size:11px;min-height:30px}
+  body.wb-fixed .btn{min-height:30px;padding:5px 9px;font-size:11px}
+  body.wb-fixed #undoBtn{padding:5px 8px;font-size:11px}
+  body.wb-fixed .metrics{padding-top:6px;gap:0}
+  body.wb-fixed .metrics-items{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;gap:var(--wb-s3);font-size:11px;scrollbar-width:none}
+  body.wb-fixed .metrics-items::-webkit-scrollbar{display:none}
+  body.wb-fixed .filter-pills{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  body.wb-fixed .filter-pills::-webkit-scrollbar{display:none}
+  body.wb-fixed .fpill{flex:none;min-height:26px;padding:2px 8px;font-size:11px}
+  /* 手机：目录竖排（横向 wrap 的宽条目会撑出横向滚动） */
+  body.wb-fixed .toc-list{flex-direction:column;flex-wrap:nowrap}
+  body.wb-fixed .toc-item{width:100%;flex:none;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  /* 手机：禁横向溢出（长串/长标题） */
+  body.wb-fixed{overflow-x:hidden}
+  body.wb-fixed .wrap{overflow-x:hidden}
+  body.wb-fixed .ms-scroll,body.wb-fixed .cards-scroll{overflow-x:hidden}
+  body.wb-fixed .ecard,body.wb-fixed .ecard-title,body.wb-fixed .ecard-loc,body.wb-fixed .inner-box{overflow-wrap:anywhere;word-break:break-word;min-width:0}
+  body.wb-fixed .pane-head{flex-wrap:wrap}
+  body.wb-fixed #tab-workbench .wb-grid{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:var(--wb-s2);align-items:stretch}
   #leftManuscriptPane{order:1}
   #rightCardsPane{order:2}
-  .ms-scroll{max-height:52vh;font-size:var(--wb-fs-md);line-height:var(--wb-lh-body)}
-  .cards-scroll{max-height:none}
+  body.wb-fixed #leftManuscriptPane,body.wb-fixed #rightCardsPane{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:var(--wb-s2) var(--wb-s3)}
+  body.wb-fixed #leftManuscriptPane .pane-head,body.wb-fixed #rightCardsPane .pane-head{flex:0 0 auto;margin-bottom:var(--wb-s2);padding-bottom:6px}
+  body.wb-fixed .ms-scroll,body.wb-fixed .cards-scroll{flex:1 1 auto;height:100%;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;font-size:var(--wb-fs-md);line-height:var(--wb-lh-body)}
   .ecard-acts .btn{flex:1 1 100%}
   .toast{left:8px;right:8px;bottom:8px;transform:none;max-width:none}
   .modal-card{max-width:none}
-  .toc-side{max-height:140px}
 }
 @media(prefers-reduced-motion:reduce){
   *{transition:none!important;scroll-behavior:auto!important}
@@ -260,6 +296,9 @@ const PROTO_SCRIPT = `(function(){
       var btn = document.querySelector('[data-tab="'+k+'"]');
       if(btn){ btn.classList.toggle('is-on', k===t); }
     });
+    // 手机版：审校页锁屏 → 固定上下两栏（原稿上半 / 结果下半，各自内滚）。首页/导出仍整页滚。
+    try { document.body.classList.toggle('wb-fixed', t === 'workbench' && isMobile()); } catch(e){}
+    if(t === 'workbench') { try { bindPaneScroll(); } catch(e){} try { syncTocMobile(); } catch(e){} }
     var loaded = !!(S.data && S.data.loaded);
     var mb = $('metricsBar');
     if(mb) mb.classList.toggle('hidden', !loaded || t==='home');
@@ -360,12 +399,14 @@ const PROTO_SCRIPT = `(function(){
 
   function isMobile(){ return window.matchMedia ? window.matchMedia('(max-width:640px)').matches : window.innerWidth <= 640; }
 
-  /** 手机版：把目标条滚到**视口顶部**（上半屏是原稿、下半屏是结果，两段在同一页面滚动流里）。 */
+  /** 手机版：把目标条滚到**它所在滚动容器的顶部**（固定上下两栏，各自内滚 → 只滚容器，不滚整页）。 */
   function scrollIntoViewMobile(el){
     if(!el) return;
-    var y = el.getBoundingClientRect().top + window.pageYOffset - 12;
-    try { window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' }); }
-    catch(e){ window.scrollTo(0, Math.max(0, y)); }
+    var box = el.closest ? (el.closest('.ms-scroll') || el.closest('.cards-scroll')) : null;
+    if(!box) return;
+    var top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 8;
+    try { box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' }); }
+    catch(e){ box.scrollTop = Math.max(0, top); }
   }
 
   function alignPanes(sourceSide, cid){
@@ -375,51 +416,75 @@ const PROTO_SCRIPT = `(function(){
     var markEl = leftBox.querySelector('[data-cid="'+cid+'"]');
     var cardEl = rightBox.querySelector('[data-cid="'+cid+'"]');
     if(!markEl || !cardEl) return;
-    // 手机（≤640px）：两栏是上下堆叠的同一滚动流 → 直接把对侧那一条滚进视口，不做「栏内错位对齐」。
-    if(isMobile()){
-      var target = sourceSide === 'left' ? cardEl : markEl;
-      scrollIntoViewMobile(target);
-      return;
-    }
-    var srcBox = sourceSide === 'left' ? leftBox : rightBox;
-    var dstBox = sourceSide === 'left' ? rightBox : leftBox;
-    var srcEl  = sourceSide === 'left' ? markEl : cardEl;
-    var dstEl  = sourceSide === 'left' ? cardEl : markEl;
-    var srcY = srcEl.getBoundingClientRect().top - srcBox.getBoundingClientRect().top;
-    var dstTop = dstEl.getBoundingClientRect().top - dstBox.getBoundingClientRect().top + dstBox.scrollTop;
+    // 手机（≤640px）：固定上下两栏、各自内滚 → 滚「对侧容器」把它那一条滚到容器顶部（不滚整页）。
+    const srcBox = sourceSide === 'left' ? leftBox : rightBox;
+    const dstBox = sourceSide === 'left' ? rightBox : leftBox;
+    const srcEl  = sourceSide === 'left' ? markEl : cardEl;
+    const dstEl  = sourceSide === 'left' ? cardEl : markEl;
+    const srcY = srcEl.getBoundingClientRect().top - srcBox.getBoundingClientRect().top;
+    const dstTop = dstEl.getBoundingClientRect().top - dstBox.getBoundingClientRect().top + dstBox.scrollTop;
     dstBox.scrollTo({ top: Math.max(0, dstTop - srcY), behavior: 'smooth' });
   }
 
-  /** 手机版「逐条同步」：滚动页面时，按可见区间把当前那一条同步高亮（原稿 ↔ 结果 双向）。 */
-  function syncActiveOnScroll(){
-    if(!isMobile() || !S.data || !S.data.loaded) return;
-    var ids = [];
-    var cards = document.querySelectorAll('#cardsContainer .ecard');
-    if(!cards.length) return;
+  /** 从容器里挑「最靠顶」的可见条目（卡片或 mark 都认 data-cid）。 */
+  function topVisibleCid(box, sel){
+    if(!box) return null;
+    var els = box.querySelectorAll(sel);
+    if(!els.length) return null;
     var best = null, bestD = 1e9;
-    cards.forEach(function(c){
-      var r = c.getBoundingClientRect();
-      var d = Math.abs(r.top - 16);
-      if(r.bottom > 0 && d < bestD){ bestD = d; best = c; }
+    var boxTop = box.getBoundingClientRect().top;
+    els.forEach(function(el){
+      var r = el.getBoundingClientRect();
+      if(r.bottom <= boxTop || r.top >= box.getBoundingClientRect().bottom) return;
+      var d = Math.abs(r.top - boxTop);
+      if(d < bestD){ bestD = d; best = el; }
     });
-    if(best && best.dataset.cid && S.scrollLock !== best.dataset.cid){
-      S.scrollLock = best.dataset.cid;
-      if(S.activeId !== best.dataset.cid){
-        S.activeId = best.dataset.cid;
-        document.querySelectorAll('.ecard.is-on').forEach(function(n){ n.classList.remove('is-on'); });
-        best.classList.add('is-on');
-        document.querySelectorAll('.mark-active').forEach(function(n){ n.classList.remove('mark-active'); });
-        var m = document.querySelector('#manuscriptTextView [data-cid="'+best.dataset.cid+'"]');
-        if(m) m.classList.add('mark-active');
-      }
+    return best && best.dataset && best.dataset.cid ? best.dataset.cid : null;
+  }
+
+  /**
+   * 手机版「逐条同步对齐」（固定上下两栏 → 两栏**各自内滚**）：
+   * 哪一栏在滚，就按「该栏最靠顶的那一条」把**另一栏**也滚到同一条 → 上下始终指向同一条。
+   * 同时给这条打上 .is-on / .mark-active（高亮一致）。
+   */
+  function syncActiveOnScroll(sourceSide){
+    if(!S.data || !S.data.loaded) return;
+    if(!isMobile()) return;
+    var leftBox = $('manuscriptTextView'), rightBox = $('cardsContainer');
+    if(!leftBox || !rightBox) return;
+    var srcBox = sourceSide === 'left' ? leftBox : (sourceSide === 'right' ? rightBox : null);
+    var cid = srcBox ? (sourceSide === 'left' ? topVisibleCid(leftBox, '[data-cid]') : topVisibleCid(rightBox, '.ecard')) : null;
+    if(!cid){
+      // 兜底：不知道哪边在滚 → 用右栏（结果）为准
+      cid = topVisibleCid(rightBox, '.ecard');
+      sourceSide = 'right';
     }
+    if(!cid) return;
+    if(S.activeId !== cid){
+      S.activeId = cid;
+      document.querySelectorAll('.ecard.is-on').forEach(function(n){ n.classList.remove('is-on'); });
+      document.querySelectorAll('.mark-active').forEach(function(n){ n.classList.remove('mark-active'); });
+      var c = rightBox.querySelector('.ecard[data-cid="'+cid+'"]');
+      if(c) c.classList.add('is-on');
+      var m = leftBox.querySelector('[data-cid="'+cid+'"]');
+      if(m) m.classList.add('mark-active');
+    }
+    // 把「另一栏」同步滚到同一条（避免互相打架：只滚非来源那一栏）
+    if(sourceSide === 'left') scrollIntoViewMobile(rightBox.querySelector('.ecard[data-cid="'+cid+'"]'));
+    else if(sourceSide === 'right') scrollIntoViewMobile(leftBox.querySelector('[data-cid="'+cid+'"]'));
   }
   var _scrollT = null;
-  window.addEventListener('scroll', function(){
+  function onPaneScroll(side){
     if(_scrollT) return;
-    _scrollT = setTimeout(function(){ _scrollT = null; syncActiveOnScroll(); }, 120);
-  }, { passive: true });
-  window.addEventListener('resize', function(){ if(!isMobile()) S.scrollLock = null; });
+    _scrollT = setTimeout(function(){ _scrollT = null; syncActiveOnScroll(side); }, 80);
+  }
+  // 固定上下两栏后：滚的是两个容器本身（不是 window）→ 监听容器 scroll（手机版两栏都要听）
+  function bindPaneScroll(){
+    var lb = $('manuscriptTextView'), rb = $('cardsContainer');
+    if(lb && !lb.dataset.scBound){ lb.dataset.scBound = '1'; lb.addEventListener('scroll', function(){ if(isMobile()) onPaneScroll('left'); }, { passive: true }); }
+    if(rb && !rb.dataset.scBound){ rb.dataset.scBound = '1'; rb.addEventListener('scroll', function(){ if(isMobile()) onPaneScroll('right'); }, { passive: true }); }
+  }
+  window.addEventListener('resize', function(){ if(!isMobile()) S.scrollLock = null; try { document.body.classList.toggle('wb-fixed', S.tab === 'workbench' && isMobile()); } catch(e){} try { syncTocMobile(); } catch(e){} });
 
   function setActive(cid, sourceSide){
     S.activeId = cid;
@@ -627,7 +692,12 @@ const PROTO_SCRIPT = `(function(){
         cc.appendChild(card);
       });
     }
+    // 渲染完：重新绑容器内 scroll 监听（dataset 去重）+ 手机版首屏同步一次
+    try { bindPaneScroll(); } catch(e){}
   }
+
+  // 渲染完重新绑（容器内 scroll 监听；dataset 去重）
+  function afterRenderWorkbench(){ try { bindPaneScroll(); } catch(e){} }
 
   function renderExport(){
     var d = S.data || {};
@@ -819,14 +889,23 @@ const PROTO_SCRIPT = `(function(){
   $('exportActionsBtn').addEventListener('click', function(){ window.open('/api/download?file=actions.jsonl', '_blank'); });
 
   // Collapsible left Book TOC sidebar
+  // 手机版（固定上下两栏）：目录默认收起（css body.wb-fixed #tocSidebar{display:none}），
+  // 点「▶ 书稿目录」展开（加 .toc-open）；桌面版行为不变（still .hidden 切换）。
   function setTocCollapsed(collapsed){
     var toc = $('tocSidebar'), showBtn = $('expandTocBtn');
     if(!toc) return;
+    if(isMobile()){
+      toc.classList.toggle('toc-open', !collapsed);
+      if(showBtn) showBtn.classList.toggle('hidden', !collapsed);
+      return;
+    }
     toc.classList.toggle('hidden', collapsed);
     if(showBtn) showBtn.classList.toggle('hidden', !collapsed);
   }
   $('collapseTocBtn').addEventListener('click', function(){ setTocCollapsed(true); });
   $('expandTocBtn').addEventListener('click', function(){ setTocCollapsed(false); });
+  // 手机上「▶ 书稿目录」按钮（在左栏 legend 里）默认要可见（目录被 css 默认隐藏）
+  function syncTocMobile(){ try { var sb=$('expandTocBtn'); if(sb){ if(isMobile()) sb.classList.remove('hidden'); else if(!$('tocSidebar').classList.contains('hidden')) sb.classList.add('hidden'); } } catch(e){} }
 
   loadWorkbench(true).then(function(d){
     setTab(d && d.loaded ? 'workbench' : 'home');
