@@ -215,8 +215,8 @@ export const R_SPACE_REDUNDANT: TextRule = {
 // ---------------------------------------------------------------- R-NUM-THOUSAND
 
 const ID_BEFORE = /(?:第|编号|页码|文号|邮编|邮政编码|区号|传真|页|号|卷|期|条|图|表|式|注|版次|版|No\.?|ISBN|ISSN|DOI|pp?\.|P\.|QQ)\s*$/i
-/** 标准号 / 规范号前缀（RFC 7231、ISO 9001、GB/T 7714、IEC 60068…）：其后数字是编号，不是数量。区分大小写。 */
-const STD_BEFORE = /(?:^|[^A-Za-z])(?:GB(?:\/T|\/Z)?|ISO(?:\/IEC)?|IEC|IEEE|ANSI|RFC|UL|EN|DIN|JIS|ASTM|ITU(?:-T)?|W3C|OASIS|CSA)\s*$/
+/** 标准号 / 规范号前缀（RFC 7231、ISO 9001、GB/T 7714、CY/T 266、GF 1001…）：其后数字是编号，不是数量。区分大小写。 */
+const STD_BEFORE = /(?:^|[^A-Za-z])(?:GB(?:\/T|\/Z)?|CY(?:\/T|\/Z)?|GF|JJF|JJG|DB\d{0,2}(?:\/T)?|NY(?:\/T)?|HJ|SL|JR(?:\/T)?|GA(?:\/T)?|YD(?:\/T)?|SJ(?:\/T)?|JB(?:\/T)?|HG(?:\/T)?|DL(?:\/T)?|WS(?:\/T)?|JY(?:\/T)?|SB(?:\/T)?|NB(?:\/T)?|QX(?:\/T)?|LY(?:\/T)?|SH(?:\/T)?|ISO(?:\/IEC)?|IEC|IEEE|ANSI|RFC|UL|EN|DIN|JIS|ASTM|ITU(?:-T)?|W3C|OASIS|CSA)\s*$/
 /**
  * 硬信号后缀（只有这些才豁免）：年 / 月 / 日 / 页 / 号 / 章 / 节 / 版 / 次 / 卷 / 期 / 编。
  * 「册 / 项 / 名 / 条」是量词 → 不豁免（「128000 册」「128000 项」必须报千分位；「第 N 条」由前置「第」覆盖）。
@@ -224,7 +224,7 @@ const STD_BEFORE = /(?:^|[^A-Za-z])(?:GB(?:\/T|\/Z)?|ISO(?:\/IEC)?|IEC|IEEE|ANSI
 const ID_AFTER = /^\s*(?:年|月|日|页|号|章|节|版|次|卷|期|编)/
 
 function isIdContext(text: string, s: number, e: number): boolean {
-  const before = text.slice(Math.max(0, s - 8), s)
+  const before = text.slice(Math.max(0, s - 12), s)
   if (ID_BEFORE.test(before)) return true
   if (STD_BEFORE.test(before)) return true
   const after = text.slice(e, e + 6)
@@ -268,11 +268,11 @@ function isYearBracketContext(text: string, s: number, e: number): boolean {
 }
 
 function isYearRangeSide(text: string, s: number, e: number): boolean {
-  // 左/右邻（跳过空白与一个 年/月/日 后缀）后紧跟区间符 + 另一 4 位年份
+  // 左/右邻（跳过空白与一个 年/月/日 后缀）后紧跟区间符 + 另一 4 位年份（1000–2199）
   const right = text.slice(e, e + 16)
-  if (/^\s*[年月日]?\s*(?:[—–\-~～－]|至|到)\s*(?:19|20|21)\d{2}/.test(right)) return true
+  if (/^\s*[年月日]?\s*(?:[—–\-~～－]|至|到)\s*(?:1\d|20|21)\d{2}/.test(right)) return true
   const left = text.slice(Math.max(0, s - 16), s)
-  if (/(?:19|20|21)\d{2}\s*[年月日]?\s*[—–\-~～－至到]\s*$/.test(left)) return true
+  if (/(?:1\d|20|21)\d{2}\s*[年月日]?\s*[—–\-~～－至到]\s*$/.test(left)) return true
   return false
 }
 
@@ -320,8 +320,8 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       if (next !== undefined && (isAsciiLetter(next) || isDigit(next) || next === ',' || next === '-' || next === '/' || next === ':' || next === '_' || next === '%' || next === '‰')) continue
       if (next === '.' && isDigit(text[e + 1])) continue
       if (prev === '.' && isDigit(text[s - 2])) continue
-      // 年份豁免（B1）：4 位 1900–2100，且处于年份语境（后接 年/届/级、括号夹注、年份区间、于/自/在… 前导）
-      const yearLike = digits.length === 4 && Number(digits) >= 1900 && Number(digits) <= 2100
+      // 年份豁免（B1）：4 位 1000–2100（含历史年份），且处于年份语境（后接 年/届/级、括号夹注、年份区间、于/自/在… 前导）
+      const yearLike = digits.length === 4 && Number(digits) >= 1000 && Number(digits) <= 2100
       if (yearLike && isYearContext(text, s, e)) continue
       if (digits[0] === '0') continue // 前导零：编号 / 页码
       if (digits.length === 11 && /^1[3-9]/.test(digits)) continue // 手机号
@@ -358,8 +358,8 @@ export const R_NUM_THOUSAND: TextRule = {
   describe: () => ({
     params: ['mode', 'exclude'],
     defaultExclude: [
-      '年份 1900–2100（后接 年/届/级、括号与作者-年份夹注、年份区间、于/自/在… 前导）',
-      '编号 / 页码 / 文号 / 标准号（RFC、ISO、GB/T…）', '电话', '小数', '题录行',
+      '年份 1000–2100（后接 年/届/级、括号与作者-年份夹注、年份区间、于/自/在… 前导）',
+      '编号 / 页码 / 文号 / 标准号（RFC、ISO、GB/T、CY/T、GF…）', '电话', '小数', '题录行',
     ],
   }),
 }

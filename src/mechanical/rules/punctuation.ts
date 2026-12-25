@@ -309,7 +309,7 @@ function scanEllipsis(text: string, params?: RuleParams): RuleHit[] {
     while (j < text.length && text[j] === '…') j++
     const run = j - i
     if (run % 2 === 1 && !inSpans(spans, i)) {
-      hits.push(mkHit('R-ELLIPSIS', text, i, j, '…'.repeat(run + 1), '省略号应为六个点（……）', CAT, d))
+      hits.push(mkHit('R-ELLIPSIS', text, i, j, '……', '省略号应为六个点（……）', CAT, d))
     }
     i = j - 1
   }
@@ -386,7 +386,7 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
         i = j - 1
         continue
       }
-      hits.push(mkHit('R-DASH', text, i, j, '—'.repeat(run + 1), '破折号应为「——」（占两个汉字位）', CAT, d))
+      hits.push(mkHit('R-DASH', text, i, j, '——', '破折号应为「——」（占两个汉字位）', CAT, d))
     }
     i = j - 1
   }

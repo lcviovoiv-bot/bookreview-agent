@@ -1193,3 +1193,42 @@ test('lexicon：parseTsv 跳过 # 注释与空行；坏行记 warnings 不抛', 
     rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
+
+// ------------------------------------------------------------ 锚点与替换安全回归（2026-12-25）
+
+test('R-NUM-THOUSAND：1900 年前历史年份（夹注/区间/前导词）与国内行业标准号（CY/T、GF、JJF、DB11/T）不加千分位', () => {
+  const safe = [
+    '乾隆四十年（1775）刊行',
+    '清代（1644—1911）财政制度',
+    '鸦片战争至五四运动（1840—1919）',
+    '引自（王先谦，1891）',
+    '于 1898 颁布诏书',
+    '依据 GF 1001—2001 执行',
+    '依据 CY/T 1001—2020 规范',
+    '参照 JJF 1059 评定不确定度',
+    '地方标准 DB11/T 1234 规定',
+  ]
+  for (const t of safe) {
+    assert.deepEqual(scan('R-NUM-THOUSAND', t), [], t)
+  }
+  // 非年份量值仍须报千分位
+  assert.equal(scan('R-NUM-THOUSAND', '共收录 1775 册')[0]?.newText, '1,775')
+  assert.equal(scan('R-NUM-THOUSAND', '样本 1644 个')[0]?.newText, '1,644')
+})
+
+test('R-ELLIPSIS / R-DASH：3 个及以上奇数连打归一为标准 2 个（…… / ——），不再越改越多', () => {
+  const e3 = assertConverges('R-ELLIPSIS', '等等………结束')
+  assert.equal(e3.hits.length, 1)
+  assert.equal(e3.hits[0]!.old, '………')
+  assert.equal(e3.hits[0]!.newText, '……')
+  assert.equal(e3.after, '等等……结束')
+
+  const e5 = assertConverges('R-ELLIPSIS', '等等……………结束')
+  assert.equal(e5.after, '等等……结束')
+
+  const d3 = assertConverges('R-DASH', '他说———这是错的')
+  assert.equal(d3.hits.length, 1)
+  assert.equal(d3.hits[0]!.old, '———')
+  assert.equal(d3.hits[0]!.newText, '——')
+  assert.equal(d3.after, '他说——这是错的')
+})

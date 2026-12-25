@@ -17,4 +17,4 @@ TASK: VERIFIER
 ```json
 {"candidates":[{"blockId":"ch01.b003","quote":"逐字原文","summary":"一句话问题","bodyMarkdown":"原因与依据","category":"typo|punctuation|unit|numbering|arithmetic|citation|duplicate|consistency|logic|structure|evidence|coherence|style|data|compliance","suggestedTriage":"error|suspected|hint|risk","suggestedSeverity":"BLOCKER|CRITICAL|MAJOR|MINOR|SUGGESTION","confidence":0.0,"evidence":[{"claim":"","support":""}],"suggestedEdit":{"kind":"replace|insert|delete","text":""},"authorNote":"面向作者的一句话说明"}]}
 ```
-- suggestedEdit 仅在能给出确定替换文本时填写，否则省略；confidence 为 0–1 小数。
+- suggestedEdit 仅在能给出确定替换文本时填写，否则省略；若 kind 为 "replace"，系统会用 text 完整替换掉整个 quote，因此 quote 须精准只框住待改词段，或确保 text 为整个 quote 改后的完整文本（严禁 quote 含前后文而 text 只给局部词）；confidence 为 0–1 小数。
