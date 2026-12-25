@@ -591,7 +591,8 @@ test('M-K1 纪年：era_mismatch（换算与原文相差 ≥1 年）→ confirmS
   assert.equal(mismatch.confidence, 'certain')
   assert.equal(mismatch.basis.packId, 'M-K1')
   assert.equal(mismatch.basis.effectiveFrom, null)
-  assert.equal(mismatch.old, '乾隆四十年')
+  assert.equal(mismatch.old, '1770年')
+  assert.equal(mismatch.newText, '1775年')
 
   const consistent = era.find((f) => f.blockId === 'ch01.b002')!
   assert.equal(consistent.ruleTag, 'era_convert')
@@ -1177,12 +1178,13 @@ test('D-3 纪年：相邻纪年的括号年份不再误报 era_mismatch（只认
   assert.equal(at('ch01.b001', '乾隆四十年').ruleTag, 'era_convert')
   assert.equal(at('ch01.b001', '乾隆四十年').confirmSeverity, 'MAJOR')
   assert.equal(at('ch01.b001', '光绪二十四年').ruleTag, 'era_convert') // 紧邻括注 1898 vs 1898 → 一致
-  // 紧邻括注：乾隆四十年（1770年）差 5 年 → 仍 era_mismatch（confirmSeverity BLOCKER）
-  assert.equal(at('ch01.b002', '乾隆四十年').ruleTag, 'era_mismatch')
-  assert.equal(at('ch01.b002', '乾隆四十年').confirmSeverity, 'BLOCKER')
+  // 紧邻括注：乾隆四十年（1770年）差 5 年 → 仍 era_mismatch（锚点落在写错的公元年份「1770年」，不覆写「乾隆四十年」）
+  assert.equal(at('ch01.b002', '1770年').ruleTag, 'era_mismatch')
+  assert.equal(at('ch01.b002', '1770年').confirmSeverity, 'BLOCKER')
+  assert.equal(at('ch01.b002', '1770年').newText, '1775年')
   // 同句、无其他纪年 → 认年份 → 差 1 年 → era_mismatch
-  assert.equal(at('ch01.b003', '乾隆四十年').ruleTag, 'era_mismatch')
-  assert.equal(at('ch01.b003', '乾隆四十年').confirmSeverity, 'BLOCKER')
+  assert.equal(at('ch01.b003', '1776 年').ruleTag, 'era_mismatch')
+  assert.equal(at('ch01.b003', '1776 年').confirmSeverity, 'BLOCKER')
   // 同句但夹着另一处纪年（光绪二十四年）→ 不认 → era_convert；光绪那条紧邻括注一致
   assert.equal(at('ch01.b004', '乾隆四十年').ruleTag, 'era_convert')
   assert.equal(at('ch01.b004', '光绪二十四年').ruleTag, 'era_convert')
