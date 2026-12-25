@@ -526,7 +526,18 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     if (!written.includes(rel)) written.push(rel)
   }
 
-  const llm = o.llm ?? new LlmClient({ baseUrl: o.baseUrl, model: o.model, apiKey: o.apiKey })
+  // rev-cli #5：把 doctor 探到的 runtime.reasoningEffort 交给 client —— 显式 null（端点不接受）→ 不发 effort 字段。
+  // （此前 doctor 探了不消费 → chatJsonForRole 每次照发 roleConfig.effort → 首次必 400 多花一次 + 整体降档无提示）
+  let runtimeReasoningEffort: string | null | undefined = undefined
+  try {
+    const rtPath = join(outDir, 'runtime.json')
+    if (existsSync(rtPath)) {
+      const rt = JSON.parse(readFileSync(rtPath, 'utf8')) as { reasoningEffort?: unknown }
+      if (rt && rt.reasoningEffort === null) runtimeReasoningEffort = null
+      else if (rt && typeof rt.reasoningEffort === 'string' && rt.reasoningEffort.trim() !== '') runtimeReasoningEffort = rt.reasoningEffort.trim()
+    }
+  } catch { /* runtime.json 不可读 → 按缺省（router 的 per-role effort） */ }
+  const llm = o.llm ?? new LlmClient({ baseUrl: o.baseUrl, model: o.model, apiKey: o.apiKey, ...(runtimeReasoningEffort !== undefined ? { reasoningEffort: runtimeReasoningEffort } : {}) })
   const rerunStart = llm.stats.reruns
 
   // ---- 调用账 ----

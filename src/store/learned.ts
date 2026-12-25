@@ -13,13 +13,26 @@
  *   - 零第三方依赖，仅 node:* 内置模块，可擦除 TS 语法。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import type { Severity } from '../contracts.ts'
 import { BrError } from '../util/errors.ts'
 import { nowIso } from '../util/date.ts'
 
-export const DEFAULT_LEARNED_DIR = resolve('state', 'learned')
+/**
+ * 经验库目录 —— **锚定在仓库根（按本模块所在位置）**，不是按 cwd 的 `resolve('state','learned')`。
+ *
+ * 为什么：`resolve('state','learned')` 在模块加载时按 process.cwd() 求值 → 从别的 cwd 跑 CLI/viewer
+ * 会读到 `<cwd>/state/learned`（读不到仓库里已有的词库，「教过的词」换目录就丢或重复；rev-cli #2 实测）。
+ * 可用 `BOOKREVIEW_LEARNED_DIR` 环境变量覆盖（测试 / 隔离用）。
+ */
+const _MODULE_DIR = dirname(fileURLToPath(import.meta.url))          // <repo>/src/store
+const _REPO_ROOT = dirname(dirname(_MODULE_DIR))                    // <repo>
+export const DEFAULT_LEARNED_DIR =
+  typeof process.env.BOOKREVIEW_LEARNED_DIR === 'string' && process.env.BOOKREVIEW_LEARNED_DIR.trim() !== ''
+    ? resolve(process.env.BOOKREVIEW_LEARNED_DIR)
+    : join(_REPO_ROOT, 'state', 'learned')
 const LEXICON_FILE = 'learned-lexicon.jsonl'
 const GUIDELINES_FILE = 'learned-guidelines.jsonl'
 const CONFIG_FILE = 'config.json'
@@ -222,6 +235,43 @@ export function formatLearnedGuidelinesPrompt(guidelines: readonly LearnedGuidel
 const PURE_NON_WORD_RE = /^[\s\d.,;:!?()[\]{}<>'"`~@#$%^&*+=|\\/\-—–…，。；：！？（）【】《》“”‘’、·]+$/
 
 /**
+ * 自动学习的**防污染护栏**（rev-cli #3）：`extractMinimalEditPair` 只按长度差判，会把普通改稿
+ * （「这个问题很严重→这个问题很关键」/「他不…」）当「错词」学进全局库 → 之后所有书稿凡出现该词
+ * 就报 MAJOR。自动学习是「无人工确认静默入库」，必须更保守：
+ *  - the wrong 含 **高频虚词/功能词**（的/了/是/不/这/那/很/更/太…）→ 不像 typo 词对，拒绝；
+ *  - the wrong 是 **常见词**（在「常见词表」里）→ 拒绝；
+ *  - 两边长度差 > 2 → 不像错别字 → 拒绝（自动通道专用，比手填的宽松阈值更严）。
+ */
+const AUTO_LEARN_STOPWORDS = ['的', '了', '是', '不', '在', '有', '和', '与', '就', '这', '那', '也', '都', '很', '更', '太', '被', '把', '为', '他', '她', '它', '我', '你', '们', '着', '过', '吗', '呢', '吧', '啊']
+/** 用来挡「常见短语改稿」（不是 typo）。命中任一即认为不是错别字对。 */
+const AUTO_LEARN_COMMON_PHRASES = new Set(['这个问题', '这个问题很', '他说', '我们', '可以', '已经', '因为', '所以', '但是', '如果', '然后', '时候', '地方', '东西', '事情', '问题', '方法', '方面', '工作', '情况', '研究'])
+
+function looksLikeAutoLearnableTypo(wrong: string, right: string): boolean {
+  const w = wrong.trim()
+  const r = right.trim()
+  if (w.length < 2 || r.length < 1) return false
+  if (w === r) return false
+  if (Math.abs(w.length - r.length) > 2) return false               // 自动通道：长度差只接受 ≤2
+  // 只看「差异字符」是否虚词（不是看全串）：否则「按步就班」「他做为编辑」都被误拒
+  let pre = 0
+  while (pre < w.length && pre < r.length && w[pre] === r[pre]) pre++
+  let suf = 0
+  while (suf < w.length - pre && suf < r.length - pre && w[w.length - 1 - suf] === r[r.length - 1 - suf]) suf++
+  const dw = w.slice(pre, w.length - suf)
+  const dr = r.slice(pre, r.length - suf)
+  if (dw === '' || dr === '') return false
+  if (dw === dr) return false
+  // 差异片段含虚词 → 不像 typo（是被重写的句子片段）
+  for (const sw of AUTO_LEARN_STOPWORDS) if (dw.includes(sw)) return false
+  // 常见短语开头（整词） → 拒绝
+  for (const ph of AUTO_LEARN_COMMON_PHRASES) if (w === ph || w.startsWith(ph)) return false
+  // 数字改数字（含「2019年3月」这种）/ 单字重复 → 自动通道拒绝（会误伤全书年份、批号等）
+  if (/^[0-9]+$/.test(w) || /^(.)\1+$/.test(w)) return false
+  if (/[0-9]/.test(dw) && /[0-9]/.test(dr)) return false
+  return true
+}
+
+/**
  * 从一次编辑前后文本（before → after）中裁剪公共前后缀，抽出最小改动词对。
  * 若裁剪后只剩 1 字（例如把「按步就班」改成「按部就班」，差异仅「步→部」），
  * 尝试向左右各扩回 1 个汉字/字母形成 2–4 字上下文词组，避免单字误伤全文。
@@ -297,6 +347,7 @@ export function maybeAutoLearnPair(
     if (!loadLearnedConfig(stateDir).autoLearn) return null
     const pair = extractMinimalEditPair(before, after)
     if (!pair) return null
+    if (!looksLikeAutoLearnableTypo(pair.wrong, pair.right)) return null   // 自动通道额外护栏（rev-cli #3）
     const existing = loadLearnedRules(stateDir).lexicon.find((r) => r.wrong === pair.wrong && r.right === pair.right)
     if (existing) return null
     const rule = addLearnedRule({

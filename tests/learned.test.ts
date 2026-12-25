@@ -122,6 +122,13 @@ test('全自动无感学习：extractMinimalEditPair + maybeAutoLearnPair + 开�
     assert.equal(loadLearnedConfig(dir).autoLearn, false)
     assert.equal(maybeAutoLearnPair('墨守成规', '墨守成法', { source: 'auto-adopt' }, dir), null)
     assert.equal(loadLearnedRules(dir).lexicon.length, 1)
+
+    // rev-cli #3 自动通道额外防污染护栏：常见短语/虚词改写/数字改数字均拒绝
+    saveLearnedConfig({ autoLearn: true }, dir)
+    assert.equal(maybeAutoLearnPair('这个问题很严重', '这个问题很关键', { source: 'auto-edit' }, dir), null)
+    assert.equal(maybeAutoLearnPair('2019年3月', '2020年3月', { source: 'auto-edit' }, dir), null)
+    assert.equal(maybeAutoLearnPair('哈哈', '呵呵', { source: 'auto-edit' }, dir), null)
+    assert.equal(loadLearnedRules(dir).lexicon.length, 1)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -235,9 +235,16 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
 
   const resolvedOut = resolve(opts.outDir)
   const resolvedTmp = resolve(tmpdir())
+  // 隔离：**只要 outDir 在 tmpdir（含 macOS 的 /private/tmp 别名）→ 用 outDir/.learned-test，
+  // 绝不写全局 state/learned**；正式目录（含 serve --new --out out/workbench-home）仍写全局
+  // DEFAULT_LEARNED_DIR，确保跨书稿自进化闭环生效。
+  const inTmp = (() => {
+    const c = [resolvedTmp, '/tmp', '/private/tmp', '/var/tmp'].map((x) => { try { return resolve(x) } catch { return x } })
+    return c.some((p) => resolvedOut === p || resolvedOut.startsWith(p + '/'))
+  })()
   const learnedDir = opts.learnedDir
     ? resolve(opts.learnedDir)
-    : (resolvedOut.startsWith(resolvedTmp) ? join(resolvedOut, '.learned-test') : DEFAULT_LEARNED_DIR)
+    : (inTmp ? join(resolvedOut, '.learned-test') : DEFAULT_LEARNED_DIR)
   const AUTO_LEARN_CATS = new Set(['typo', 'consistency', 'style', 'unit'])
 
   /** 尚未载入审阅结果时，审校类路由一律 409（前端据此显示「请先上传书稿」）。 */
@@ -554,8 +561,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const input = isEditAct ? editInputFrom(body) : actionInputFrom(body)
         const { rec, effective, patch } = applyInput(input)
         let autoLearned = null
-        const alB2 = typeof body.autoLearnBefore === 'string' ? body.autoLearnBefore : (typeof body.before === 'string' ? body.before : '')
-        const alA2 = typeof body.autoLearnAfter === 'string' ? body.autoLearnAfter : (typeof body.after === 'string' ? body.after : '')
+        // 自动学习只认 **editInputFrom 校验过**的 before.text / after.text（不是客户端自报字符串——
+        // 那可以绕过锚点校验直接灌库，rev-cli #4）。editInputFrom 返回的 input.before/after 是 EditSide。
+        const alB2 = isEditAct ? String((input.before as { text?: unknown } | undefined)?.text ?? '') : ''
+        const alA2 = isEditAct ? String((input.after as { text?: unknown } | undefined)?.text ?? '') : ''
         if (isEditAct && alB2 && alA2) {
           autoLearned = maybeAutoLearnPair(alB2, alA2, {
             source: 'auto-edit',
@@ -607,9 +616,9 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       case '/api/edit': {
         const editIn = editInputFrom(body)
         const { rec, effective, patch } = applyInput(editIn)
-        // 自动学习：从「编辑手改」的 before/after 文本提炼词对（inline edit 传 autoLearnBefore/After；老调用方传字符串 before/after）
-        const alBefore = typeof body.autoLearnBefore === 'string' ? body.autoLearnBefore : (typeof body.before === 'string' ? body.before : '')
-        const alAfter = typeof body.autoLearnAfter === 'string' ? body.autoLearnAfter : (typeof body.after === 'string' ? body.after : '')
+        // 自动学习只认 editInputFrom 校验过的 before.text / after.text（rev-cli #4：客户端自报字符串可绕过锚点校验）
+        const alBefore = String((editIn.before as { text?: unknown } | undefined)?.text ?? '')
+        const alAfter = String((editIn.after as { text?: unknown } | undefined)?.text ?? '')
         const autoLearned = alBefore && alAfter
           ? maybeAutoLearnPair(alBefore, alAfter, { source: 'auto-edit', sourceBook: state.bm.title }, learnedDir)
           : null

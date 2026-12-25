@@ -19,6 +19,13 @@ export interface LlmOptions {
   retryDelayMs?: number
   /** 追加可选：chatJson 解析失败后的重跑次数（默认 2，共 3 次尝试） */
   jsonReruns?: number
+  /**
+   * 追加可选（rev-cli #5）：运行期 doctor 探到的 reasoning_effort 档位（`runtime.reasoningEffort`）。
+   *  - 显式 `null` → 端点不接受 reasoning_effort → chatForRole/chatJsonForRole **不发** effort 字段
+   *    （此前 roleConfig 的 DEFAULTS 里 effort 恒有值 → 每次 doc 探到 null 也照样发 → 首次必 400 多花一次）；
+   *  - 缺省 / string → 沿用 router 的 per-role 默认 effort（现状不变）。
+   */
+  reasoningEffort?: string | null
 }
 
 export interface ChatMessage {

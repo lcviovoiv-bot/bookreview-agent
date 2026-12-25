@@ -407,9 +407,23 @@ async function cmdEval(a: Args): Promise<number> {
     pathToFileURL(resolve(REPO_ROOT, 'eval/eval.ts')).href,
   )
   if (typeof mod.runEval !== 'function') throw new BrError('MODULE_MISSING', 'eval/eval.ts 未导出 runEval')
-  const res = await mod.runEval({ outDir: str(a.flags.out), mock: bool(a.flags.mock), arm: str(a.flags.arm) })
+  // rev-cli #7：此前只转发 outDir / mock / arm → --as-of / --precision / --packs 全丢 →
+  // CLI eval 用 today() 跑，知识包过期 → kb 24/24 掉 8/24，与 gate 里的结果相反。
+  const precision = str(a.flags.precision)
+  const res = (await mod.runEval({
+    outDir: str(a.flags.out),
+    mock: bool(a.flags.mock),
+    arm: str(a.flags.arm),
+    ...(precision === 'accurate' || precision === 'recall' ? { precision } : {}),
+    ...(str(a.flags['as-of']) ? { asOf: str(a.flags['as-of']) } : {}),
+    ...(str(a.flags.packs) ? { packsDir: str(a.flags.packs) } : {}),
+    ...(str(a.flags.planted) ? { plantedDir: str(a.flags.planted) } : {}),
+    ...(str(a.flags.probes) ? { probesDir: str(a.flags.probes) } : {}),
+    ...(a.flags['no-scenario'] ? { scenarioPath: null } : (str(a.flags.scenario) ? { scenarioPath: str(a.flags.scenario) } : {})),
+  })) as { ok?: boolean } | undefined
   outJson(res)
-  return 0
+  // rev-cli #8：此前恒 return 0 即使 ok=false → `npm run eval` 永绿（同 recheck 也恒 0，先只改 eval）
+  return res && res.ok === true ? 0 : 1
 }
 
 // ---------------------------------------------------------------- format
