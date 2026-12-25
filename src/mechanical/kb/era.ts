@@ -64,25 +64,47 @@ const BRACKET_YEAR_BEFORE_RE = /[（(]\s*(\d{3,4})\s*年?\s*[）)]\s*$/
 /** 同句回退认的公元年份写法。 */
 const STATED_YEAR_RE = /(\d{3,4})\s*年/g
 
+export interface StatedYearSpan {
+  year: number
+  start: number
+  end: number
+  hasUnit: boolean
+}
+
 /**
- * 纪年表述附近写出的公元年份（D-3 收紧）。
+ * 纪年表述附近写出的公元年份及精确区间（D-3 收紧）。
  * 认可两种情形，其余一律视为「无公元年份」（按 era_convert）：
  *   1. **紧邻纪年的括号内年份**：纪年字面后（或前）紧跟（可隔空白）「（1775年）」「(1775)」；
  *   2. **同句年份**：与纪年同一句、且二者之间**没有**另一处纪年表述命中（blockers）或纪年式字样。
- * 返回第一处被认可的公元年；没有则 null。
+ * 返回第一处被认可的公元年及其在原文中的精确区间；没有则 null。
  */
-export function statedYearNear(
+export function statedYearSpanNear(
   text: string,
   start: number,
   end: number,
   window = ERA_CONTEXT_WINDOW,
   blockers: { start: number; end: number }[] = [],
-): number | null {
+): StatedYearSpan | null {
   // 1) 紧邻括注
-  const afterAdjacent = BRACKET_YEAR_AFTER_RE.exec(text.slice(end))
-  if (afterAdjacent) return Number(afterAdjacent[1])
-  const beforeAdjacent = BRACKET_YEAR_BEFORE_RE.exec(text.slice(Math.max(0, start - 16), start))
-  if (beforeAdjacent) return Number(beforeAdjacent[1])
+  const afterSlice = text.slice(end)
+  const afterAdjacent = BRACKET_YEAR_AFTER_RE.exec(afterSlice)
+  if (afterAdjacent) {
+    const inner = /(\d{3,4})(\s*年)?/.exec(afterAdjacent[0])
+    if (inner) {
+      const s = end + afterAdjacent.index + inner.index
+      return { year: Number(inner[1]), start: s, end: s + inner[0].length, hasUnit: Boolean(inner[2]) }
+    }
+  }
+  const beforeBase = Math.max(0, start - 16)
+  const beforeSlice = text.slice(beforeBase, start)
+  const beforeAdjacent = BRACKET_YEAR_BEFORE_RE.exec(beforeSlice)
+  if (beforeAdjacent) {
+    const inner = /(\d{3,4})(\s*年)?/.exec(beforeAdjacent[0])
+    if (inner) {
+      const s = beforeBase + beforeAdjacent.index + inner.index
+      return { year: Number(inner[1]), start: s, end: s + inner[0].length, hasUnit: Boolean(inner[2]) }
+    }
+  }
 
   // 2) 同句、中间无其他纪年
   const lo = Math.max(0, start - window)
@@ -103,9 +125,20 @@ export function statedYearNear(
     const betweenEnd = after ? s.from : start
     if (blockers.some((b) => b.start >= betweenStart && b.end <= betweenEnd)) continue
     if (OTHER_ERA_RE.test(between)) continue
-    return s.year
+    return { year: s.year, start: s.from, end: s.to, hasUnit: true }
   }
   return null
+}
+
+/** 纪年表述附近写出的公元年份（向后兼容便捷封装）。 */
+export function statedYearNear(
+  text: string,
+  start: number,
+  end: number,
+  window = ERA_CONTEXT_WINDOW,
+  blockers: { start: number; end: number }[] = [],
+): number | null {
+  return statedYearSpanNear(text, start, end, window, blockers)?.year ?? null
 }
 
 const ADMIN_UNIT_RE = /(?:属于|隶属|属|归|位于|地处)([\u4e00-\u9fff]{2,10}?(?:自治区|自治州|省|市|地区|盟|县|区))/
@@ -170,18 +203,23 @@ export function checkEra(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
           const allEraHits = allEraLits.length > 0 ? scanLiterals(block.text, allEraLits) : []
           for (const hit of scanLiterals(block.text, [literal])) {
             const blockers = allEraHits.filter((h) => !(h.start === hit.start && h.end === hit.end))
-            const stated = statedYearNear(block.text, hit.start, hit.end, ERA_CONTEXT_WINDOW, blockers)
-            const mismatch = stated !== null && greg !== null && Math.abs(stated - greg) >= 1
+            const statedSpan = statedYearSpanNear(block.text, hit.start, hit.end, ERA_CONTEXT_WINDOW, blockers)
+            const stated = statedSpan?.year ?? null
+            const mismatch = statedSpan !== null && greg !== null && Math.abs(statedSpan.year - greg) >= 1
+            // 纪年错配时，把锚点和替换目标精准落在写错的公元年份（如「1776年」→「1775年」），绝不覆盖「乾隆四十年」本身
+            const anchorStart = mismatch ? statedSpan.start : hit.start
+            const anchorEnd = mismatch ? statedSpan.end : hit.end
+            const replacement = mismatch && greg !== null ? (statedSpan.hasUnit ? `${greg}年` : String(greg)) : undefined
             out.candidates.push(ruleKCandidate({
               packId: 'M-K1',
               basis,
               ruleId: 'KB-MK1-ERA',
               ruleTag: mismatch ? 'era_mismatch' : 'era_convert',
               blockId: block.blockId,
-              charStart: hit.start,
-              charEnd: hit.end,
-              old: block.text.slice(hit.start, hit.end),
-              ...(greg !== null && mismatch ? { newText: `${greg}年` } : {}),
+              charStart: anchorStart,
+              charEnd: anchorEnd,
+              old: block.text.slice(anchorStart, anchorEnd),
+              ...(replacement !== undefined ? { newText: replacement } : {}),
               message: mismatch
                 ? `纪年换算与原文相差 ${Math.abs((stated as number) - (greg as number))} 年：「${hit.literal}」对应公元 ${greg} 年，文中写作 ${stated} 年${note ? `（${note}）` : ''}。`
                 : `纪年表述命中 M-K1「${hit.literal}」${greg !== null ? `（对应公元 ${greg} 年）` : ''}${note ? `；${note}` : ''}；须编辑核对纪年换算。`,
