@@ -342,19 +342,20 @@ const PROTO_SCRIPT = `(function(){
 
   function setTab(t){
     S.tab = t;
-    ['home','workbench','export'].forEach(function(k){
+    ['home','workbench','export','evolve'].forEach(function(k){
       var sec = $('tab-'+k); if(sec) sec.classList.toggle('hidden', k!==t);
       var btn = document.querySelector('[data-tab="'+k+'"]');
       if(btn){ btn.classList.toggle('is-on', k===t); }
     });
-    // 手机版：审校页锁屏 → 固定上下两栏（原稿上半 / 结果下半，各自内滚）。首页/导出仍整页滚。
+    // 手机版：审校页锁屏 → 固定上下两栏（原稿上半 / 结果下半，各自内滚）。首页/导出/自进化仍整页滚。
     try { document.body.classList.toggle('wb-fixed', t === 'workbench' && isMobile()); } catch(e){}
     if(t === 'workbench') { try { bindPaneScroll(); } catch(e){} try { syncTocMobile(); } catch(e){} }
     var loaded = !!(S.data && S.data.loaded);
     var mb = $('metricsBar');
-    if(mb) mb.classList.toggle('hidden', !loaded || t==='home');
+    if(mb) mb.classList.toggle('hidden', !loaded || t==='home' || t==='evolve');
     var pill = $('currentBookPill');
-    if(pill) pill.classList.toggle('hidden', !loaded || t==='home');
+    if(pill) pill.classList.toggle('hidden', !loaded || t==='home' || t==='evolve');
+    if(t === 'evolve') loadLearned();
   }
 
   function renderHeader(){
@@ -1087,7 +1088,145 @@ const PROTO_SCRIPT = `(function(){
   // 手机上「▶ 书稿目录」按钮（在左栏 legend 里）默认要可见（目录被 css 默认隐藏）
   function syncTocMobile(){ try { var sb=$('expandTocBtn'); if(sb){ if(isMobile()) sb.classList.remove('hidden'); else if(!$('tocSidebar').classList.contains('hidden')) sb.classList.add('hidden'); } } catch(e){} }
 
+  // 自进化经验库（划词补充漏检 + 列表管理 + 定稿反学 Diff 挖掘）
+  var learnedData = { lexicon: [], guidelines: [] };
+  function renderLearnedList(){
+    var lxBox = $('learnedLexiconList'), glBox = $('learnedGuidelineList');
+    var cEl = $('evolveCounts');
+    if(cEl) cEl.textContent = '词对规则 ' + learnedData.lexicon.length + ' 条 · 语义/体例经验 ' + learnedData.guidelines.length + ' 条';
+    if(lxBox){
+      clear(lxBox);
+      if(!learnedData.lexicon.length){ lxBox.appendChild(el('div','m-muted','暂无词对替换规则。可在审校页划词补充漏检，或点击右上角手动添加。')); }
+      learnedData.lexicon.forEach(function(r){
+        var row = el('div','inner-box');
+        var top = el('div','subbox-head');
+        var pair = el('div','');
+        pair.appendChild(el('span','diff-del', r.wrong));
+        pair.appendChild(document.createTextNode(' → '));
+        pair.appendChild(el('span','diff-ins', r.right));
+        top.appendChild(pair);
+        var del = el('button','btn btn-sm','删除');
+        del.addEventListener('click', function(){
+          jpost('/api/learned/delete', { id: r.id }).then(function(res){
+            learnedData = res.store; renderLearnedList(); toast('已删除规则');
+          }).catch(function(e){ toast('删除失败：'+e.message); });
+        });
+        top.appendChild(del);
+        row.appendChild(top);
+        row.appendChild(el('div','m-muted', r.reason + (r.sourceBook ? ' · 来源《'+r.sourceBook+'》' : '')));
+        lxBox.appendChild(row);
+      });
+    }
+    if(glBox){
+      clear(glBox);
+      if(!learnedData.guidelines.length){ glBox.appendChild(el('div','m-muted','暂无语义/体例经验。教给系统的经验会自动注入后续所有新书稿的大模型审查。')); }
+      learnedData.guidelines.forEach(function(g){
+        var row = el('div','inner-box');
+        var top = el('div','subbox-head');
+        top.appendChild(el('span','subbox-title', g.title));
+        var del = el('button','btn btn-sm','删除');
+        del.addEventListener('click', function(){
+          jpost('/api/learned/delete', { id: g.id }).then(function(res){
+            learnedData = res.store; renderLearnedList(); toast('已删除经验');
+          }).catch(function(e){ toast('删除失败：'+e.message); });
+        });
+        top.appendChild(del);
+        row.appendChild(top);
+        row.appendChild(el('div','', g.instruction));
+        if(g.example) row.appendChild(el('div','m-muted','例：'+g.example));
+        glBox.appendChild(row);
+      });
+    }
+  }
+  function loadLearned(){
+    return jget('/api/learned').then(function(d){
+      learnedData = { lexicon: d.lexicon || [], guidelines: d.guidelines || [] };
+      renderLearnedList();
+    }).catch(function(){});
+  }
+  function openTeachModal(prefillWrong){
+    $('teachWrong').value = prefillWrong || '';
+    $('teachRight').value = '';
+    $('teachReason').value = '';
+    $('teachTitle').value = '';
+    $('teachInstruction').value = '';
+    $('teachExample').value = prefillWrong || '';
+    $('teachKind').value = (prefillWrong && prefillWrong.length > 20) ? 'guideline' : 'lexicon';
+    syncTeachKind();
+    $('teachModal').classList.remove('hidden');
+  }
+  function syncTeachKind(){
+    var isGl = $('teachKind').value === 'guideline';
+    $('teachLexFields').classList.toggle('hidden', isGl);
+    $('teachGlFields').classList.toggle('hidden', !isGl);
+  }
+  $('teachKind').addEventListener('change', syncTeachKind);
+  $('openTeachFromWbBtn').addEventListener('click', function(){
+    var sel = '';
+    try { sel = String(window.getSelection() || '').trim(); } catch(_){}
+    openTeachModal(sel);
+  });
+  $('openTeachFromTabBtn').addEventListener('click', function(){ openTeachModal(''); });
+  $('closeTeachBtn').addEventListener('click', function(){ $('teachModal').classList.add('hidden'); });
+  $('cancelTeachBtn').addEventListener('click', function(){ $('teachModal').classList.add('hidden'); });
+  $('saveTeachBtn').addEventListener('click', function(){
+    var kind = $('teachKind').value;
+    var payload = kind === 'lexicon'
+      ? { kind: 'lexicon', wrong: $('teachWrong').value.trim(), right: $('teachRight').value.trim(), reason: $('teachReason').value.trim(), severity: 'MAJOR' }
+      : { kind: 'guideline', title: $('teachTitle').value.trim(), instruction: $('teachInstruction').value.trim(), example: $('teachExample').value.trim() };
+    jpost('/api/learned/add', payload).then(function(res){
+      learnedData = res.store;
+      renderLearnedList();
+      $('teachModal').classList.add('hidden');
+      toast('已加入自进化库！后续所有新书稿将自动检查该问题');
+    }).catch(function(e){ toast('保存失败：'+e.message); });
+  });
+
+  // 上传定稿反学漏检（diff-mine）
+  var minedPairs = [];
+  $('mineFileInput').addEventListener('change', function(){
+    var f = $('mineFileInput').files && $('mineFileInput').files[0];
+    if(!f) return;
+    $('mineStatusText').textContent = '正在与当前原稿比对挖掘手工改动：' + f.name + '…';
+    b64(f).then(function(data){
+      return jpost('/api/learned/mine-diff', { fileName: f.name, contentBase64: data });
+    }).then(function(res){
+      minedPairs = res.pairs || [];
+      $('mineStatusText').textContent = minedPairs.length ? '共挖出 ' + minedPairs.length + ' 组手工改动候选（勾选后批量入库）' : '未发现 1–4 字级别的替换差异。';
+      var list = $('minePairsList'); clear(list);
+      minedPairs.forEach(function(p, idx){
+        var row = el('label','chk');
+        var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.midx = String(idx);
+        row.appendChild(cb);
+        row.appendChild(el('span','diff-del', p.wrong));
+        row.appendChild(document.createTextNode(' → '));
+        row.appendChild(el('span','diff-ins', p.right));
+        row.appendChild(el('span','m-muted','（出现 '+p.count+' 次）'));
+        list.appendChild(row);
+      });
+      $('importMinedBtn').classList.toggle('hidden', !minedPairs.length);
+    }).catch(function(e){
+      $('mineStatusText').textContent = '挖掘失败：' + e.message;
+      toast('挖掘失败：' + e.message);
+    });
+  });
+  $('importMinedBtn').addEventListener('click', function(){
+    var checks = $('minePairsList').querySelectorAll('input[type="checkbox"]:checked');
+    var todo = [];
+    checks.forEach(function(cb){ var p = minedPairs[Number(cb.dataset.midx)]; if(p) todo.push(p); });
+    if(!todo.length){ toast('请至少勾选一条'); return; }
+    Promise.all(todo.map(function(p){
+      return jpost('/api/learned/add', { kind: 'lexicon', wrong: p.wrong, right: p.right, reason: '定稿反学自动挖掘（原稿→定稿出现 '+p.count+' 次）' });
+    })).then(function(){
+      toast('已批量入库 ' + todo.length + ' 条词对规则！');
+      $('importMinedBtn').classList.add('hidden');
+      clear($('minePairsList'));
+      return loadLearned();
+    }).catch(function(e){ toast('入库失败：'+e.message); });
+  });
+
   loadWorkbench(true).then(function(d){
+    loadLearned();
     setTab(d && d.loaded ? 'workbench' : 'home');
   });
 })();`
@@ -1125,6 +1264,7 @@ export function renderPrototypeHtml(): string {
           <button data-tab="home" class="btn">上传书稿</button>
           <button data-tab="workbench" class="btn" disabled>审校结果</button>
           <button data-tab="export" class="btn" disabled>导出与返稿</button>
+          <button data-tab="evolve" class="btn">自进化库</button>
         </nav>
         <button id="undoBtn" class="btn" disabled title="撤销上一步操作">↩ 撤销 (<span id="actionCount">0</span>)</button>
         <button id="hdrCollapseBtn" class="btn btn-sm hdr-collapse-btn" title="收起顶栏，把屏幕让给原稿/结果">▴ 收起顶栏</button>
@@ -1262,6 +1402,7 @@ export function renderPrototypeHtml(): string {
             <span class="mark-fixed">已修改</span>
             <span class="mark-skipped">已跳过</span>
           </div>
+          <button id="openTeachFromWbBtn" class="btn btn-outline-accent btn-sm" title="划选左侧漏检文字后点击，教给系统供后续书稿自动检出">+ 补充漏检并教给系统</button>
         </div>
         <div id="manuscriptTextView" class="ms-scroll"></div>
       </main>
@@ -1307,6 +1448,72 @@ export function renderPrototypeHtml(): string {
       <pre id="actionsJsonlView" class="jsonl-pre"></pre>
     </div>
   </section>
+  <!-- TAB 4: 自进化经验库 -->
+  <section id="tab-evolve" class="wb-grid hidden">
+    <div class="col-7 panel home-stack">
+      <div class="subbox-head">
+        <div>
+          <span class="pane-title">编辑部自进化经验库</span>
+          <span id="evolveCounts" class="m-muted" style="margin-left:8px;font-size:12px"></span>
+        </div>
+        <button id="openTeachFromTabBtn" class="btn btn-primary btn-sm">+ 手动教给系统新规则</button>
+      </div>
+      <div class="m-muted" style="font-size:12px">系统漏检的问题经你确认入库后，会自动持久保存在本机 <code>state/learned/</code>，此后所有新书稿都会自动检查同类问题。</div>
+      <div class="subbox">
+        <span class="subbox-title">一、词对替换规则（100% 离线精准抓错，零漏检）</span>
+        <div id="learnedLexiconList" class="home-stack"></div>
+      </div>
+      <div class="subbox">
+        <span class="subbox-title">二、语义 / 体例审查经验（自动注入后续所有新稿的大模型审查）</span>
+        <div id="learnedGuidelineList" class="home-stack"></div>
+      </div>
+    </div>
+    <div class="col-5 panel home-stack">
+      <span class="pane-title">上传最终定稿 · 自动反学漏检</span>
+      <div class="m-muted" style="font-size:12px">如果你在 Word / 文本中手工修改了一批系统没查出的错误，把修改后的定稿传到这里，系统会自动对比原稿与定稿，挖出你手工改过的词对，勾选即可批量入库。</div>
+      <div class="spec-drop">
+        <div class="subbox-title">选择你手工改完的定稿文件（.docx / .md / .txt）</div>
+        <label class="btn btn-primary btn-sm">
+          上传定稿并挖掘漏检
+          <input id="mineFileInput" type="file" accept=".docx,.md,.txt" class="hidden">
+        </label>
+        <div id="mineStatusText" class="m-muted" style="font-size:12px">需先在工作台载入对应的原稿审校记录</div>
+      </div>
+      <div id="minePairsList" class="home-stack" style="font-size:12px"></div>
+      <button id="importMinedBtn" class="btn btn-primary hidden">将勾选项批量入库（后续新稿自动检出）</button>
+    </div>
+  </section>
+</div>
+
+<!-- 补充漏检并教给系统弹窗 -->
+<div id="teachModal" class="modal-bg hidden">
+  <div class="modal-card">
+    <div class="subbox-head">
+      <span class="pane-title">补充漏检并教给系统</span>
+      <button id="closeTeachBtn" class="btn btn-sm">✕</button>
+    </div>
+    <label class="sel-label">
+      <span>规则类型</span>
+      <select id="teachKind" class="sel-input">
+        <option value="lexicon">词对替换规则（精确字词/专名/标点，后续新稿 100% 离线检出）</option>
+        <option value="guideline">语义/体例经验（逻辑/格式/风格规律，自动注入后续大模型审查）</option>
+      </select>
+    </label>
+    <div id="teachLexFields" class="home-stack">
+      <label class="sel-label"><span>错词 / 原文片段</span><input id="teachWrong" class="sel-input" placeholder="如：某易错专名或错别字"></label>
+      <label class="sel-label"><span>正确写法</span><input id="teachRight" class="sel-input" placeholder="如：规范写法"></label>
+      <label class="sel-label"><span>错误原因（可选）</span><input id="teachReason" class="sel-input" placeholder="如：本社统一译名 / 易混词"></label>
+    </div>
+    <div id="teachGlFields" class="home-stack hidden">
+      <label class="sel-label"><span>经验标题</span><input id="teachTitle" class="sel-input" placeholder="如：表格单位与正文口径核对"></label>
+      <label class="sel-label"><span>审查要求说明</span><textarea id="teachInstruction" rows="3" class="prompt-ta" placeholder="描述希望系统在后续书稿中重点发现哪类问题"></textarea></label>
+      <label class="sel-label"><span>典型示例（可选）</span><input id="teachExample" class="sel-input" placeholder="粘贴本次漏检的原句"></label>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--line)">
+      <button id="cancelTeachBtn" class="btn">取消</button>
+      <button id="saveTeachBtn" class="btn btn-primary">保存并全局生效</button>
+    </div>
+  </div>
 </div>
 
 <!-- 全文修改二次确认弹窗 -->

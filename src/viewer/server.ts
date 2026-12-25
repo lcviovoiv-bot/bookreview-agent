@@ -31,6 +31,8 @@ import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
 import { batchGroups, lastUndoTarget, revisedView, uiSnapshot, viewerStats } from './state.ts'
 import { exportFromActions } from '../edit/export-from-actions.ts'
+import { addLearnedRule, deleteLearnedRule, loadLearnedRules } from '../store/learned.ts'
+import { mineConfusionPairs } from '../tools/diff-mine.ts'
 import { zipWrite } from '../util/zip.ts'
 import { renderPrototypeHtml } from './prototype-render.ts'
 import {
@@ -779,6 +781,51 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         sendJson(res, 200, { ok: true, workflow: next, summary: describeWorkflow(next) })
         return
       }
+      case '/api/learned/add': {
+        const kind = body.kind === 'guideline' ? 'guideline' : 'lexicon'
+        const sourceBook = loaded ? state.bm.title : (typeof body.sourceBook === 'string' ? body.sourceBook : undefined)
+        const rule = kind === 'lexicon'
+          ? addLearnedRule({
+            kind: 'lexicon',
+            wrong: String(body.wrong ?? ''),
+            right: String(body.right ?? ''),
+            reason: typeof body.reason === 'string' ? body.reason : undefined,
+            severity: body.severity === 'CRITICAL' || body.severity === 'MINOR' || body.severity === 'MAJOR' ? body.severity : 'MAJOR',
+            sourceBook,
+          })
+          : addLearnedRule({
+            kind: 'guideline',
+            title: String(body.title ?? ''),
+            instruction: String(body.instruction ?? ''),
+            example: typeof body.example === 'string' ? body.example : undefined,
+            sourceBook,
+          })
+        sendJson(res, 200, { ok: true, rule, store: loadLearnedRules() })
+        return
+      }
+      case '/api/learned/delete': {
+        const id = typeof body.id === 'string' ? body.id : ''
+        if (!id) throw bad('BAD_INPUT', '缺少规则 id')
+        const deleted = deleteLearnedRule(id)
+        sendJson(res, 200, { ok: true, deleted, store: loadLearnedRules() })
+        return
+      }
+      case '/api/learned/mine-diff': {
+        requireLoaded()
+        if (typeof body.fileName !== 'string' || typeof body.contentBase64 !== 'string') {
+          throw bad('BAD_INPUT', '请上传定稿文件（fileName / contentBase64）')
+        }
+        const saved = saveUpload(workspaceDir, `final-${body.fileName}`, body.contentBase64)
+        const { parseDocument } = (await import('../doc/index.ts')) as unknown as {
+          parseDocument: (p: string) => Promise<{ blocks: { text?: string }[] }>
+        }
+        const parsed = await parseDocument(saved.filePath)
+        const origText = (state.bm.blocks ?? []).map((b) => String(b.text ?? '')).join('\n')
+        const finalText = (parsed.blocks ?? []).map((b) => String(b.text ?? '')).join('\n')
+        const pairs = mineConfusionPairs(origText, finalText)
+        sendJson(res, 200, { ok: true, pairs, total: pairs.length })
+        return
+      }
       case '/api/format/decision': {
         const fmtId = typeof body.fmtId === 'string' ? body.fmtId : ''
         const requestId = typeof body.requestId === 'string' ? body.requestId : ''
@@ -986,6 +1033,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             send(res, 200, mime, readFileSync(target, 'utf8'))
             return
           }
+          if (path === '/api/learned') {
+            sendJson(res, 200, { ok: true, ...loadLearnedRules() })
+            return
+          }
           if (path === '/api/state') {
             sendJson(res, 200, {
               loaded,
@@ -1003,7 +1054,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         }
         if (method !== 'POST') { send(res, 405, 'application/json; charset=utf-8', errBody('METHOD_NOT_ALLOWED')); return }
         // 上传体是 base64，放宽到 MAX_UPLOAD_BODY；其余端点仍是 1 MB
-        const body = await parseBody(req, path === '/api/upload' ? MAX_UPLOAD_BODY : MAX_BODY)
+        const body = await parseBody(req, path === '/api/upload' || path === '/api/learned/mine-diff' ? MAX_UPLOAD_BODY : MAX_BODY)
         await handlePost(path, body, res)
       } catch (e) {
         if (e instanceof BrError) {

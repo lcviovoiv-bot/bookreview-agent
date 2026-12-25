@@ -96,6 +96,7 @@ import { assessQuality, parseDocument } from '../doc/index.ts'
 import type { QualityReport } from '../doc/index.ts'
 import { LlmClient, detectSource, isAuthError } from '../llm/index.ts'
 import { runMechanical } from '../mechanical/index.ts'
+import { formatLearnedGuidelinesPrompt, loadLearnedRules } from '../store/learned.ts'
 import { checkKb } from '../mechanical/kb/index.ts'
 import type { KbResult } from '../mechanical/kb/index.ts'
 import type { MechFinding } from '../mechanical/types.ts'
@@ -600,6 +601,11 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       userPromptBlock = `## 编辑重点与额外要求\n${resolvedUserPrompt}`
     }
   }
+  // ---- 自进化语义/体例经验（state/learned/）：跨书稿自动注入 S4/S6 提示词 ----
+  try {
+    const learnedGl = formatLearnedGuidelinesPrompt(loadLearnedRules().guidelines)
+    if (learnedGl) userPromptBlock = userPromptBlock ? `${userPromptBlock}\n\n${learnedGl}` : learnedGl
+  } catch { /* 自进化目录读取失败不阻断审校 */ }
 
   // ---- S3 机械层（0 次调用） ----
   let mech = runMechanical(bm)

@@ -38,6 +38,7 @@ import { runRefsAudit } from './checkers/refs.ts'
 import type { RefAuditOptions, RefAuditResult } from './checkers/refs.ts'
 import { checkCrossChapter } from './checkers/crosschapter.ts'
 import { runMechanicalCoverage } from './coverage-mech.ts'
+import { loadLearnedRules } from '../store/learned.ts'
 
 /** 机械层检查器 id（checkerId 冻结；与 MechError.checkerId 同表）。 */
 export const MECHANICAL_CHECKER_IDS = ['rules', 'numbering', 'arithmetic', 'duplicate', 'refs', 'crosschapter'] as const
@@ -62,6 +63,8 @@ export interface RunMechanicalOptions extends MechRunOptions {
   rules?: TextRule[]
   /** 检查器注入（缺省用内置实现；测试「单检查器抛错不中断」用） */
   overrides?: MechanicalOverrides
+  /** 自进化经验库目录（缺省读取本机 state/learned/；目录为空时零开销） */
+  learnedStateDir?: string
 }
 
 /** 空引文审计（refs 检查器抛错时的兜底）。 */
@@ -179,6 +182,41 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
   // ---- 1) R-* 文本规则（逐块） ----
   const rules = opts.rules ?? RULES
   findings.push(...safe<MechFinding[]>('rules', () => scanRules(bm, rules, errors), []))
+
+  // ---- 1b) 编辑部自进化词库（跨书稿自动生效，零模型消耗） ----
+  findings.push(...safe<MechFinding[]>('rules', () => {
+    const learned = loadLearnedRules(opts.learnedStateDir).lexicon
+    if (learned.length === 0) return []
+    const hits: MechFinding[] = []
+    const blocks = scannableBlocks(bm)
+    for (const rule of learned) {
+      if (!rule.wrong || !rule.right || rule.wrong === rule.right) continue
+      for (const b of blocks) {
+        let from = 0
+        while (from <= b.text.length - rule.wrong.length) {
+          const idx = b.text.indexOf(rule.wrong, from)
+          if (idx < 0) break
+          hits.push({
+            checkerId: 'rules',
+            ruleId: 'R-LEARNED-LEXICON',
+            blockId: b.blockId,
+            charStart: idx,
+            charEnd: idx + rule.wrong.length,
+            old: rule.wrong,
+            newText: rule.right,
+            message: `【自进化词库】${rule.reason}`,
+            category: 'typo',
+            severity: rule.severity ?? 'MAJOR',
+            triage: 'error',
+            confidence: 'certain',
+            basisRef: rule.id,
+          })
+          from = idx + rule.wrong.length
+        }
+      }
+    }
+    return hits
+  }, []))
 
   // ---- 2) numbering：C-NUMBERING + C-CROSSREF ----
   const numberingFn = opts.overrides?.numbering ?? checkNumberingAll
