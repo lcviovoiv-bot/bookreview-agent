@@ -274,7 +274,7 @@ export async function runRecheck(input: RecheckInput): Promise<RecheckResult> {
     if (authAborted) {
       reviewedChapters = 0
     } else if (unfinWins.length > 0) {
-      const incompleteCh = new Set(unfinWins.map((w) => String(w).split('.')[0]))
+      const incompleteCh = new Set(unfinWins.map((w) => String(w).replace(/-w\d+$/, '')))
       reviewedChapters = plan.reviewChapterIds.filter((ch) => !incompleteCh.has(ch)).length
     } else {
       reviewedChapters = plan.reviewChapterIds.length

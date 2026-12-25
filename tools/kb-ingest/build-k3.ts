@@ -59,10 +59,10 @@ function mapSxxStatus(sxx: number | null | undefined): string {
   return '其他/决定'
 }
 
-function normalizeIsoDate(raw: string | undefined | null): string {
-  if (!raw) return '1949-10-01'
+function normalizeIsoDate(raw: string | undefined | null): string | null {
+  if (!raw) return null
   const m = /(\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(raw.trim())
-  if (!m) return '1949-10-01'
+  if (!m) return null
   return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`
 }
 
@@ -110,7 +110,7 @@ export async function buildK3Entries(): Promise<{
     const effectiveFrom = normalizeIsoDate(row.sxrq || row.gbrq)
     const office = (row.zdjgName ?? '').trim()
     const lawType = (row.flxz ?? '').trim()
-    const docNo = office ? `${office}${row.gbrq ? ` ${row.gbrq}公布` : ''}` : (row.gbrq ?? '')
+    const docNo = office ? `${office}${row.gbrq ? ` ${row.gbrq}公布` : ''}` : ''
 
     idx++
     out.push(
@@ -141,9 +141,14 @@ export async function buildK3Entries(): Promise<{
     if (seenKeys.has(dedupeKey)) continue
     seenKeys.add(dedupeKey)
 
-    const status = item.status === '已废止' ? '已废止' : '现行有效'
+    const status = item.status === '已废止'
+      ? '已废止'
+      : item.status === '现行有效'
+        ? '现行有效'
+        : '未标注/待核'
     if (status === '现行有效') stats.active++
-    else stats.repealed++
+    else if (status === '已废止') stats.repealed++
+    else stats.other++
 
     const effectiveFrom = normalizeIsoDate(item.effective_date || item.date)
     const docNo = (item.doc_no ?? extractedDocNo).trim()
@@ -169,17 +174,23 @@ export async function buildK3Entries(): Promise<{
   for (const item of govBmItems) {
     const title = item.title.trim()
     if (!title) continue
-    const dedupeKey = item.id ? `govbm:${item.id}` : `${title}::${item.pcode}`
+    const docNo = item.pcode || ''
+    const dedupeKey = `${title}::${docNo || item.pubtimeStr || item.id}`
     if (seenKeys.has(dedupeKey)) continue
     seenKeys.add(dedupeKey)
 
-    const isRepealed = /废止|失效/.test(item.shixiao)
-    const status = isRepealed ? '已废止' : '现行有效'
+    // P0-9：上游 shixiao 为空时绝不冒充「现行有效」；标题含废止决定明确标「已废止/废止决定」，其余空状态标「未标注/待核」
+    const isRepealed = /废止|失效/.test(item.shixiao) || /关于废止|予以废止|宣布失效/.test(title)
+    const status = isRepealed
+      ? '已废止'
+      : /有效/.test(item.shixiao)
+        ? '现行有效'
+        : '未标注/待核'
     if (status === '现行有效') stats.active++
-    else stats.repealed++
+    else if (status === '已废止') stats.repealed++
+    else stats.other++
 
     const effectiveFrom = normalizeIsoDate(item.pubtimeStr)
-    const docNo = item.pcode || ''
     idx++
     out.push(
       makeEntry('M-K3', 'law', idx, title, docNo || undefined, {

@@ -113,6 +113,12 @@ export function isResponseFormatError(text: string): boolean {
   return false
 }
 
+export function isReasoningEffortError(text: string): boolean {
+  const t = (text ?? '').toLowerCase()
+  if (t === '') return false
+  return /reasoning[_\s-]?effort/.test(t)
+}
+
 /** 顶层须为对象或数组（JSON 容器），拒绝纯文本误抽出来的标量。 */
 function isJsonContainer(v: unknown): v is Record<string, unknown> | unknown[] {
   return typeof v === 'object' && v !== null
@@ -243,6 +249,7 @@ export class LlmClient {
   readonly stats: LlmStats = { calls: 0, retries: 0, reruns: 0, failed: 0 }
   /** 端点是否接受 response_format（json 模式）；收到一次 400 后置 false（本 client 粘性记忆）。 */
   jsonModeSupported = true
+  reasoningEffortSupported = true
   /**
    * 端点是否已判定凭证失效（收到过一次 401 / 403）。粘性记忆：置 true 后**后续请求直接抛 LLM_AUTH，不再发 HTTP**
    * —— 一轮 review 有上百次调用，凭证失效后继续发只会把调用账耗完并逐窗降级。
@@ -282,7 +289,7 @@ export class LlmClient {
     const first = messages[0]
     if (!first || first.role !== 'system') return null
     const second = messages[1]
-    const hasShared = !!second && second.role === 'user' && second.content !== ''
+    const hasShared = messages.length >= 3 && !!second && second.role === 'user' && second.content !== ''
     const prefix = hasShared ? `${first.content}\n${second!.content}` : first.content
     return { prefix, hasShared }
   }
@@ -396,7 +403,7 @@ export class LlmClient {
     const body: Record<string, unknown> = { model: opts.model ?? this.model, messages, stream: false }
     if (typeof opts.temperature === 'number') body.temperature = opts.temperature
     if (typeof opts.maxTokens === 'number') body.max_tokens = opts.maxTokens
-    if (typeof opts.effort === 'string' && opts.effort !== '') body.reasoning_effort = opts.effort
+    if (typeof opts.effort === 'string' && opts.effort !== '' && this.reasoningEffortSupported) body.reasoning_effort = opts.effort
     if (opts.json && this.jsonModeSupported) body.response_format = { type: 'json_object' }
     let attempt = 0
     let calls = 0
@@ -441,6 +448,14 @@ export class LlmClient {
         this.jsonModeSupported = false
         this.stats.retries++
         logger.warn(`LLM 端点拒绝 response_format（HTTP 400），已降级为普通 JSON 文本模式重试：${reply.text.slice(0, 160)}`)
+        continue
+      }
+      // P0-5：400 + 带了 reasoning_effort + 报错提及 reasoning_effort → 去 reasoning_effort 重试一次，并记住端点不支持
+      if (reply.status === 400 && body.reasoning_effort !== undefined && isReasoningEffortError(reply.text)) {
+        delete body.reasoning_effort
+        this.reasoningEffortSupported = false
+        this.stats.retries++
+        logger.warn(`LLM 端点拒绝 reasoning_effort（HTTP 400），已自动降级去掉该参数重试：${reply.text.slice(0, 160)}`)
         continue
       }
       if (isRetryableStatus(reply.status) && attempt < this.maxRetries) {

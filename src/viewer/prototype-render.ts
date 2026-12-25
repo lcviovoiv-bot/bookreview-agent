@@ -64,6 +64,8 @@ body.hdr-collapsed .hdr-collapsed-bar .brand-title{font-size:var(--wb-fs-md)}
 .btn:focus-visible{outline:2px solid var(--wb-primary);outline-offset:2px}
 .btn-primary{background:var(--wb-primary);border-color:var(--wb-primary);color:var(--wb-on-primary);font-weight:600}
 .btn-primary:hover:not(:disabled){background:var(--wb-primary-hover);border-color:var(--wb-primary-hover)}
+.btn-outline-accent{border-color:var(--wb-primary);color:var(--wb-primary);background:var(--wb-surface)}
+.btn-outline-accent:hover:not(:disabled){background:var(--wb-primary-soft)}
 .btn-quiet{border-color:transparent;background:transparent;color:var(--wb-ink-2)}
 .btn-quiet:hover:not(:disabled){background:var(--wb-surface-2);border-color:var(--wb-rule)}
 .btn-sm{padding:5px 10px;font-size:var(--wb-fs-xs);min-height:28px}
@@ -717,15 +719,18 @@ const PROTO_SCRIPT = `(function(){
         sec.appendChild(el('h3','ch-h', (chObj && chObj.title) || chId));
         (blocksByCh[chId] || []).forEach(function(blk){
           var p = el('p','ms-p');
-          // 块文本：有改后文本（已采纳条目应用过）就用改后文本；否则用原块文本。
-          var text = (Object.prototype.hasOwnProperty.call(rvText, blk.blockId) ? String(rvText[blk.blockId]) : '') || String(blk.text || '');
-          var hits = (byBlock[blk.blockId] || []).slice().sort(function(a,b){ return a.start - b.start; });
-          var cur = 0;
-          hits.forEach(function(h){
-            // 已修改的条目：锚点用 revisedView 里「改后文本中的位置」（不再是原偏移）
+          // 块文本：有改后文本（已采纳条目应用过，含整块删除置空）就用改后文本；否则用原块文本。
+          var text = Object.prototype.hasOwnProperty.call(rvText, blk.blockId) ? String(rvText[blk.blockId]) : String(blk.text || '');
+          var hits = (byBlock[blk.blockId] || []).map(function(h){
             var a = rvAnchors[h.c.commentId];
             var hs = (a && a.blockId === blk.blockId) ? a.start : h.start;
             var he = (a && a.blockId === blk.blockId) ? a.end : h.end;
+            return { c: h.c, hs: hs, he: he };
+          }).sort(function(x, y){ return x.hs - y.hs || x.he - y.he; });
+          var cur = 0;
+          hits.forEach(function(h){
+            var hs = h.hs;
+            var he = h.he;
             var s = Math.max(cur, Math.min(text.length, hs));
             var e = Math.max(s, Math.min(text.length, he));
             if(e <= s){
@@ -989,31 +994,48 @@ const PROTO_SCRIPT = `(function(){
         enableCompliance: $('optCompliance').checked
       });
     }).then(function(){
+      if(window._brPollTimer){ clearInterval(window._brPollTimer); window._brPollTimer = null; }
+      var pollErrs = 0;
       var timer = setInterval(function(){
         jpost('/api/review/status', {}).then(function(st){
+          pollErrs = 0;
           var job = st.job;
           if(!job) return;
-          var pct = job.total > 0 ? Math.min(99, Math.round((job.completed / job.total) * 100)) : 15;
+          var doneCnt = typeof job.done === 'number' ? job.done : 0;
+          var pct = job.total > 0 ? Math.min(99, Math.round((doneCnt / job.total) * 100)) : 15;
           $('progressStageText').textContent = job.phase || '正在审校…';
           $('progressPct').textContent = pct + '%';
           $('progressBar').style.width = pct + '%';
           if(job.status === 'done'){
-            clearInterval(timer);
+            clearInterval(timer); window._brPollTimer = null;
             $('progressPct').textContent = '100%';
             $('progressBar').style.width = '100%';
             loadWorkbench(true).then(function(){
               setTab('workbench');
               toast('全书审校完成！');
               $('startReviewBtn').disabled = false;
+            }).catch(function(e){
+              $('progressStageText').textContent = '载入结果失败：' + e.message;
+              toast('载入结果失败：' + e.message);
+              $('startReviewBtn').disabled = false;
             });
           } else if(job.status === 'error'){
-            clearInterval(timer);
+            clearInterval(timer); window._brPollTimer = null;
             $('progressStageText').textContent = '审校失败：' + (job.error || '未知错误');
             toast('审校失败：' + (job.error || '未知错误'));
             $('startReviewBtn').disabled = false;
           }
-        }).catch(function(){});
+        }).catch(function(e){
+          pollErrs++;
+          if(pollErrs >= 5){
+            clearInterval(timer); window._brPollTimer = null;
+            $('progressStageText').textContent = '轮询连接中断：' + (e && e.message ? e.message : '网络错误');
+            toast('审校进度轮询中断，请刷新页面查看');
+            $('startReviewBtn').disabled = false;
+          }
+        });
       }, 1500);
+      window._brPollTimer = timer;
     }).catch(function(e){
       toast('启动失败：' + e.message);
       $('startReviewBtn').disabled = false;
@@ -1029,7 +1051,7 @@ const PROTO_SCRIPT = `(function(){
     var ids = S.pendingBatch.ids;
     var doneCid = S.pendingBatch.c && S.pendingBatch.c.commentId ? S.pendingBatch.c.commentId : (ids && ids[0]);
     closeModal();
-    jpost('/api/batch_adopt', { commentIds: ids }).then(function(r){
+    jpost('/api/batch_adopt', { commentIds: ids, batchId: 'batch-' + Date.now() }).then(function(r){
       toast('已全文批量修改 ' + ids.length + ' 处');
       if(r && r.effective) applyServerPatch(r);
       return loadWorkbench(false).then(function(){ try { advanceAfterAction(doneCid); } catch(e){} });
@@ -1509,7 +1531,7 @@ export function renderPrototypeHtml(): string {
       <label class="sel-label"><span>审查要求说明</span><textarea id="teachInstruction" rows="3" class="prompt-ta" placeholder="描述希望系统在后续书稿中重点发现哪类问题"></textarea></label>
       <label class="sel-label"><span>典型示例（可选）</span><input id="teachExample" class="sel-input" placeholder="粘贴本次漏检的原句"></label>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--line)">
+    <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--wb-rule)">
       <button id="cancelTeachBtn" class="btn">取消</button>
       <button id="saveTeachBtn" class="btn btn-primary">保存并全局生效</button>
     </div>
@@ -1524,7 +1546,7 @@ export function renderPrototypeHtml(): string {
       <button id="closeApplyAllBtn" class="btn btn-sm">✕</button>
     </div>
     <div id="applyAllDesc"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--line)">
+    <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--wb-rule)">
       <button id="cancelApplyAllBtn" class="btn">取消</button>
       <button id="confirmApplyAllBtn" class="btn btn-primary">确认全文应用</button>
     </div>

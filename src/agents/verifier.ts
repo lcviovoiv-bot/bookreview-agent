@@ -234,7 +234,8 @@ export function candidateFromRaw(bm: BookMap, raw: unknown, o: RawToCandidateOpt
   // 才写入 secondAnchor；ruleId 为稳定规则 id。二者都不是 evidence 自由文本。
   const basis: Record<string, unknown> = {}
   const rid = strOf(r.ruleId).trim()
-  if (rid.length > 0) basis.ruleId = rid
+  // P1-5：只接受标准规则号格式（R-*/C-*/KB-*/F-*），防止模型自由文本幻觉冒充程序可复现 ruleId
+  if (/^(?:R|C|KB|F)-[A-Z0-9-]+$/.test(rid)) basis.ruleId = rid
   const secondQuote = strOf(r.secondQuote).trim()
   if (secondQuote.length > 0) {
     // anchorQuote 只搜显式给定的 blockId / searchBlockIds；第二锚点在别章，故传全书块 id

@@ -114,10 +114,11 @@ export function addLearnedRule(input: AddLearnedInput, stateDir = DEFAULT_LEARNE
     const wrong = String(input.wrong ?? '').trim()
     const right = String(input.right ?? '').trim()
     if (!wrong) throw new BrError('LEARN_INVALID', '错词/原文片段不能为空')
+    if (wrong.length < 2) throw new BrError('LEARN_INVALID', '为防单字误伤全文，词对规则的错词至少需 2 个字符')
     if (wrong.length > 80) throw new BrError('LEARN_INVALID', '词对规则的错词长度不得超过 80 字（长段逻辑问题请选「语义/体例经验」）')
     if (!right) throw new BrError('LEARN_INVALID', '正确写法不能为空')
     if (wrong === right) throw new BrError('LEARN_POISON', '错词与正确写法完全相同，拒绝入库（防毒样本）')
-    const sev: Severity = input.severity === 'CRITICAL' || input.severity === 'MINOR' || input.severity === 'MAJOR' ? input.severity : 'MAJOR'
+    const sev: Severity = input.severity === 'MINOR' ? 'MINOR' : 'MAJOR'
     const reason = String(input.reason ?? '').trim() || `编辑部自进化词库：建议将「${wrong}」改为「${right}」`
     const id = makeId('lx', `${wrong}=>${right}`)
     const rule: LearnedLexiconRule = {

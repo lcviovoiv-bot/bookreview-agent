@@ -239,6 +239,13 @@ if (argv.has('--prod')) {
         return { status: 'FAIL', detail: `读 spec/waivers.json 失败：${e instanceof Error ? e.message : String(e)}${hint}` }
       }
       const r = checkProdProfileWithWaivers(candidates, ledger, basename(pk.dir))
+      const presentIds = new Set(candidates.map((c) => c.manifest.packId))
+      const requiredProdPacks = ['M-K1', 'M-K2', 'M-K2N', 'M-K3', 'M-K4']
+      const missingPacks = requiredProdPacks.filter((id) => !presentIds.has(id as PackManifest['packId']))
+      if (missingPacks.length > 0) {
+        r.blockers.push(`缺少必备知识包：${missingPacks.join('、')}`)
+        r.ok = false
+      }
       if (!r.ok) {
         const waivedNote = r.waived.length > 0
           ? `（已按豁免放过：${r.waived.map((w) => `${w.packId}←${w.waiverId}`).join('、')}）`

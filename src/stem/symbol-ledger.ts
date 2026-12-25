@@ -241,17 +241,17 @@ function quoteSelector(text: string, start: number, end: number): { exact: strin
   return { exact: text.slice(start, end), prefix: text.slice(Math.max(0, start - 12), start), suffix: text.slice(end, Math.min(text.length, end + 12)) }
 }
 
-function locationWithQuote(loc: FormulaLocation, latex: string): { blockId: string; chapterId: string; charStart: number; charEnd: number; quoteSelector: { exact: string; prefix: string; suffix: string } } {
+function locationWithQuote(loc: FormulaLocation): { blockId: string; chapterId: string; charStart: number; charEnd: number; quoteSelector: { exact: string; prefix: string; suffix: string } } {
+  const text = typeof loc.quote === 'string' ? loc.quote : ''
   const charStart = loc.charStart ?? 0
-  const charEnd = loc.charEnd ?? Math.max(charStart + (loc.quote?.length ?? latex.length), charStart)
-  const text = loc.quote ?? latex
+  const charEnd = loc.charEnd ?? text.length
   const s = Math.max(0, Math.min(charStart, text.length))
   const e = Math.max(s, Math.min(charEnd, text.length))
   return { blockId: loc.blockId, chapterId: loc.chapterId, charStart: s, charEnd: e, quoteSelector: quoteSelector(text, s, e) }
 }
 
 function toIssueComment(issue: SymbolFormulaIssue, index: number): ReviewComment {
-  const loc = locationWithQuote(issue.location, issue.detail)
+  const loc = locationWithQuote(issue.location)
   const tag = issue.kind === 'undefined_symbol' ? '符号未定义（公式）'
     : issue.kind === 'cross_chapter_inconsistent' ? '跨章符号不一致（公式）'
       : '公式 OCR 低置信（仅待核）'
@@ -269,7 +269,7 @@ function toIssueComment(issue: SymbolFormulaIssue, index: number): ReviewComment
     category: issue.kind,
     confidence: 'certain',
     summary,
-    bodyMarkdown: `${summary}。\\n\\n> ${issue.detail}\\n\\n（仅作候选，未改写原公式；请编辑核对符号表/OCR 原始图。）`,
+    bodyMarkdown: `${summary}。\n\n> ${issue.detail}\n\n（仅作候选，未改写原公式；请编辑核对符号表/OCR 原始图。）`,
     location: { book: { ...loc } },
     evidence: [{ claim: summary, support: issue.detail }],
     basis: { ledgerRef: issue.formulaId },

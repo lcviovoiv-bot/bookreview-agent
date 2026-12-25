@@ -39,7 +39,7 @@ export function ensureKey(keysDir: string, keyId = PROD_KEY_ID): KeyBundle {
   writeFileSync(
     file,
     JSON.stringify({ keyId: kp.keyId, publicKeyPem: kp.publicKeyPem, privateKeyPem: kp.privateKeyPem }, null, 2) + '\n',
-    'utf8',
+    { encoding: 'utf8', mode: 0o600 },
   )
   return { keyId: kp.keyId, privateKeyPem: kp.privateKeyPem, publicKeyPem: kp.publicKeyPem }
 }

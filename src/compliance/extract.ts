@@ -71,9 +71,10 @@ export function extractFrontMatter(bm: ComplianceBookMapLike): Record<string, st
   const titleHit = /书名[\s:：]*([^\n，。；]{2,60})/.exec(hay)
   const title = (titleHit?.[1] ?? '').trim() || (typeof bm.title === 'string' ? bm.title.trim() : '')
   if (title) out['书名'] = title
-  // 作者：版权页「作者：」字段或「XXX 著」。
-  const authorHit = /(?:作者[\s:：]*([^\n，。；]{2,40})|([\u4e00-\u9fa5]{2,8})\s*著)/.exec(hay)
-  const author = (authorHit?.[1] ?? authorHit?.[2] ?? '').trim()
+  // 作者：版权页「作者：」字段或独立署名的「XXX 著」（排除「显著/专著/名著/论著/原著/编著/译著/昭著/土著」误匹配）
+  const authorHit = /(?:作者[\s:：]*([^\n，。；]{2,40})|(?:^|\n|\s)([\u4e00-\u9fa5]{2,5})\s+著(?:\s|$|[，。；]))/.exec(hay)
+  const rawAuthor = (authorHit?.[1] ?? authorHit?.[2] ?? '').trim()
+  const author = rawAuthor && !/(?:显著|专著|名著|论著|原著|昭著|土著)$/.test(rawAuthor) ? rawAuthor : ''
   if (author) out['作者'] = author
   return out
 }

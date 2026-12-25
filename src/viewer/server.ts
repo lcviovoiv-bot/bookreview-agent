@@ -727,7 +727,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         }
         let oldBm: unknown = body.oldBookmap && typeof body.oldBookmap === 'object' ? body.oldBookmap : state.bm
         let newBm: unknown = state.bm
-        let resolvedDocPath = typeof body.docPath === 'string' && body.docPath.trim() ? body.docPath.trim() : state.bm.sourcePath
+        // P1-1 安全修复：不信任客户端传入的任意 body.docPath，仅从当前书稿或 workspaceDir/uploads 取路径
+        let resolvedDocPath = state.bm.sourcePath
         if (typeof body.fileName === 'string' && body.fileName.trim()) {
           const safeName = basename(body.fileName.trim())
           const upPath = join(workspaceDir, 'uploads', safeName)
@@ -896,13 +897,25 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             const isDocx = /\.docx$/i.test(srcPath) && existsSync(srcPath)
             const safeTitle = (state.bm.title || 'revised-manuscript').replace(/[^\u4e00-\u9fffA-Za-z0-9._-]+/g, '_')
 
-            // 计算修改后全文块（把所有已采纳/已确认/手改条目按偏移倒序应用）
+            // 计算修改后全文块（统一按 location.book 偏移倒序应用已采纳/已确认条目及手工 edit 动作，避免 location.work 漂移）
             const computeRevisedBlocks = (): { isHeading: boolean; text: string }[] => {
               const editsByBlock = new Map<string, { start: number; end: number; text: string }[]>()
+              const cancelledIds = new Set<string>()
+              for (const a of state.actions ?? []) {
+                if (a.action === 'undo' && typeof a.targetActionId === 'string') cancelledIds.add(a.targetActionId)
+              }
+              const manualByBlock = new Map<string, string>()
+              for (const a of state.actions ?? []) {
+                const ar = a as unknown as { action?: string; actionId?: string; blockId?: unknown; after?: unknown }
+                if (ar.action === 'edit' && typeof ar.actionId === 'string' && !cancelledIds.has(ar.actionId) && typeof ar.blockId === 'string' && typeof ar.after === 'string') {
+                  manualByBlock.set(ar.blockId, ar.after)
+                }
+              }
               for (const c of state.effective.comments ?? []) {
-                const adopted = c.editorState === 'adopted' || c.editorState === 'edited' || c.confirmState === 'confirmed'
+                if (c.editorState === 'dismissed') continue
+                const adopted = c.editorState === 'adopted' || c.confirmState === 'confirmed'
                 if (!adopted || !c.suggestedEdit) continue
-                const loc = c.location?.work ?? c.location?.book
+                const loc = c.location?.book
                 if (!loc || typeof loc.blockId !== 'string') continue
                 const arr = editsByBlock.get(loc.blockId) ?? []
                 arr.push({ start: loc.charStart, end: loc.charEnd, text: c.suggestedEdit.kind === 'delete' ? '' : c.suggestedEdit.text })
@@ -910,6 +923,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               }
               const out: { isHeading: boolean; text: string }[] = []
               for (const blk of state.bm.blocks ?? []) {
+                if (manualByBlock.has(blk.blockId)) {
+                  out.push({ isHeading: blk.type === 'heading', text: manualByBlock.get(blk.blockId)! })
+                  continue
+                }
                 let txt = String(blk.text ?? '')
                 const edits = (editsByBlock.get(blk.blockId) ?? []).sort((a, b) => b.start - a.start)
                 let lastStart = txt.length + 1
@@ -934,19 +951,21 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
                   mode: 'tracked',
                 })
                 const outPath = exp.outputFiles.find((f) => /\.docx$/i.test(f))
-                if (outPath && existsSync(outPath)) {
-                  const buf = readFileSync(outPath)
-                  res.writeHead(200, {
-                    'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(outPath))}`,
-                    'cache-control': 'no-store',
-                  })
-                  res.end(buf)
+                if (!outPath || !existsSync(outPath)) {
+                  send(res, 500, 'application/json; charset=utf-8', errBody('EXPORT_FAILED', `未能生成修订版 .docx：${(exp.problems ?? []).join('；') || '未知错误'}`))
                   return
                 }
+                const buf = readFileSync(outPath)
+                res.writeHead(200, {
+                  'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                  'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(outPath))}`,
+                  'cache-control': 'no-store',
+                })
+                res.end(buf)
+                return
               }
-              // 非 .docx 原稿（.md/.txt/.pdf/.tex）：零依赖生成标准 Word .docx（Microsoft Word / WPS 直接打开）
-              const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+              // 非 .docx 原稿（.md/.txt/.pdf/.tex）：零依赖生成标准 Word .docx（过滤非法 XML 1.0 控制字符）
+              const xmlEsc = (s: string) => s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
               const revised = computeRevisedBlocks()
               const paras = revised.map((b) =>
                 b.isHeading
@@ -1026,7 +1045,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               'review.json': 'application/json; charset=utf-8',
             }
             const name = url.searchParams.get('file') ?? ''
-            const mime = allow[name]
+            const mime = Object.hasOwn(allow, name) ? allow[name] : undefined
             if (!mime) { send(res, 400, 'application/json; charset=utf-8', errBody('BAD_FILE', '不支持的下载文件')); return }
             const target = join(paths.root, name)
             if (!loaded || !existsSync(target)) { send(res, 404, 'application/json; charset=utf-8', errBody('NOT_FOUND', `文件尚未生成：${name}`)); return }
@@ -1053,8 +1072,19 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           return
         }
         if (method !== 'POST') { send(res, 405, 'application/json; charset=utf-8', errBody('METHOD_NOT_ALLOWED')); return }
+        // P1-2 CSRF 防护：若浏览器带了 Origin，只放行同 Host 或本机回环源
+        const origin = req.headers.origin
+        if (typeof origin === 'string' && origin.length > 0) {
+          let okOrigin = false
+          try {
+            const oh = new URL(origin).host
+            const reqHost = req.headers.host ?? ''
+            okOrigin = oh === reqHost || /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(oh)
+          } catch { okOrigin = false }
+          if (!okOrigin) { send(res, 403, 'application/json; charset=utf-8', errBody('CSRF_ORIGIN_REJECTED', `拒绝跨源 POST 请求：${origin}`)); return }
+        }
         // 上传体是 base64，放宽到 MAX_UPLOAD_BODY；其余端点仍是 1 MB
-        const body = await parseBody(req, path === '/api/upload' || path === '/api/learned/mine-diff' ? MAX_UPLOAD_BODY : MAX_BODY)
+        const body = await parseBody(req, path === '/api/upload' || path === '/api/spec' || path === '/api/learned/mine-diff' ? MAX_UPLOAD_BODY : MAX_BODY)
         await handlePost(path, body, res)
       } catch (e) {
         if (e instanceof BrError) {

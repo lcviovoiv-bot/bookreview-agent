@@ -1188,7 +1188,8 @@ export function arbitrate(input: FuseInput): FuseOutput {
   // ---- 5) 聚类（blockId + 区间重叠 或 exact 相同 → 同簇；空锚点 risk 各自成簇）
   const clusterable = units.filter(u => u.blockId.length > 0)
   const floating = units.filter(u => u.blockId.length === 0)
-  const clusters: AnchorCluster<Unit>[] = clusterByAnchor(clusterable, (blockId, s, e) => blockMap.get(blockId)?.text.slice(s, e))
+  // P0-4：严格按区间重叠聚类（不按同字面合并同块内不重叠的 2..N 处命中，避免配对引号/多处错字漏改）
+  const clusters: AnchorCluster<Unit>[] = clusterByAnchor(clusterable)
   for (const u of floating) clusters.push({ blockId: '', charStart: 0, charEnd: 0, items: [u] })
 
   // ---- 6) 逐簇裁决
@@ -1239,20 +1240,29 @@ export function arbitrate(input: FuseInput): FuseOutput {
       if (models.length > 0) {
         const md = planModelCluster(models, clAnchor, bm)
         if (md) {
-          bothModelPlan = md
-          // origin both：严重度取两者更高；triage 取确定性档（G0 是 error 就保持 error，否则看模型）；
-          // confidence 取更可靠者（G0 的 certain 优先）；actionPolicy 沿用 G0（确定性结论）；
-          // evidence / relatedCommentIds 合并。
-          plan.origin = 'both'
-          plan.severity = strongerSeverity(plan.severity, md.severity)
-          if (plan.triage !== 'error' && md.triage === 'error') {
-            plan.triage = 'error'
-            plan.confidence = md.confidence
+          // P0-6：窄标点/字词规则（auto）不吞并更高级别的语义 BLOCKER/CRITICAL 候选，保留两者各自出卡
+          const isHighSemantic = (md.severity === 'BLOCKER' || md.severity === 'CRITICAL') && plan.actionPolicy === 'auto'
+          if (isHighSemantic) {
+            const mb = buildComment(md, bm, ctx.taken)
+            if (mb) built.push(mb)
+          } else {
+            bothModelPlan = md
+            plan.origin = 'both'
+            const isPendingConfirm = plan.actionPolicy === 'confirm' && plan.confirmState === 'pending'
+            const nextSev = strongerSeverity(plan.severity, md.severity)
+            // 红线#3 与 DECISION_MATRIX：未确认 B 类与 rule_auto 严禁升超 MAJOR，未确认 B 类严禁进 error
+            plan.severity = (isPendingConfirm || plan.actionPolicy === 'auto') && (nextSev === 'BLOCKER' || nextSev === 'CRITICAL')
+              ? 'MAJOR'
+              : nextSev
+            if (!isPendingConfirm && plan.triage !== 'error' && md.triage === 'error') {
+              plan.triage = 'error'
+              plan.confidence = md.confidence
+            }
+            plan.evidence = uniqByEvidence([...plan.evidence, ...md.evidence])
+            plan.source = md.source
+            plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
+            if (!plan.advice && md.advice) plan.advice = md.advice
           }
-          plan.evidence = uniqByEvidence([...plan.evidence, ...md.evidence])
-          plan.source = md.source
-          plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
-          if (!plan.advice && md.advice) plan.advice = md.advice
         }
       }
       const b = buildComment(plan, bm, ctx.taken)

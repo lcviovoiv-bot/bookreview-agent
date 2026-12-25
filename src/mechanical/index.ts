@@ -206,8 +206,8 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
             newText: rule.right,
             message: `【自进化词库】${rule.reason}`,
             category: 'typo',
-            severity: rule.severity ?? 'MAJOR',
-            triage: 'error',
+            severity: rule.severity === 'MINOR' ? 'MINOR' : 'MAJOR',
+            triage: 'suspected',
             confidence: 'certain',
             basisRef: rule.id,
           })

@@ -137,7 +137,7 @@ function systemChange(
   const blk = blockOf(bm, loc.blockId)
   const old = blk ? blk.text.slice(loc.charStart, loc.charEnd) : (loc.quoteSelector?.exact ?? '')
   const edit = c.suggestedEdit
-  const next = edit ? edit.text : ''
+  const next = edit ? (edit.kind === 'delete' ? '' : edit.text) : ''
   const basisText = [c.basis?.ruleId, c.basis?.lexiconEntry, c.basis?.pack?.refText].filter(Boolean).join(' · ') || c.summary
   const rec: ChangeRecord = {
     changeId: `chg-${seq}-${shortHash(canonical({ cid: c.commentId, old, next, channel }), 8)}`,
@@ -246,7 +246,7 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
   let batchId: string | undefined
   if (input.autoAdoptA) {
     const ids = doc.comments
-      .filter(c => c.actionPolicy === 'auto' && !!c.suggestedEdit && c.editorState !== 'adopted')
+      .filter(c => c.actionPolicy === 'auto' && !!c.suggestedEdit && c.editorState !== 'adopted' && c.editorState !== 'dismissed')
       .map(c => c.commentId)
     if (ids.length > 0) {
       batchId = `batch-${ts}`
@@ -273,7 +273,7 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
   const locatorMap = await locatorMapFor(input.sourcePath, bm)
 
   for (const c of doc.comments) {
-    if (c.actionPolicy === 'auto' && c.suggestedEdit) {
+    if (c.actionPolicy === 'auto' && c.suggestedEdit && c.editorState !== 'dismissed') {
       changes.push(systemChange(c, 'auto', input.mode, bm, appliedAt, ++seq, batchId, locatorMap))
       continue
     }

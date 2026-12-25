@@ -25,8 +25,9 @@ test('自进化词库：新增词对规则 → 新书稿 runMechanical 自动 10
     }, dir)
     assert.equal(r.kind, 'lexicon')
 
-    // 毒样本门禁：wrong === right 必须拒
+    // 毒样本门禁：wrong === right 必须拒；单字字面规则也必须拒（防误伤全文）
     assert.throws(() => addLearnedRule({ kind: 'lexicon', wrong: '一样', right: '一样' }, dir), /相同|防毒/)
+    assert.throws(() => addLearnedRule({ kind: 'lexicon', wrong: '的', right: '地' }, dir), /至少需 2/)
 
     // 模拟另一本新初稿包含该漏检问题
     const newDraft: BookMap = {
@@ -44,8 +45,8 @@ test('自进化词库：新增词对规则 → 新书稿 runMechanical 自动 10
     assert.ok(hit, '新初稿必须自动命中自进化词库规则')
     assert.equal(hit.old, '司马迁著《汉书》')
     assert.equal(hit.newText, '班固著《汉书》')
-    assert.equal(hit.severity, 'CRITICAL')
-    assert.equal(hit.triage, 'error')
+    assert.equal(hit.severity, 'MAJOR')
+    assert.equal(hit.triage, 'suspected')
 
     // 删除规则后再跑：不再检出
     assert.equal(deleteLearnedRule(r.id, dir), true)
