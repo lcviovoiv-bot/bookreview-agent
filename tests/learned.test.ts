@@ -4,7 +4,16 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { addLearnedRule, deleteLearnedRule, formatLearnedGuidelinesPrompt, loadLearnedRules } from '../src/store/learned.ts'
+import {
+  addLearnedRule,
+  deleteLearnedRule,
+  extractMinimalEditPair,
+  formatLearnedGuidelinesPrompt,
+  loadLearnedConfig,
+  loadLearnedRules,
+  maybeAutoLearnPair,
+  saveLearnedConfig,
+} from '../src/store/learned.ts'
 import { runMechanical } from '../src/mechanical/index.ts'
 import type { BookMap } from '../src/contracts.ts'
 
@@ -77,6 +86,42 @@ test('自进化语义/体例经验：保存、加载、格式化为 S4/S6 提示
 
     assert.equal(deleteLearnedRule(g.id, dir), true)
     assert.equal(loadLearnedRules(dir).guidelines.length, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('全自动无感学习：extractMinimalEditPair + maybeAutoLearnPair + 开关控制 + 防污染护栏', () => {
+  const dir = mkTmpDir()
+  try {
+    // 默认自动学习开启
+    assert.equal(loadLearnedConfig(dir).autoLearn, true)
+
+    // 短词/成语直接完整保留，不截短误伤
+    assert.deepEqual(extractMinimalEditPair('按步就班', '按部就班'), { wrong: '按步就班', right: '按部就班' })
+    // 长句局部改错：自动裁剪公共前后缀，单字差异向左扩回成词组
+    const p = extractMinimalEditPair('本书讨论了清代财政与户部岁入问题', '本书讨论了清代财政与户部岁出问题')
+    assert.ok(p && p.wrong.length >= 2 && p.wrong !== p.right, '长句单字改错应扩回词组')
+
+    // 护栏：纯数字、单字、相同文本、换行整段改写均拒绝
+    assert.equal(extractMinimalEditPair('1776', '1775'), null)
+    assert.equal(extractMinimalEditPair('的', '地'), null)
+    assert.equal(extractMinimalEditPair('相同', '相同'), null)
+    assert.equal(extractMinimalEditPair('第一行\n第二行', '第一行\n改后'), null)
+
+    // 自动学习入库 + 同词对去重
+    const learned = maybeAutoLearnPair('按步就班', '按部就班', { source: 'auto-edit', sourceBook: '样书A' }, dir)
+    assert.ok(learned)
+    assert.equal(learned.wrong, '按步就班')
+    assert.equal(learned.right, '按部就班')
+    assert.equal(learned.source, 'auto-edit')
+    assert.equal(maybeAutoLearnPair('按步就班', '按部就班', { source: 'auto-edit' }, dir), null, '已存在同词对不重复写入')
+
+    // 关闭开关后不再自动写入
+    saveLearnedConfig({ autoLearn: false }, dir)
+    assert.equal(loadLearnedConfig(dir).autoLearn, false)
+    assert.equal(maybeAutoLearnPair('墨守成规', '墨守成法', { source: 'auto-adopt' }, dir), null)
+    assert.equal(loadLearnedRules(dir).lexicon.length, 1)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

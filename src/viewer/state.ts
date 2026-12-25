@@ -637,23 +637,51 @@ export interface RevisedView {
 }
 
 /**
- * 按有效视图把已采纳（adopted / confirmed / edited）条目的替换文本应用到原块 → 「修订后块文本 + 锚点」。
+ * 「修订后块文本 + 锚点」：把**已生效的修改**应用到原块文本。
  *
- * 用途（用户要求「点击修改→书稿同步」的即时反馈）：
- *  两栏工作台左栏「原稿」在编辑点过「修改 / 确认修改」后，该处文本**立即变成改后的文字**，
- *  并继续带一条「已修改」的 mark（锚点按改后文本重新定位）——两栏的「逐条对齐」不断线。
+ * 两类来源（与 server.ts 的 computeRevisedBlocks 同源同口径）：
+ *   A. **人工手改**（`state.actions` 里的 `edit` action）：`after` 是 EditSide 对象 {blockId,charStart,charEnd,text}。
+ *      同 commentId 只认**最后一条未被 undo 的** edit（与 exportFromActions 一致）；
+ *      无 commentId 的手改用 `a:blockId:start:end` 归组。→ 这些区间的锚点按 commentId 落进 anchors。
+ *   B. **已采纳 / 已确认的 suggestedEdit**（editorState adopted 或 confirmState confirmed）：
+ *      editorState === 'edited' **不走这里**——`edited` 只说明这条评论被手改过，
+ *      手改文本在 edit action 的 after.text 里（A 已覆盖）。若把 edited 也按 suggestedEdit 套，
+ *      「显示成建议文本，不是真实手改」的错就被犯。
  *
- * 口径：
- *  - 只应用 editorState ∈ {adopted, edited} 或 confirmState === 'confirmed' 且带 suggestedEdit 的条目；
- *  - 同块多条**按 start 升序**依次应用；与前一条区间重叠的跳过（不把文本改坏），
- *    并在锚点表里保留该条（锚点退化为「前一条改后的尾部」→ 仍可对齐，只是不精确高亮）；
- *  - suggestedEdit.kind === 'delete' → 删除（锚点零宽）；insert / replace → 用 text。
- *  - 纯函数、确定性；不改入参。
+ * 应用顺序：同块多条**按 start 倒序**应用（从后往前改，偏移不漂移）；与已改区间重叠的跳过
+ * （判定 `ed.end > lastStart`，与 computeRevisedBlocks 完全一致 —— 同输入两份文本必须相同）。
+ * 纯函数、确定性；不改入参。
  */
 export function revisedView(state: ViewerState): RevisedView {
-  const byBlock = new Map<string, { commentId: string; start: number; end: number; text: string }[]>()
+  type Edit = { key: string; commentId: string | null; start: number; end: number; text: string }
+  const byBlock = new Map<string, Edit[]>()
+
+  // ── A. 人工手改（edit action）：只认最后一条未 undo 的 ──
+  const undone = new Set<string>()
+  for (const a of state.actions ?? []) {
+    if (a.action === 'undo' && typeof a.targetActionId === 'string') undone.add(a.targetActionId)
+  }
+  const lastEditByKey = new Map<string, { commentId: string | null; blockId: string; start: number; end: number; text: string }>()
+  for (const a of state.actions ?? []) {
+    const ar = a as unknown as { action?: string; actionId?: string; commentId?: string; after?: { blockId?: string; charStart?: number; charEnd?: number; text?: string } | null }
+    if (ar.action !== 'edit' || !ar.after) continue
+    if (typeof ar.actionId === 'string' && undone.has(ar.actionId)) continue
+    const af = ar.after
+    if (!af || typeof af.blockId !== 'string' || typeof af.text !== 'string') continue
+    if (typeof af.charStart !== 'number' || typeof af.charEnd !== 'number') continue
+    const cid = typeof ar.commentId === 'string' && ar.commentId ? ar.commentId : null
+    const key = cid ? `c:${cid}` : `a:${af.blockId}:${af.charStart}:${af.charEnd}`
+    lastEditByKey.set(key, { commentId: cid, blockId: af.blockId, start: af.charStart, end: af.charEnd, text: af.text })
+  }
+  for (const [key, ed] of lastEditByKey) {
+    const arr = byBlock.get(ed.blockId) ?? []
+    arr.push({ key: key, commentId: ed.commentId, start: ed.start, end: ed.end, text: ed.text })
+    byBlock.set(ed.blockId, arr)
+  }
+
+  // ── B. 已采纳 / 已确认的 suggestedEdit（**不含 edited** —— 手改已在 A 覆盖） ──
   for (const c of state.effective?.comments ?? []) {
-    const adopted = c.editorState === 'adopted' || c.editorState === 'edited' || c.confirmState === 'confirmed'
+    const adopted = c.editorState === 'adopted' || c.confirmState === 'confirmed'
     if (!adopted || !c.suggestedEdit) continue
     const loc = c.location?.work ?? c.location?.book
     if (!loc || typeof loc.blockId !== 'string') continue
@@ -662,34 +690,74 @@ export function revisedView(state: ViewerState): RevisedView {
     if (start < 0 || end < start) continue
     const text = c.suggestedEdit.kind === 'delete' ? '' : (typeof c.suggestedEdit.text === 'string' ? c.suggestedEdit.text : '')
     const arr = byBlock.get(loc.blockId) ?? []
-    arr.push({ commentId: c.commentId, start, end, text })
+    arr.push({ key: `c:${c.commentId}`, commentId: c.commentId, start, end, text })
     byBlock.set(loc.blockId, arr)
   }
+
   const text: Record<string, string> = {}
   const anchors: RevisedView['anchors'] = {}
   for (const blk of state.bm?.blocks ?? []) {
     const edits = byBlock.get(blk.blockId)
     if (!edits || edits.length === 0) continue
     const src = String(blk.text ?? '')
-    const sorted = edits.slice().sort((a, b) => a.start - b.start || a.end - b.end)
-    let out = ''
-    let cursor = 0
+    // 倒序 + 与 computeRevisedBlocks 同口径（ed.end > lastStart → 跳过，说明与后一条区间重叠）
+    const descending = edits.slice().sort((a, b) => b.start - a.start)
+    let out = src
+    let lastStart = src.length + 1
     let touched = false
-    for (const ed of sorted) {
-      if (ed.start < cursor || ed.start > src.length || ed.end > src.length) {
-        // 与已应用区间重叠 / 越界：不改文本，锚点退化到当前位置（仍可对齐）
-        anchors[ed.commentId] = { blockId: blk.blockId, start: out.length, end: out.length }
-        continue
-      }
-      out += src.slice(cursor, ed.start)
-      const anchorStart = out.length
-      out += ed.text
-      anchors[ed.commentId] = { blockId: blk.blockId, start: anchorStart, end: out.length }
-      cursor = ed.end
+    const applied: typeof descending = []
+    for (const ed of descending) {
+      if (ed.end > lastStart || ed.start < 0 || ed.end > src.length || ed.end < ed.start) continue
+      out = out.slice(0, ed.start) + ed.text + out.slice(ed.end)
+      lastStart = ed.start
       touched = true
+      applied.push(ed)
     }
-    out += src.slice(cursor)
-    if (touched) text[blk.blockId] = out
+    if (!touched) continue
+    text[blk.blockId] = out
+    // 锚点：倒序应用**不改动更前面**的偏移 —— 所以每条被应用 edit 在 out 里的区间就是
+    // 它被应用那一刻的 [ed.start, ed.start + ed.text.length)。（与 applied 同批次，天然一致）
+    for (const ed of applied) {
+      if (ed.commentId) anchors[ed.commentId] = { blockId: blk.blockId, start: ed.start, end: ed.start + ed.text.length }
+    }
+  }
+
+  // ── C. 未处理条目（open / stale / risk）的锚点也要投影到「改后文本」上 ──
+  // 否则：同块有一条 adopted（改长/改短了）以后，其它未处理条目的 book 坐标切 revised 文本会错位
+  // （probe12：c1 adopt「做为→作为一名」后，c2「编辑」在 revised 文本 slice(4,6)=「名编」）。
+  // 做法：对「文本被改过」的块，把未处理条目的 (book) 偏移按「已应用的 edits 的 delta 累计」映射过去。
+  for (const blk of state.bm?.blocks ?? []) {
+    const out = text[blk.blockId]
+    if (typeof out !== 'string') continue                    // 这块没改 → 坐标一致，无需投影
+    const src = String(blk.text ?? '')
+    const edits = byBlock.get(blk.blockId) ?? []
+    const desc = edits.slice().sort((a, b) => b.start - a.start)
+    const appliedEdits: typeof desc = []
+    let ls = src.length + 1
+    for (const ed of desc) {
+      if (ed.end > ls || ed.start < 0 || ed.end > src.length || ed.end < ed.start) continue
+      appliedEdits.push(ed); ls = ed.start
+    }
+    const mapPos = (p: number): number => {
+      // p 是 src 里的位置 → 映射到 out 里的位置：按升序累加 delta
+      let delta = 0
+      for (const ed of appliedEdits.slice().sort((a, b) => a.start - b.start)) {
+        if (p <= ed.start) break
+        if (p >= ed.end) delta += ed.text.length - (ed.end - ed.start)
+        else return ed.start + delta + Math.min(ed.text.length, p - ed.start)  // 落在被改区间里
+      }
+      return p + delta
+    }
+    for (const c of state.effective?.comments ?? []) {
+      if (anchors[c.commentId]) continue                      // 已处理条目已算过（A/B）
+      const loc = c.location?.work ?? c.location?.book
+      if (!loc || loc.blockId !== blk.blockId) continue
+      const s0 = typeof loc.charStart === 'number' ? loc.charStart : -1
+      const e0 = typeof loc.charEnd === 'number' ? loc.charEnd : -1
+      if (s0 < 0 || e0 < s0) continue
+      const ns = mapPos(s0), ne = mapPos(e0)
+      anchors[c.commentId] = { blockId: blk.blockId, start: Math.max(0, Math.min(out.length, ns)), end: Math.max(0, Math.min(out.length, ne)) }
+    }
   }
   return { text, anchors }
 }

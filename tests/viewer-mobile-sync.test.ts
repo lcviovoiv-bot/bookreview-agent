@@ -141,8 +141,11 @@ test('手机版两栏都能滚（上栏也可滑）：topVisibleCid 可见优先
   // 上栏滚动 → 下栏跟随（syncActiveOnScroll(sourceSide) 用 sourceSide 驱动对侧）
   assert.match(html, /function syncActiveOnScroll\(sourceSide\)/, 'sync 接收 sourceSide')
   // 非横屏（上下两栏）：对侧滚进视口；横屏（左右两栏）：对侧滚到同一条同高（alignPanesAcross）
-  assert.match(html, /var dstEl = sourceSide === 'left' \? rightBox\.querySelector\('\.ecard\[data-cid="/, '按 sourceSide 选对侧目标')
-  assert.match(html, /if\(sourceSide === 'left'\) leftBox\.querySelector\('\[data-cid="|alignPanesAcross\(sourceSide === 'left' \? leftBox : rightBox/, '横屏走水平对齐')
+  assert.match(html, /var dstEl = sourceSide === 'left' \? byCid\(rightBox, cid\) : byCid\(leftBox, cid\)/, '按 sourceSide 选对侧目标（byCid，cid 不拼进 querySelector）')
+  assert.match(html, /alignPanesAcross\(sourceSide === 'left' \? leftBox : rightBox/, '横屏走水平对齐')
+  // byCid：按 dataset.cid 遍历（cid 含引号不会再让 querySelector 抛 SyntaxError）
+  assert.match(html, /function byCid\(root, cid, cls\)/, '有 byCid helper')
+  assert.match(html, /\.dataset\.cid === cid/, 'byCid 用 dataset 比较')
   assert.match(html, /scrollIntoViewMobile\(dstEl\)/, '上下两栏：滚对侧容器到视口')
   assert.match(html, /function isLandscapeTwoCol\(\)/, '有横屏判据')
   assert.match(html, /@media\(max-width:1024px\) and \(pointer:coarse\) and \(orientation:landscape\)/, '横屏：左右两栏的 CSS 断点')

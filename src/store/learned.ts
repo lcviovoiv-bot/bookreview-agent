@@ -22,6 +22,14 @@ import { nowIso } from '../util/date.ts'
 export const DEFAULT_LEARNED_DIR = resolve('state', 'learned')
 const LEXICON_FILE = 'learned-lexicon.jsonl'
 const GUIDELINES_FILE = 'learned-guidelines.jsonl'
+const CONFIG_FILE = 'config.json'
+
+export type LearnedSource = 'manual' | 'auto-edit' | 'auto-adopt' | 'auto-diff'
+
+export interface LearnedConfig {
+  /** 是否开启全自动无感学习（默认 true）：编辑改稿/采纳AI修正/上传定稿时自动沉淀规则。 */
+  autoLearn: boolean
+}
 
 export interface LearnedLexiconRule {
   id: string
@@ -32,6 +40,7 @@ export interface LearnedLexiconRule {
   severity: Severity
   createdAt: string
   sourceBook?: string
+  source?: LearnedSource
 }
 
 export interface LearnedGuidelineRule {
@@ -56,6 +65,7 @@ export interface AddLexiconInput {
   reason?: string
   severity?: Severity
   sourceBook?: string
+  source?: LearnedSource
 }
 
 export interface AddGuidelineInput {
@@ -95,6 +105,27 @@ function makeId(prefix: string, seed: string): string {
   return `${prefix}-${h}`
 }
 
+/** 读取自动学习开关配置（缺省默认开启 autoLearn: true）。 */
+export function loadLearnedConfig(stateDir = DEFAULT_LEARNED_DIR): LearnedConfig {
+  const filePath = join(resolve(stateDir), CONFIG_FILE)
+  if (!existsSync(filePath)) return { autoLearn: true }
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<LearnedConfig>
+    return { autoLearn: raw.autoLearn !== false }
+  } catch {
+    return { autoLearn: true }
+  }
+}
+
+/** 持久化自动学习开关配置。 */
+export function saveLearnedConfig(cfg: LearnedConfig, stateDir = DEFAULT_LEARNED_DIR): LearnedConfig {
+  const dir = resolve(stateDir)
+  mkdirSync(dir, { recursive: true })
+  const normalized: LearnedConfig = { autoLearn: cfg.autoLearn !== false }
+  writeFileSync(join(dir, CONFIG_FILE), JSON.stringify(normalized, null, 2) + '\n', 'utf8')
+  return normalized
+}
+
 /** 读取本机全部自进化规则（目录不存在时返回空数组，不抛错）。 */
 export function loadLearnedRules(stateDir = DEFAULT_LEARNED_DIR): LearnedStore {
   const dir = resolve(stateDir)
@@ -129,6 +160,7 @@ export function addLearnedRule(input: AddLearnedInput, stateDir = DEFAULT_LEARNE
       reason,
       severity: sev,
       createdAt,
+      source: input.source ?? 'manual',
       ...(input.sourceBook ? { sourceBook: String(input.sourceBook).trim() } : {}),
     }
     const next = store.lexicon.filter((r) => r.id !== id && r.wrong !== wrong)
@@ -185,4 +217,99 @@ export function formatLearnedGuidelinesPrompt(guidelines: readonly LearnedGuidel
     lines.push(`${i + 1}. 【${g.title}】${g.instruction}${g.example ? `（例：${g.example}）` : ''}`)
   })
   return lines.join('\n')
+}
+
+const PURE_NON_WORD_RE = /^[\s\d.,;:!?()[\]{}<>'"`~@#$%^&*+=|\\/\-—–…，。；：！？（）【】《》“”‘’、·]+$/
+
+/**
+ * 从一次编辑前后文本（before → after）中裁剪公共前后缀，抽出最小改动词对。
+ * 若裁剪后只剩 1 字（例如把「按步就班」改成「按部就班」，差异仅「步→部」），
+ * 尝试向左右各扩回 1 个汉字/字母形成 2–4 字上下文词组，避免单字误伤全文。
+ */
+export function extractMinimalEditPair(before: string, after: string): { wrong: string; right: string } | null {
+  const a = String(before ?? '').trim()
+  const b = String(after ?? '').trim()
+  if (!a || !b || a === b) return null
+  if (a.includes('\n') || b.includes('\n')) return null
+
+  const aChars = Array.from(a)
+  const bChars = Array.from(b)
+  const isWordCh = (ch: string | undefined): boolean =>
+    Boolean(ch && /[\u4e00-\u9fffA-Za-z0-9]/.test(ch))
+  // 若本身已是 2–8 字的纯词/成语（如「按步就班 → 按部就班」），直接保留整词避免截短误伤（如误伤「按步骤」）
+  if (aChars.length >= 2 && aChars.length <= 8 && bChars.length >= 1 && bChars.length <= 8 && aChars.every((ch) => isWordCh(ch))) {
+    if (PURE_NON_WORD_RE.test(a) || Math.abs(aChars.length - bChars.length) > 6) return null
+    return { wrong: a, right: b }
+  }
+
+  let pre = 0
+  while (pre < aChars.length && pre < bChars.length && aChars[pre] === bChars[pre]) pre++
+  let suf = 0
+  while (
+    suf < aChars.length - pre &&
+    suf < bChars.length - pre &&
+    aChars[aChars.length - 1 - suf] === bChars[bChars.length - 1 - suf]
+  ) suf++
+
+  let sA = pre
+  let eA = aChars.length - suf
+  let sB = pre
+  let eB = bChars.length - suf
+
+  // 若差异仅 0–1 字，向两侧各扩展 1 个非空白非标点字符，构造成稳定词组
+  while (eA - sA < 2 && (sA > 0 || eA < aChars.length)) {
+    const canL = sA > 0 && sB > 0 && isWordCh(aChars[sA - 1]) && aChars[sA - 1] === bChars[sB - 1]
+    const canR = eA < aChars.length && eB < bChars.length && isWordCh(aChars[eA]) && aChars[eA] === bChars[eB]
+    if (!canL && !canR) break
+    if (canL) { sA--; sB-- }
+    if (eA - sA < 2 && canR) { eA++; eB++ }
+  }
+
+  const wrong = aChars.slice(sA, eA).join('').trim()
+  const right = bChars.slice(sB, eB).join('').trim()
+  if (wrong.length < 2 || wrong.length > 20) return null
+  if (right.length < 1 || right.length > 20) return null
+  if (wrong === right) return null
+  if (PURE_NON_WORD_RE.test(wrong)) return null
+  // 防止整句大幅改写污染词库：新旧长度差过大时跳过
+  if (Math.abs(wrong.length - right.length) > 6) return null
+  return { wrong, right }
+}
+
+export interface AutoLearnOptions {
+  source: Exclude<LearnedSource, 'manual'>
+  reason?: string
+  sourceBook?: string
+  severity?: Severity
+}
+
+/**
+ * 自动学习入口：仅当 autoLearn 开启且通过防污染护栏时静默写入 learned-lexicon.jsonl。
+ * 若未满足条件或已存在完全相同的规则，返回 null（永不抛错，不阻塞编辑正常操作）。
+ */
+export function maybeAutoLearnPair(
+  before: string,
+  after: string,
+  opts: AutoLearnOptions,
+  stateDir = DEFAULT_LEARNED_DIR,
+): LearnedLexiconRule | null {
+  try {
+    if (!loadLearnedConfig(stateDir).autoLearn) return null
+    const pair = extractMinimalEditPair(before, after)
+    if (!pair) return null
+    const existing = loadLearnedRules(stateDir).lexicon.find((r) => r.wrong === pair.wrong && r.right === pair.right)
+    if (existing) return null
+    const rule = addLearnedRule({
+      kind: 'lexicon',
+      wrong: pair.wrong,
+      right: pair.right,
+      reason: opts.reason ?? `自动学习（${opts.source === 'auto-edit' ? '编辑人工改稿' : opts.source === 'auto-adopt' ? 'AI 检出经编辑确认' : '定稿差异比对'}）：「${pair.wrong}」→「${pair.right}」`,
+      severity: opts.severity ?? 'MAJOR',
+      source: opts.source,
+      sourceBook: opts.sourceBook,
+    }, stateDir)
+    return rule.kind === 'lexicon' ? rule : null
+  } catch {
+    return null
+  }
 }

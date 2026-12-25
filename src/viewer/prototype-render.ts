@@ -460,6 +460,15 @@ const PROTO_SCRIPT = `(function(){
    * 口径：窄屏（≤640）**或** 触屏设备（pointer:coarse）→ 都走后固定两栏（touch-first 交互就按手机来）。
    * 桌面（pointer:fine 且宽 >640）→ 正常双栏。
    */
+  /** 按 data-cid 找元素：**不把 cid 拼进 querySelector 选择器**（cid 含引号/反斜杠 → SyntaxError 崩）。 */
+  function byCid(root, cid, cls){
+    if(!root) return null;
+    var sel = cls ? ('.' + cls) : '[data-cid]';
+    var els = root.querySelectorAll('[data-cid]');
+    for (var i = 0; i < els.length; i++) { if (els[i].dataset && els[i].dataset.cid === cid) return els[i]; }
+    return null;
+  }
+
   function isMobile(){
     if(!window.matchMedia) return window.innerWidth <= 640;
     if(window.matchMedia('(max-width:640px)').matches) return true;
@@ -498,8 +507,8 @@ const PROTO_SCRIPT = `(function(){
     var leftBox = $('manuscriptTextView');
     var rightBox = $('cardsContainer');
     if(!leftBox || !rightBox) return;
-    var markEl = leftBox.querySelector('[data-cid="'+cid+'"]');
-    var cardEl = rightBox.querySelector('[data-cid="'+cid+'"]');
+    var markEl = byCid(leftBox, cid);
+    var cardEl = byCid(rightBox, cid);
     if(!markEl || !cardEl) return;
     // 手机（≤640px）：固定上下两栏、各自内滚 → 滚「对侧容器」把它那一条滚到容器顶部（不滚整页）。
     const srcBox = sourceSide === 'left' ? leftBox : rightBox;
@@ -567,18 +576,18 @@ const PROTO_SCRIPT = `(function(){
       S.activeId = cid;
       document.querySelectorAll('.ecard.is-on').forEach(function(n){ n.classList.remove('is-on'); });
       document.querySelectorAll('.mark-active').forEach(function(n){ n.classList.remove('mark-active'); });
-      var c = rightBox.querySelector('.ecard[data-cid="'+cid+'"]');
+      var c = byCid(rightBox, cid);
       if(c) c.classList.add('is-on');
-      var m = leftBox.querySelector('[data-cid="'+cid+'"]');
+      var m = byCid(leftBox, cid);
       if(m) m.classList.add('mark-active');
     }
     // 把「另一栏」同步滚到同一条（避免互相打架：只滚非来源那一栏）
-    var dstEl = sourceSide === 'left' ? rightBox.querySelector('.ecard[data-cid="'+cid+'"]') : leftBox.querySelector('[data-cid="'+cid+'"]');
+    var dstEl = sourceSide === 'left' ? byCid(rightBox, cid) : byCid(leftBox, cid);
     if(!dstEl) return;
     if(isLandscapeTwoCol()){
       // 横屏两栏并排：跟桌面一样「水平对齐」（对侧滚到同一条同高）
       var dstBox = sourceSide === 'left' ? rightBox : leftBox;
-      var srcEl = sourceSide === 'left' ? leftBox.querySelector('[data-cid="'+cid+'"]') : rightBox.querySelector('.ecard[data-cid="'+cid+'"]');
+      var srcEl = sourceSide === 'left' ? byCid(leftBox, cid) : byCid(rightBox, cid);
       if(srcEl) alignPanesAcross(sourceSide === 'left' ? leftBox : rightBox, srcEl, dstBox, dstEl);
       return;
     }
@@ -616,7 +625,7 @@ const PROTO_SCRIPT = `(function(){
    * 没有再下一条（列表空）→ 什么都不做。滚到那一条：卡片容器滚到卡片顶，原稿容器滚到它对应的 mark 顶。
    */
   function advanceAfterAction(doneCid){
-    var prev = S.prevVis || [];
+    var prev = S.opVis || S.prevVis || [];
     var nextCid = null;
     var at = prev.indexOf(doneCid);
     if(at >= 0){
@@ -631,6 +640,7 @@ const PROTO_SCRIPT = `(function(){
       var vis = filteredComments();
       if(vis.length) nextCid = vis[0].commentId;
     }
+    S.opVis = null;                     // 用掉就清（下次操作会重新 snapshot）
     if(!nextCid) return;
     S.activeId = nextCid;
     setActive(nextCid, null);            // 高亮（两栏）
@@ -642,11 +652,11 @@ const PROTO_SCRIPT = `(function(){
     if(!S.activeId) return;
     var leftBox = $('manuscriptTextView'), rightBox = $('cardsContainer');
     if(leftBox){
-      var m = leftBox.querySelector('[data-cid="'+S.activeId+'"]');
+      var m = byCid(leftBox, S.activeId);
       if(m) scrollIntoViewMobile(m);
     }
     if(rightBox){
-      var c = rightBox.querySelector('.ecard[data-cid="'+S.activeId+'"]');
+      var c = byCid(rightBox, S.activeId);
       if(c) scrollIntoViewMobile(c);
     }
   }
@@ -656,6 +666,9 @@ const PROTO_SCRIPT = `(function(){
     var bm = d.bm || { chapters: [], blocks: [] };
     var allComments = (d.effective && d.effective.comments) || [];
     var vis = filteredComments();
+    // 记「操作前的可见列表」：由调用方（advanceAfterAction）在发动作前 snapshot 到 S.opVis；
+    // 这里只在没有 opVis 时兜底记一份当前可见列表（保持旧行为）。
+    if(!S.opVis) S.opVis = vis.map(function(c){ return c.commentId; });
     S.prevVis = vis.map(function(c){ return c.commentId; });
     var vc = $('visibleCount'); if(vc) vc.textContent = String(vis.length);
 
@@ -719,6 +732,7 @@ const PROTO_SCRIPT = `(function(){
         sec.appendChild(el('h3','ch-h', (chObj && chObj.title) || chId));
         (blocksByCh[chId] || []).forEach(function(blk){
           var p = el('p','ms-p');
+          p.dataset.blockId = blk.blockId;
           // 块文本：有改后文本（已采纳条目应用过，含整块删除置空）就用改后文本；否则用原块文本。
           var text = Object.prototype.hasOwnProperty.call(rvText, blk.blockId) ? String(rvText[blk.blockId]) : String(blk.text || '');
           var hits = (byBlock[blk.blockId] || []).map(function(h){
@@ -820,8 +834,11 @@ const PROTO_SCRIPT = `(function(){
           var fixBtn = el('button','btn btn-primary btn-sm', c.confirmState === 'pending' ? '确认修改' : '修改');
           fixBtn.addEventListener('click', function(){
             var doneCid = c.commentId;
+            S.opVis = filteredComments().map(function(x){ return x.commentId; }); // 操作前的可见列表（advance 用它取「下一条」）
             jpost('/api/action', { commentId: doneCid, action: actType }).then(function(r){
-              toast(c.confirmState === 'pending' ? '已确认修改，书稿已同步' : '已修改，书稿已同步');
+              var al = r && r.autoLearned;
+              toast(al ? ('已修改，系统已自动学会「'+al.wrong+' → '+al.right+'」') : (c.confirmState === 'pending' ? '已确认修改，书稿已同步' : '已修改，书稿已同步'));
+              if(al) loadLearned();
               if(r && r.effective) applyServerPatch(r);
               return loadWorkbench(false).then(function(){ try { advanceAfterAction(doneCid); } catch(e){} });
             }).catch(function(e){ toast('操作失败：'+e.message); });
@@ -842,6 +859,7 @@ const PROTO_SCRIPT = `(function(){
           var skipBtn = el('button','btn btn-sm','跳过');
           skipBtn.addEventListener('click', function(){
             var doneCid = c.commentId;
+            S.opVis = filteredComments().map(function(x){ return x.commentId; });
             jpost('/api/action', { commentId: doneCid, action: 'dismiss' }).then(function(r){
               toast('已跳过');
               if(r && r.effective) applyServerPatch(r);
@@ -858,8 +876,6 @@ const PROTO_SCRIPT = `(function(){
     try { bindPaneScroll(); } catch(e){}
   }
 
-  // 渲染完重新绑（容器内 scroll 监听；dataset 去重）
-  function afterRenderWorkbench(){ try { bindPaneScroll(); } catch(e){} }
 
   function renderExport(){
     var d = S.data || {};
@@ -1051,6 +1067,7 @@ const PROTO_SCRIPT = `(function(){
     var ids = S.pendingBatch.ids;
     var doneCid = S.pendingBatch.c && S.pendingBatch.c.commentId ? S.pendingBatch.c.commentId : (ids && ids[0]);
     closeModal();
+    S.opVis = filteredComments().map(function(x){ return x.commentId; });
     jpost('/api/batch_adopt', { commentIds: ids, batchId: 'batch-' + Date.now() }).then(function(r){
       toast('已全文批量修改 ' + ids.length + ' 处');
       if(r && r.effective) applyServerPatch(r);
@@ -1088,7 +1105,11 @@ const PROTO_SCRIPT = `(function(){
   try {
     if($('hdrCollapseBtn')) $('hdrCollapseBtn').addEventListener('click', function(){ setHdrCollapsed(true); });
     if($('hdrExpandBtn')) $('hdrExpandBtn').addEventListener('click', function(){ setHdrCollapsed(false); });
-    if(localStorage.getItem(HDR_KEY) === '1') document.body.classList.add('hdr-collapsed');
+    // **桌面端不能套用 hdr-collapsed**：.hdr-collapsed-bar{display:none} 是全局样式 + .hdr-collapse-btn 只在
+    // wb-fixed（手机）显示 → 桌面上被收起来后既看不到展开条、也看不到「▴ 收起顶栏」按钮。（rev-viewer #10）
+    // 只在 isMobile() 恢复折叠态；resize 到桌面时去掉。
+    if(isMobile() && localStorage.getItem(HDR_KEY) === '1') document.body.classList.add('hdr-collapsed');
+    window.addEventListener('resize', function(){ if(!isMobile()) { try { document.body.classList.remove('hdr-collapsed'); } catch(e){} } });
   } catch(e){}
 
   // Collapsible left Book TOC sidebar
@@ -1110,15 +1131,31 @@ const PROTO_SCRIPT = `(function(){
   // 手机上「▶ 书稿目录」按钮（在左栏 legend 里）默认要可见（目录被 css 默认隐藏）
   function syncTocMobile(){ try { var sb=$('expandTocBtn'); if(sb){ if(isMobile()) sb.classList.remove('hidden'); else if(!$('tocSidebar').classList.contains('hidden')) sb.classList.add('hidden'); } } catch(e){} }
 
-  // 自进化经验库（划词补充漏检 + 列表管理 + 定稿反学 Diff 挖掘）
-  var learnedData = { lexicon: [], guidelines: [] };
+  // 自进化经验库（全自动无感学习 + 列表管理 + 定稿反学 Diff 自动入库）
+  var learnedData = { lexicon: [], guidelines: [], config: { autoLearn: true } };
+  function syncAutoLearnUI(){
+    var on = !(learnedData.config && learnedData.config.autoLearn === false);
+    var chk = $('autoLearnToggle');
+    if(chk) chk.checked = on;
+    var badge = $('autoLearnBadge');
+    if(badge){
+      badge.textContent = on ? '● 自动学习中（划词改稿自动学会）' : '○ 自动学习已暂停';
+    }
+  }
+  function sourceLabel(origin){
+    if(origin === 'auto-edit') return '自动学会·改稿';
+    if(origin === 'auto-adopt') return '自动学会·确认';
+    if(origin === 'auto-diff') return '自动学会·定稿';
+    return '手动添加';
+  }
   function renderLearnedList(){
+    syncAutoLearnUI();
     var lxBox = $('learnedLexiconList'), glBox = $('learnedGuidelineList');
     var cEl = $('evolveCounts');
     if(cEl) cEl.textContent = '词对规则 ' + learnedData.lexicon.length + ' 条 · 语义/体例经验 ' + learnedData.guidelines.length + ' 条';
     if(lxBox){
       clear(lxBox);
-      if(!learnedData.lexicon.length){ lxBox.appendChild(el('div','m-muted','暂无词对替换规则。可在审校页划词补充漏检，或点击右上角手动添加。')); }
+      if(!learnedData.lexicon.length){ lxBox.appendChild(el('div','m-muted','暂无词对替换规则。在审校页直接划选原稿改稿，或点击「修改」确认 AI 检出项，系统都会自动学会。')); }
       learnedData.lexicon.forEach(function(r){
         var row = el('div','inner-box');
         var top = el('div','subbox-head');
@@ -1126,16 +1163,20 @@ const PROTO_SCRIPT = `(function(){
         pair.appendChild(el('span','diff-del', r.wrong));
         pair.appendChild(document.createTextNode(' → '));
         pair.appendChild(el('span','diff-ins', r.right));
+        var tag = el('span','pill-outline', sourceLabel(r.source));
+        tag.style.marginLeft = '8px';
+        pair.appendChild(tag);
         top.appendChild(pair);
         var del = el('button','btn btn-sm','删除');
         del.addEventListener('click', function(){
           jpost('/api/learned/delete', { id: r.id }).then(function(res){
-            learnedData = res.store; renderLearnedList(); toast('已删除规则');
+            learnedData = { lexicon: (res.store && res.store.lexicon) || [], guidelines: (res.store && res.store.guidelines) || [], config: res.config || learnedData.config };
+            renderLearnedList(); toast('已删除规则');
           }).catch(function(e){ toast('删除失败：'+e.message); });
         });
         top.appendChild(del);
         row.appendChild(top);
-        row.appendChild(el('div','m-muted', r.reason + (r.sourceBook ? ' · 来源《'+r.sourceBook+'》' : '')));
+        row.appendChild(el('div','m-muted', (r.reason || '') + (r.sourceBook ? ' · 来源《'+r.sourceBook+'》' : '')));
         lxBox.appendChild(row);
       });
     }
@@ -1149,7 +1190,8 @@ const PROTO_SCRIPT = `(function(){
         var del = el('button','btn btn-sm','删除');
         del.addEventListener('click', function(){
           jpost('/api/learned/delete', { id: g.id }).then(function(res){
-            learnedData = res.store; renderLearnedList(); toast('已删除经验');
+            learnedData = { lexicon: (res.store && res.store.lexicon) || [], guidelines: (res.store && res.store.guidelines) || [], config: res.config || learnedData.config };
+            renderLearnedList(); toast('已删除经验');
           }).catch(function(e){ toast('删除失败：'+e.message); });
         });
         top.appendChild(del);
@@ -1162,9 +1204,93 @@ const PROTO_SCRIPT = `(function(){
   }
   function loadLearned(){
     return jget('/api/learned').then(function(d){
-      learnedData = { lexicon: d.lexicon || [], guidelines: d.guidelines || [] };
+      learnedData = { lexicon: d.lexicon || [], guidelines: d.guidelines || [], config: d.config || { autoLearn: true } };
       renderLearnedList();
     }).catch(function(){});
+  }
+  if($('autoLearnToggle')){
+    $('autoLearnToggle').addEventListener('change', function(){
+      var nextOn = !!$('autoLearnToggle').checked;
+      jpost('/api/learned/config', { autoLearn: nextOn }).then(function(res){
+        learnedData.config = res.config || { autoLearn: nextOn };
+        syncAutoLearnUI();
+        toast(nextOn ? '已开启全自动学习：改稿与确认修正将自动沉淀' : '已暂停自动学习（仍可手动管理规则）');
+      }).catch(function(e){ toast('设置失败：'+e.message); });
+    });
+  }
+  if($('autoLearnBadge')){
+    $('autoLearnBadge').addEventListener('click', function(){ setTab('evolve'); loadLearned(); });
+  }
+
+  // 左栏原稿「划词即改 + 自动学习」
+  var pendingInlineEdit = null;
+  function hideInlineEditBar(){
+    pendingInlineEdit = null;
+    if($('inlineEditBar')) $('inlineEditBar').classList.add('hidden');
+  }
+  if($('manuscriptTextView')){
+    $('manuscriptTextView').addEventListener('mouseup', function(){
+      var sel = window.getSelection ? window.getSelection() : null;
+      if(!sel || sel.isCollapsed || !sel.rangeCount) return;
+      var txt = String(sel).trim();
+      if(txt.length < 2 || txt.length > 30 || txt.indexOf('\\n') >= 0) return;
+      var range = sel.getRangeAt(0);
+      var node = range.commonAncestorContainer;
+      var pEl = (node.nodeType === 1 ? node : node.parentElement);
+      while(pEl && pEl !== $('manuscriptTextView') && !(pEl.dataset && pEl.dataset.blockId)){
+        pEl = pEl.parentElement;
+      }
+      if(!pEl || !pEl.dataset || !pEl.dataset.blockId) return;
+      var blockId = pEl.dataset.blockId;
+      var d = S.data || {};
+      var bm = d.bm || {};
+      var blk = (bm.blocks || []).find(function(b){ return b.blockId === blockId; });
+      if(!blk) return;
+      var origText = String(blk.text || '');
+      var idx = origText.indexOf(txt);
+      if(idx < 0) return;
+      pendingInlineEdit = { blockId: blockId, charStart: idx, charEnd: idx + txt.length, before: txt };
+      $('inlineEditOld').textContent = txt;
+      $('inlineEditInput').value = txt;
+      $('inlineEditBar').classList.remove('hidden');
+      $('inlineEditInput').focus();
+      $('inlineEditInput').select();
+    });
+  }
+  function submitInlineEdit(){
+    if(!pendingInlineEdit) return;
+    var after = $('inlineEditInput').value;
+    if(!after || after === pendingInlineEdit.before){ toast('请输入修改后的正确文字'); return; }
+    // 后端 /api/edit（editInputFrom）要求：anchor.blockId + before/after 都是 {blockId,charStart,charEnd,text} 对象，
+    // 且 after.charStart === before.charStart、after.charEnd === before.charStart + after.text.length。
+    // （antigravity 原版本发的是扁平 {blockId,charStart,charEnd,before:string,after:string} → 400 ACTION_INVALID）
+    var bid = pendingInlineEdit.blockId;
+    var cs = pendingInlineEdit.charStart;
+    var ce = pendingInlineEdit.charEnd;
+    var req = {
+      anchor: { blockId: bid },
+      before: { blockId: bid, charStart: cs, charEnd: ce, text: pendingInlineEdit.before },
+      after: { blockId: bid, charStart: cs, charEnd: cs + after.length, text: after },
+      // 给「自动学习」用的原文/改后文本（server 侧读 body.before.text 会走 editInputFrom，这里另给 autoLearnText 不会冲突）
+      autoLearnBefore: pendingInlineEdit.before,
+      autoLearnAfter: after,
+    };
+    jpost('/api/edit', req).then(function(r){
+      hideInlineEditBar();
+      var al = r && r.autoLearned;
+      toast(al ? ('已修改原稿，并自动学会「'+al.wrong+' → '+al.right+'」') : '已修改原稿');
+      if(al) loadLearned();
+      if(r && r.effective) applyServerPatch(r);
+      return loadWorkbench(false);
+    }).catch(function(e){ toast('修改失败：'+e.message); });
+  }
+  if($('inlineEditSaveBtn')) $('inlineEditSaveBtn').addEventListener('click', submitInlineEdit);
+  if($('inlineEditCancelBtn')) $('inlineEditCancelBtn').addEventListener('click', hideInlineEditBar);
+  if($('inlineEditInput')){
+    $('inlineEditInput').addEventListener('keydown', function(ev){
+      if(ev.key === 'Enter'){ ev.preventDefault(); submitInlineEdit(); }
+      if(ev.key === 'Escape'){ hideInlineEditBar(); }
+    });
   }
   function openTeachModal(prefillWrong){
     $('teachWrong').value = prefillWrong || '';
@@ -1183,11 +1309,13 @@ const PROTO_SCRIPT = `(function(){
     $('teachGlFields').classList.toggle('hidden', !isGl);
   }
   $('teachKind').addEventListener('change', syncTeachKind);
-  $('openTeachFromWbBtn').addEventListener('click', function(){
-    var sel = '';
-    try { sel = String(window.getSelection() || '').trim(); } catch(_){}
-    openTeachModal(sel);
-  });
+  if($('openTeachFromWbBtn')){
+    $('openTeachFromWbBtn').addEventListener('click', function(){
+      var sel = '';
+      try { sel = String(window.getSelection() || '').trim(); } catch(_){}
+      openTeachModal(sel);
+    });
+  }
   $('openTeachFromTabBtn').addEventListener('click', function(){ openTeachModal(''); });
   $('closeTeachBtn').addEventListener('click', function(){ $('teachModal').classList.add('hidden'); });
   $('cancelTeachBtn').addEventListener('click', function(){ $('teachModal').classList.add('hidden'); });
@@ -1214,7 +1342,19 @@ const PROTO_SCRIPT = `(function(){
       return jpost('/api/learned/mine-diff', { fileName: f.name, contentBase64: data });
     }).then(function(res){
       minedPairs = res.pairs || [];
-      $('mineStatusText').textContent = minedPairs.length ? '共挖出 ' + minedPairs.length + ' 组手工改动候选（勾选后批量入库）' : '未发现 1–4 字级别的替换差异。';
+      var imported = res.autoImported || [];
+      if(res.store){
+        learnedData = { lexicon: res.store.lexicon || [], guidelines: res.store.guidelines || [], config: res.config || learnedData.config };
+        renderLearnedList();
+      }
+      if(imported.length){
+        $('mineStatusText').textContent = '已自动学会 ' + imported.length + ' 组手工改动并入库（左侧随时可删）';
+        toast('定稿比对完成，已自动学会 ' + imported.length + ' 条新规则！');
+        clear($('minePairsList'));
+        $('importMinedBtn').classList.add('hidden');
+        return;
+      }
+      $('mineStatusText').textContent = minedPairs.length ? '共挖出 ' + minedPairs.length + ' 组手工改动候选（自动学习暂停时可手动勾选入库）' : '未发现新的可学习词对差异。';
       var list = $('minePairsList'); clear(list);
       minedPairs.forEach(function(p, idx){
         var row = el('label','chk');
@@ -1424,7 +1564,13 @@ export function renderPrototypeHtml(): string {
             <span class="mark-fixed">已修改</span>
             <span class="mark-skipped">已跳过</span>
           </div>
-          <button id="openTeachFromWbBtn" class="btn btn-outline-accent btn-sm" title="划选左侧漏检文字后点击，教给系统供后续书稿自动检出">+ 补充漏检并教给系统</button>
+          <button id="autoLearnBadge" class="btn btn-outline-accent btn-sm" title="点击查看或配置自动学习经验库">● 自动学习中（划词改稿自动学会）</button>
+        </div>
+        <div id="inlineEditBar" class="inner-box hidden" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="m-muted">选中漏检「<strong id="inlineEditOld"></strong>」→ 改为</span>
+          <input id="inlineEditInput" class="sel-input" style="flex:1 1 160px;padding:4px 8px" placeholder="输入正确写法，回车即改并自动学会">
+          <button id="inlineEditSaveBtn" class="btn btn-primary btn-sm">直接修改（自动学习）</button>
+          <button id="inlineEditCancelBtn" class="btn btn-sm">取消</button>
         </div>
         <div id="manuscriptTextView" class="ms-scroll"></div>
       </main>
@@ -1478,9 +1624,12 @@ export function renderPrototypeHtml(): string {
           <span class="pane-title">编辑部自进化经验库</span>
           <span id="evolveCounts" class="m-muted" style="margin-left:8px;font-size:12px"></span>
         </div>
-        <button id="openTeachFromTabBtn" class="btn btn-primary btn-sm">+ 手动教给系统新规则</button>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <label class="chk" style="margin:0"><input id="autoLearnToggle" type="checkbox" checked> 开启全自动学习</label>
+          <button id="openTeachFromTabBtn" class="btn btn-sm">+ 手动补充规则</button>
+        </div>
       </div>
-      <div class="m-muted" style="font-size:12px">系统漏检的问题经你确认入库后，会自动持久保存在本机 <code>state/learned/</code>，此后所有新书稿都会自动检查同类问题。</div>
+      <div class="m-muted" style="font-size:12px">已开启全自动学习：你在左栏划词改稿、在右栏点击「修改」确认 AI 检出项、或上传手工定稿时，系统会自动提炼词对并持久保存到本机 <code>state/learned/</code>，后续所有新书稿自动查出，无需手动录入。</div>
       <div class="subbox">
         <span class="subbox-title">一、词对替换规则（100% 离线精准抓错，零漏检）</span>
         <div id="learnedLexiconList" class="home-stack"></div>

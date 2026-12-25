@@ -9,12 +9,12 @@
  *  - 所有响应带 `cache-control: no-store`；请求体 ≤ 1 MB，非法 JSON → 400。
  */
 import { createServer } from 'node:http'
-import { networkInterfaces } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Socket } from 'node:net'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
 import type { ActionRecord, BookMap, EffectiveDocument, ReviewComment, ReviewDocument, Severity } from '../contracts.ts'
 import { canOverrideSeverity, computeVerdict, defaultConfirmSeverity } from '../fuse/index.ts'
@@ -31,7 +31,15 @@ import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
 import { batchGroups, lastUndoTarget, revisedView, uiSnapshot, viewerStats } from './state.ts'
 import { exportFromActions } from '../edit/export-from-actions.ts'
-import { addLearnedRule, deleteLearnedRule, loadLearnedRules } from '../store/learned.ts'
+import {
+  DEFAULT_LEARNED_DIR,
+  addLearnedRule,
+  deleteLearnedRule,
+  loadLearnedConfig,
+  loadLearnedRules,
+  maybeAutoLearnPair,
+  saveLearnedConfig,
+} from '../store/learned.ts'
 import { mineConfusionPairs } from '../tools/diff-mine.ts'
 import { zipWrite } from '../util/zip.ts'
 import { renderPrototypeHtml } from './prototype-render.ts'
@@ -77,6 +85,8 @@ export interface ViewerServerOptions {
   model?: string
   apiKey?: string
   packsDir?: string
+  /** 自进化经验库目录（缺省：测试临时目录内用 <outDir>/.learned-test，正式环境用 state/learned） */
+  learnedDir?: string
   /** UI 渲染模式：'prototype'（原型版三页签两栏工作台）或 'classic'（默认兼容既有单测） */
   ui?: 'prototype' | 'classic'
 }
@@ -222,6 +232,13 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   } else {
     loadInto(opts.outDir)
   }
+
+  const resolvedOut = resolve(opts.outDir)
+  const resolvedTmp = resolve(tmpdir())
+  const learnedDir = opts.learnedDir
+    ? resolve(opts.learnedDir)
+    : (resolvedOut.startsWith(resolvedTmp) ? join(resolvedOut, '.learned-test') : DEFAULT_LEARNED_DIR)
+  const AUTO_LEARN_CATS = new Set(['typo', 'consistency', 'style', 'unit'])
 
   /** 尚未载入审阅结果时，审校类路由一律 409（前端据此显示「请先上传书稿」）。 */
   const requireLoaded = (): void => {
@@ -533,8 +550,34 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         if (typeof body.action !== 'string' || !body.action) throw bad('ACTION_INVALID', 'action 必填')
         // edit 动作必须走 /api/edit 的同一套校验（块原文比对 + 服务端补算 offsetsAfter），
         // 否则通用端点会绕过它、把锚点写歪（rev-b5d 缺陷 2）。
-        const { rec, effective, patch } = applyInput(body.action === 'edit' ? editInputFrom(body) : actionInputFrom(body))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        const isEditAct = body.action === 'edit'
+        const input = isEditAct ? editInputFrom(body) : actionInputFrom(body)
+        const { rec, effective, patch } = applyInput(input)
+        let autoLearned = null
+        const alB2 = typeof body.autoLearnBefore === 'string' ? body.autoLearnBefore : (typeof body.before === 'string' ? body.before : '')
+        const alA2 = typeof body.autoLearnAfter === 'string' ? body.autoLearnAfter : (typeof body.after === 'string' ? body.after : '')
+        if (isEditAct && alB2 && alA2) {
+          autoLearned = maybeAutoLearnPair(alB2, alA2, {
+            source: 'auto-edit',
+            sourceBook: state.bm.title,
+          }, learnedDir)
+        } else if (body.action === 'adopt' && typeof body.commentId === 'string') {
+          // 自动学习：model 检出的 typo/consistency/style/unit 类经编辑确认 → 词对入库。
+          // 整段包 try/catch：comment 可能缺 location.book（项目口径允许缺键，见 state.ts workLoc / D-033）→
+          // 不能因为「学习」把已成功落盘的 adopt 变成 500。
+          try {
+            const c = findComment(body.commentId)
+            const exact = c.location?.book?.quoteSelector?.exact ?? ''
+            const rep = c.suggestedEdit?.kind === 'replace' ? (c.suggestedEdit.text ?? '') : ''
+            if ((c.origin === 'model' || c.origin === 'both') && AUTO_LEARN_CATS.has(c.category) && exact && rep) {
+              autoLearned = maybeAutoLearnPair(exact, rep, {
+                source: 'auto-adopt',
+                sourceBook: state.bm.title,
+              }, learnedDir)
+            }
+          } catch { /* 自动学习失败不影响主流程 */ }
+        }
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(autoLearned ? { autoLearned } : {}) })
         return
       }
       case '/api/batch_adopt': {
@@ -562,8 +605,15 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         return
       }
       case '/api/edit': {
-        const { rec, effective, patch } = applyInput(editInputFrom(body))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        const editIn = editInputFrom(body)
+        const { rec, effective, patch } = applyInput(editIn)
+        // 自动学习：从「编辑手改」的 before/after 文本提炼词对（inline edit 传 autoLearnBefore/After；老调用方传字符串 before/after）
+        const alBefore = typeof body.autoLearnBefore === 'string' ? body.autoLearnBefore : (typeof body.before === 'string' ? body.before : '')
+        const alAfter = typeof body.autoLearnAfter === 'string' ? body.autoLearnAfter : (typeof body.after === 'string' ? body.after : '')
+        const autoLearned = alBefore && alAfter
+          ? maybeAutoLearnPair(alBefore, alAfter, { source: 'auto-edit', sourceBook: state.bm.title }, learnedDir)
+          : null
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(autoLearned ? { autoLearned } : {}) })
         return
       }
       case '/api/seen': {
@@ -782,6 +832,13 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         sendJson(res, 200, { ok: true, workflow: next, summary: describeWorkflow(next) })
         return
       }
+      case '/api/learned/config': {
+        // 必须显式给 boolean（旧写法 `body.autoLearn !== false` 会把空 body {} 当「开启」落盘，误操作无反馈）
+        if (typeof body.autoLearn !== 'boolean') throw bad('BAD_INPUT', 'autoLearn 必填布尔值')
+        const config = saveLearnedConfig({ autoLearn: body.autoLearn }, learnedDir)
+        sendJson(res, 200, { ok: true, config })
+        return
+      }
       case '/api/learned/add': {
         const kind = body.kind === 'guideline' ? 'guideline' : 'lexicon'
         const sourceBook = loaded ? state.bm.title : (typeof body.sourceBook === 'string' ? body.sourceBook : undefined)
@@ -793,22 +850,23 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             reason: typeof body.reason === 'string' ? body.reason : undefined,
             severity: body.severity === 'CRITICAL' || body.severity === 'MINOR' || body.severity === 'MAJOR' ? body.severity : 'MAJOR',
             sourceBook,
-          })
+            source: 'manual',
+          }, learnedDir)
           : addLearnedRule({
             kind: 'guideline',
             title: String(body.title ?? ''),
             instruction: String(body.instruction ?? ''),
             example: typeof body.example === 'string' ? body.example : undefined,
             sourceBook,
-          })
-        sendJson(res, 200, { ok: true, rule, store: loadLearnedRules() })
+          }, learnedDir)
+        sendJson(res, 200, { ok: true, rule, store: loadLearnedRules(learnedDir), config: loadLearnedConfig(learnedDir) })
         return
       }
       case '/api/learned/delete': {
         const id = typeof body.id === 'string' ? body.id : ''
         if (!id) throw bad('BAD_INPUT', '缺少规则 id')
-        const deleted = deleteLearnedRule(id)
-        sendJson(res, 200, { ok: true, deleted, store: loadLearnedRules() })
+        const deleted = deleteLearnedRule(id, learnedDir)
+        sendJson(res, 200, { ok: true, deleted, store: loadLearnedRules(learnedDir), config: loadLearnedConfig(learnedDir) })
         return
       }
       case '/api/learned/mine-diff': {
@@ -824,7 +882,19 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const origText = (state.bm.blocks ?? []).map((b) => String(b.text ?? '')).join('\n')
         const finalText = (parsed.blocks ?? []).map((b) => String(b.text ?? '')).join('\n')
         const pairs = mineConfusionPairs(origText, finalText)
-        sendJson(res, 200, { ok: true, pairs, total: pairs.length })
+        const cfg = loadLearnedConfig(learnedDir)
+        const autoImported: unknown[] = []
+        if (cfg.autoLearn && body.autoImport !== false) {
+          for (const p of pairs) {
+            const added = maybeAutoLearnPair(p.wrong, p.right, {
+              source: 'auto-diff',
+              sourceBook: state.bm.title,
+              reason: `自动学习（定稿差异比对出现 ${p.count} 次）：「${p.wrong}」→「${p.right}」`,
+            }, learnedDir)
+            if (added) autoImported.push(added)
+          }
+        }
+        sendJson(res, 200, { ok: true, pairs, total: pairs.length, autoImported, store: loadLearnedRules(learnedDir), config: cfg })
         return
       }
       case '/api/format/decision': {
@@ -904,15 +974,30 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               for (const a of state.actions ?? []) {
                 if (a.action === 'undo' && typeof a.targetActionId === 'string') cancelledIds.add(a.targetActionId)
               }
-              const manualByBlock = new Map<string, string>()
+              // 人工手改（edit action）：`after` 是 EditSide 对象 {blockId,charStart,charEnd,text}（**不是字符串**）——
+              // 旧代码 `typeof ar.after === 'string'` 恒 false → 手改永远不进导出（bug 已修）。
+              // 口径与 exportFromActions 一致：同 commentId/同锚点只认**最后一条未被撤销**的 edit。
+              const lastEditByKey = new Map<string, { blockId: string; start: number; end: number; text: string }>()
               for (const a of state.actions ?? []) {
-                const ar = a as unknown as { action?: string; actionId?: string; blockId?: unknown; after?: unknown }
-                if (ar.action === 'edit' && typeof ar.actionId === 'string' && !cancelledIds.has(ar.actionId) && typeof ar.blockId === 'string' && typeof ar.after === 'string') {
-                  manualByBlock.set(ar.blockId, ar.after)
-                }
+                const ar = a as unknown as { action?: string; actionId?: string; commentId?: string; after?: { blockId?: string; charStart?: number; charEnd?: number; text?: string } | null }
+                if (ar.action !== 'edit' || !ar.after) continue
+                if (typeof ar.actionId === 'string' && cancelledIds.has(ar.actionId)) continue
+                const af = ar.after
+                if (!af || typeof af.blockId !== 'string' || typeof af.text !== 'string') continue
+                if (typeof af.charStart !== 'number' || typeof af.charEnd !== 'number') continue
+                const key = (typeof ar.commentId === 'string' && ar.commentId) ? `c:${ar.commentId}` : `a:${af.blockId}:${af.charStart}:${af.charEnd}`
+                lastEditByKey.set(key, { blockId: af.blockId, start: af.charStart, end: af.charEnd, text: af.text })
+              }
+              // 手改按「块内区间」并入 editsByBlock（和 adopted 条目一样，倒序套用）——
+              // 不能整块覆盖（会丢掉同块上其它 adopted 修改）；同一块上的多次手改按 start 倒序应用。
+              for (const ed of lastEditByKey.values()) {
+                const arr = editsByBlock.get(ed.blockId) ?? []
+                arr.push({ start: ed.start, end: ed.end, text: ed.text })
+                editsByBlock.set(ed.blockId, arr)
               }
               for (const c of state.effective.comments ?? []) {
                 if (c.editorState === 'dismissed') continue
+                // edited（手改）已由上面 edit action 覆盖；这里只算 adopted / confirmed
                 const adopted = c.editorState === 'adopted' || c.confirmState === 'confirmed'
                 if (!adopted || !c.suggestedEdit) continue
                 const loc = c.location?.book
@@ -923,10 +1008,6 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
               }
               const out: { isHeading: boolean; text: string }[] = []
               for (const blk of state.bm.blocks ?? []) {
-                if (manualByBlock.has(blk.blockId)) {
-                  out.push({ isHeading: blk.type === 'heading', text: manualByBlock.get(blk.blockId)! })
-                  continue
-                }
                 let txt = String(blk.text ?? '')
                 const edits = (editsByBlock.get(blk.blockId) ?? []).sort((a, b) => b.start - a.start)
                 let lastStart = txt.length + 1
@@ -1053,7 +1134,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             return
           }
           if (path === '/api/learned') {
-            sendJson(res, 200, { ok: true, ...loadLearnedRules() })
+            sendJson(res, 200, { ok: true, ...loadLearnedRules(learnedDir), config: loadLearnedConfig(learnedDir) })
             return
           }
           if (path === '/api/state') {
@@ -1079,7 +1160,10 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           try {
             const oh = new URL(origin).host
             const reqHost = req.headers.host ?? ''
-            okOrigin = oh === reqHost || /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(oh)
+            // 只放行「同 Host」（浏览器同源请求时 Origin 的 host 会等于请求的 Host 头，含端口）。
+            // 旧版还放行「任意端口的 localhost」→ 本机其它端口的页面也能 POST /api/*（CSRF 白名单过宽；rev-viewer probe5 实测）。
+            // 手机走内网 IP（http://172.x.x.x:8790）→ Origin 的 host === reqHost（同 IP 同端口）→ 仍然放行。
+            okOrigin = oh === reqHost
           } catch { okOrigin = false }
           if (!okOrigin) { send(res, 403, 'application/json; charset=utf-8', errBody('CSRF_ORIGIN_REJECTED', `拒绝跨源 POST 请求：${origin}`)); return }
         }
