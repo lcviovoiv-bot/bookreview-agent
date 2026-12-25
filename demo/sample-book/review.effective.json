@@ -378,7 +378,7 @@
       "suggestedEdit": null,
       "advice": null,
       "actionPolicy": "confirm",
-      "editorState": "open",
+      "editorState": "dismissed",
       "severityOverride": null,
       "severityOverrideReason": null,
       "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
@@ -388,7 +388,7 @@
         "agreed": 1,
         "channel": "rule"
       },
-      "confirmState": "pending",
+      "confirmState": "rejected",
       "ruleTag": "banned_word_legit_quote"
     },
     {
@@ -432,7 +432,7 @@
       "suggestedEdit": null,
       "advice": null,
       "actionPolicy": "confirm",
-      "editorState": "open",
+      "editorState": "dismissed",
       "severityOverride": null,
       "severityOverrideReason": null,
       "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
@@ -442,7 +442,7 @@
         "agreed": 1,
         "channel": "rule"
       },
-      "confirmState": "pending",
+      "confirmState": "rejected",
       "ruleTag": "banned_word_legit_quote"
     },
     {
@@ -594,7 +594,7 @@
       "suggestedEdit": null,
       "advice": null,
       "actionPolicy": "confirm",
-      "editorState": "open",
+      "editorState": "dismissed",
       "severityOverride": null,
       "severityOverrideReason": null,
       "authorNote": "【可改可不改】规范词表命中（慎用）：总而言之；陈词滥调，慎用请按意见核对修改。",
@@ -604,7 +604,7 @@
         "agreed": 1,
         "channel": "rule"
       },
-      "confirmState": "pending",
+      "confirmState": "rejected",
       "ruleTag": "banned_word_legit_quote"
     },
     {
@@ -2042,7 +2042,7 @@
     }
   },
   "effectiveOf": "caeba77db5b8f8a034ee8f27598cbd2922be26df913296faf4909b9a8bcbeeee",
-  "appliedActions": 2,
+  "appliedActions": 6,
   "seen": {},
-  "unconfirmedLongtail": 23
+  "unconfirmedLongtail": 20
 }

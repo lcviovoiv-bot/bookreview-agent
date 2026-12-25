@@ -130,6 +130,48 @@ test('手机版顶栏可折叠：收起后只剩 39px 细条（书名 + 进度 +
   assert.match(html, /hdrExpandBtn'\).addEventListener\('click', function\(\)\{ setHdrCollapsed\(false\)/, '展开按钮绑定')
 })
 
+test('手机版两栏都能滚（上栏也可滑）：topVisibleCid 可见优先 + 最近邻兜底（不再弹回）', () => {
+  const html = renderPrototypeHtml()
+  // 两栏容器都绑 scroll 监听（不是只有下栏）
+  assert.match(html, /lb\.addEventListener\('scroll', function\(\)\{ if\(isMobile\(\)\) onPaneScroll\('left'\); \}/, '上栏容器也绑 scroll → 上栏可滑')
+  assert.match(html, /rb\.addEventListener\('scroll', function\(\)\{ if\(isMobile\(\)\) onPaneScroll\('right'\); \}/, '下栏容器也绑 scroll')
+  // topVisibleCid：可见优先 + 最近邻兜底（否则滚到 mark 之间的空白 → null → 被右栏兜底拉回）
+  assert.match(html, /var pick = vis \|\| near;/, '无可见 mark 时用最近邻兜底（不返回 null）')
+  assert.match(html, /var mid = \(boxTop \+ boxBottom\) \/ 2;/, '按视口中心算最近邻')
+  // 上栏滚动 → 下栏跟随（syncActiveOnScroll(sourceSide) 用 sourceSide 驱动对侧）
+  assert.match(html, /function syncActiveOnScroll\(sourceSide\)/, 'sync 接收 sourceSide')
+  // 非横屏（上下两栏）：对侧滚进视口；横屏（左右两栏）：对侧滚到同一条同高（alignPanesAcross）
+  assert.match(html, /var dstEl = sourceSide === 'left' \? rightBox\.querySelector\('\.ecard\[data-cid="/, '按 sourceSide 选对侧目标')
+  assert.match(html, /if\(sourceSide === 'left'\) leftBox\.querySelector\('\[data-cid="|alignPanesAcross\(sourceSide === 'left' \? leftBox : rightBox/, '横屏走水平对齐')
+  assert.match(html, /scrollIntoViewMobile\(dstEl\)/, '上下两栏：滚对侧容器到视口')
+  assert.match(html, /function isLandscapeTwoCol\(\)/, '有横屏判据')
+  assert.match(html, /@media\(max-width:1024px\) and \(pointer:coarse\) and \(orientation:landscape\)/, '横屏：左右两栏的 CSS 断点')
+  assert.match(html, /body\.wb-fixed #tab-workbench \.wb-grid\{display:flex;flex-direction:row;/, '横屏 .wb-grid 改 row（左右）')
+})
+
+test('点「修改」/「跳过」/「全文修改」完成后自动滑到下一条（desktop+手机）', () => {
+  const html = renderPrototypeHtml()
+  assert.match(html, /function advanceAfterAction\(doneCid\)/, '有 advanceAfterAction')
+  assert.match(html, /function scrollToActive\(\)/, '有 scrollToActive（滚到当前条）')
+  assert.match(html, /S\.prevVis = vis\.map\(function\(c\)\{ return c\.commentId; \}\)/, '渲染时记住「操作前可见列表」的顺序')
+  // 修改 / 跳过 / 批量 三条路都在 loadWorkbench 之后调 advanceAfterAction
+  const n = (html.match(/advanceAfterAction\(doneCid\)/g) || []).length
+  assert.ok(n >= 4, `advanceAfterAction 至少要接 3 处（fix/skip/batch + 定义自身），实测 ${n}`)
+  // 末尾回卷：最后一条 → 回到第一条
+  assert.match(html, /if\(!nextCid && at > 0\) nextCid = prev\[0\]/, '最后一条 → 回卷到第一条')
+})
+
+test('折叠屏展开态（641~1024 触屏）也走固定上下两栏：isMobile 加 pointer:coarse', () => {
+  const html = renderPrototypeHtml()
+  // isMobile：窄屏或触屏
+  assert.match(html, /window\.matchMedia\('\(pointer:coarse\)'\)\.matches\) return true/, 'isMobile 加 pointer:coarse（触屏→mobile）')
+  assert.match(html, /if\(window\.matchMedia\('\(max-width:640px\)'\)\.matches\) return true/, '窄屏仍判 mobile')
+  // 折叠屏块：641~1024 且 coarse → wb-fixed 的固定两栏规则
+  assert.match(html, /@media\(max-width:1024px\) and \(pointer:coarse\)\{/, '有折叠屏（641~1024 触屏）的断点')
+  assert.match(html, /@media\(max-width:1024px\) and \(pointer:coarse\)\{[\s\S]{0,200}body\.wb-fixed\{height:100dvh;overflow:hidden\}/, '折叠屏同样锁屏')
+  assert.match(html, /@media\(max-width:1024px\) and \(pointer:coarse\)[\s\S]*body\.wb-fixed #leftManuscriptPane,body\.wb-fixed #rightCardsPane\{flex:1 1 0;min-height:0/, '折叠屏两栏各半屏')
+})
+
 test('renderPrototypeHtml：零 innerHTML / 零外链 / 单文件（沿用既有硬约束）', () => {
   const html = renderPrototypeHtml()
   assert.equal(/\.innerHTML\s*=|\bouterHTML\s*=|insertAdjacentHTML|document\.write/.test(html), false, '不得用 innerHTML 类 API')

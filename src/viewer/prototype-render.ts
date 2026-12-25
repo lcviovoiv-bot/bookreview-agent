@@ -214,6 +214,42 @@ mark{padding:1px 2px;border-radius:var(--wb-r1)}
   .toc-item{width:auto;flex:none}
   .ms-scroll,.cards-scroll{max-height:none}
 }
+/* ── 折叠屏展开态（641~1024 且触屏）：也走「固定上下两栏」──────────────────────
+   华为 Mate X 竖屏 ~740 / Pura X ~660–740 / iPhone Fold 展开 ~700–900 / 三星 Fold ~690–900。
+   判据是 pointer:coarse → 触屏设备一律 mobile 化的固定两栏（同样锁屏 + 两栏各自内滚）。 */
+@media(max-width:1024px) and (pointer:coarse){
+  body.wb-fixed{height:100dvh;overflow:hidden}
+  body.wb-fixed .wrap{height:100dvh;max-height:100dvh;overflow:hidden;padding:0;gap:0;display:flex;flex-direction:column}
+  body.wb-fixed .hdr{flex:0 0 auto;border-radius:0;border-left:0;border-right:0;border-top:0;padding:var(--wb-s2) var(--wb-s3);gap:6px}
+  body.wb-fixed #tab-workbench{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:var(--wb-s2);padding:0 var(--wb-s2) var(--wb-s2);overflow:hidden}
+  body.wb-fixed #tocSidebar{display:none}
+  body.wb-fixed #tocSidebar.toc-open{display:flex;flex:0 0 auto;max-height:18vh;overflow-y:auto;width:100%;border-radius:var(--wb-r2);overflow-x:hidden}
+  body.wb-fixed #expandTocBtn{display:inline-flex}
+  body.wb-fixed #tab-workbench .wb-grid{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:var(--wb-s2);align-items:stretch}
+  #leftManuscriptPane{order:1}
+  #rightCardsPane{order:2}
+  body.wb-fixed #leftManuscriptPane,body.wb-fixed #rightCardsPane{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:var(--wb-s2) var(--wb-s3)}
+  body.wb-fixed .ms-scroll,body.wb-fixed .cards-scroll{flex:1 1 auto;height:100%;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  body.wb-fixed .hdr-collapse-btn{display:inline-flex}
+  body.wb-fixed .btn,body.wb-fixed .fpill,body.wb-fixed .chip{min-height:40px}
+  body.wb-fixed .ecard-acts .btn{flex:1 1 100%}
+  body.wb-fixed #tocSidebar.toc-open .toc-list{flex-direction:column;flex-wrap:nowrap}
+  body.wb-fixed .toc-item{width:100%;flex:none;white-space:normal;overflow-wrap:anywhere;text-align:left}
+}
+/* ── 手机/折叠屏**横屏**：改为**左右两栏**（原稿左 / 结果右），不再上下堆叠 ──────────
+   判据：触屏 且 orientation:landscape 且宽 ≤1024（手机横屏 844×390、折叠屏展开横屏 1100×740）。
+   注意：仍需 body.wb-fixed 的锁屏 + 两栏各自内滚；只把 flex 方向从 column 改成 row。 */
+@media(max-width:1024px) and (pointer:coarse) and (orientation:landscape){
+  body.wb-fixed #tab-workbench .wb-grid{display:flex;flex-direction:row;gap:var(--wb-s2);align-items:stretch}
+  body.wb-fixed #leftManuscriptPane,body.wb-fixed #rightCardsPane{flex:1 1 0;min-width:0;width:50%}
+  #leftManuscriptPane{order:0}
+  #rightCardsPane{order:1}
+  body.wb-fixed #leftManuscriptPane .pane-head,body.wb-fixed #rightCardsPane .pane-head{flex:0 0 auto}
+  body.wb-fixed .ecard-acts .btn{flex:1 1 auto}
+  body.wb-fixed .hdr{padding:4px var(--wb-s3);gap:4px}
+  body.wb-fixed .hdr-row{gap:var(--wb-s2)}
+  body.wb-fixed .metrics{padding-top:4px}
+}
 @media(max-width:640px){
   body{font-size:var(--wb-fs-md)}
   .wrap{padding:var(--wb-s2) var(--wb-s2) var(--wb-s6);gap:var(--wb-s2)}
@@ -413,7 +449,37 @@ const PROTO_SCRIPT = `(function(){
     });
   }
 
-  function isMobile(){ return window.matchMedia ? window.matchMedia('(max-width:640px)').matches : window.innerWidth <= 640; }
+  /**
+   * 「手机/触屏」判定 —— 用于固定上下两栏 + 逐条同步。
+   *
+   * 不只按宽度：折叠屏**展开态**常落在 641~1024（华为 Mate X 竖屏 ~740、Pura X 阔屏 ~ 660–740、
+   * iPhone Fold 展开 ~ 700–900、三星 Fold 展开 ~ 690–900）→ 只写 max-width:640 会漏掉它们。
+   * 口径：窄屏（≤640）**或** 触屏设备（pointer:coarse）→ 都走后固定两栏（touch-first 交互就按手机来）。
+   * 桌面（pointer:fine 且宽 >640）→ 正常双栏。
+   */
+  function isMobile(){
+    if(!window.matchMedia) return window.innerWidth <= 640;
+    if(window.matchMedia('(max-width:640px)').matches) return true;
+    if(window.matchMedia('(pointer:coarse)').matches) return true;
+    return false;
+  }
+
+  /**
+   * 「触屏横屏 → 左右两栏」：手机横屏（844×390）、折叠屏展开横屏（1100×740）→ 两栏**左右并排**。
+   * 判据与 css 的 @media(max-width:1024px) and (pointer:coarse) and (orientation:landscape) 同源。
+   */
+  function isLandscapeTwoCol(){
+    if(!isMobile()) return false;
+    if(!window.matchMedia) return false;
+    return window.matchMedia('(orientation:landscape)').matches && window.innerWidth <= 1024;
+  }
+
+  /** 横屏两栏：对侧那条滚到同一条的**同一高度**（水平并排时的 alignPanes 口径，与桌面一致）。 */
+  function alignPanesAcross(srcBox, srcEl, dstBox, dstEl){
+    var srcY = srcEl.getBoundingClientRect().top - srcBox.getBoundingClientRect().top;
+    var dstTop = dstEl.getBoundingClientRect().top - dstBox.getBoundingClientRect().top + dstBox.scrollTop;
+    dstBox.scrollTo({ top: Math.max(0, dstTop - srcY), behavior: 'smooth' });
+  }
 
   /** 手机版：把目标条滚到**它所在滚动容器的顶部**（固定上下两栏，各自内滚 → 只滚容器，不滚整页）。 */
   function scrollIntoViewMobile(el){
@@ -437,25 +503,43 @@ const PROTO_SCRIPT = `(function(){
     const dstBox = sourceSide === 'left' ? rightBox : leftBox;
     const srcEl  = sourceSide === 'left' ? markEl : cardEl;
     const dstEl  = sourceSide === 'left' ? cardEl : markEl;
+    if(isLandscapeTwoCol()){
+      // 横屏两栏并排：对侧滚到同一条的同一高度（与桌面口径一致）
+      return alignPanesAcross(srcBox, srcEl, dstBox, dstEl);
+    }
     const srcY = srcEl.getBoundingClientRect().top - srcBox.getBoundingClientRect().top;
     const dstTop = dstEl.getBoundingClientRect().top - dstBox.getBoundingClientRect().top + dstBox.scrollTop;
     dstBox.scrollTo({ top: Math.max(0, dstTop - srcY), behavior: 'smooth' });
   }
 
-  /** 从容器里挑「最靠顶」的可见条目（卡片或 mark 都认 data-cid）。 */
+  /**
+   * 从容器里挑「最靠顶」的条目（卡片或 mark 都认 data-cid）。
+   *
+   * 关键：**不要求可见**。左栏 mark 之间可能隔着几百 px 正文（一条 mark 在 833、下一条 1190），
+   * 滚到中间时视口里可能一个 mark 都没有 → 若「可见才算」就会返回 null、退回右栏兜底 → 把左栏拉回去（弹回）。
+   * 改为：取「中心离视口中心最近」的那一条（最近邻，永远有解）。可见的那条优先（可见里取 top 最近）。
+   */
   function topVisibleCid(box, sel){
     if(!box) return null;
     var els = box.querySelectorAll(sel);
     if(!els.length) return null;
-    var best = null, bestD = 1e9;
-    var boxTop = box.getBoundingClientRect().top;
+    var boxRect = box.getBoundingClientRect();
+    var boxTop = boxRect.top, boxBottom = boxRect.bottom;
+    var vis = null, visD = 1e9;
+    var near = null, nearD = 1e9;
+    var mid = (boxTop + boxBottom) / 2;
     els.forEach(function(el){
       var r = el.getBoundingClientRect();
-      if(r.bottom <= boxTop || r.top >= box.getBoundingClientRect().bottom) return;
-      var d = Math.abs(r.top - boxTop);
-      if(d < bestD){ bestD = d; best = el; }
+      var c = (r.top + r.bottom) / 2;
+      var dn = Math.abs(c - mid);
+      if(r.bottom > boxTop && r.top < boxBottom){
+        var dv = Math.abs(r.top - boxTop);
+        if(dv < visD){ visD = dv; vis = el; }
+      }
+      if(dn < nearD){ nearD = dn; near = el; }
     });
-    return best && best.dataset && best.dataset.cid ? best.dataset.cid : null;
+    var pick = vis || near;
+    return pick && pick.dataset && pick.dataset.cid ? pick.dataset.cid : null;
   }
 
   /**
@@ -486,8 +570,16 @@ const PROTO_SCRIPT = `(function(){
       if(m) m.classList.add('mark-active');
     }
     // 把「另一栏」同步滚到同一条（避免互相打架：只滚非来源那一栏）
-    if(sourceSide === 'left') scrollIntoViewMobile(rightBox.querySelector('.ecard[data-cid="'+cid+'"]'));
-    else if(sourceSide === 'right') scrollIntoViewMobile(leftBox.querySelector('[data-cid="'+cid+'"]'));
+    var dstEl = sourceSide === 'left' ? rightBox.querySelector('.ecard[data-cid="'+cid+'"]') : leftBox.querySelector('[data-cid="'+cid+'"]');
+    if(!dstEl) return;
+    if(isLandscapeTwoCol()){
+      // 横屏两栏并排：跟桌面一样「水平对齐」（对侧滚到同一条同高）
+      var dstBox = sourceSide === 'left' ? rightBox : leftBox;
+      var srcEl = sourceSide === 'left' ? leftBox.querySelector('[data-cid="'+cid+'"]') : rightBox.querySelector('.ecard[data-cid="'+cid+'"]');
+      if(srcEl) alignPanesAcross(sourceSide === 'left' ? leftBox : rightBox, srcEl, dstBox, dstEl);
+      return;
+    }
+    scrollIntoViewMobile(dstEl);
   }
   var _scrollT = null;
   function onPaneScroll(side){
@@ -513,11 +605,55 @@ const PROTO_SCRIPT = `(function(){
     if(sourceSide) alignPanes(sourceSide, cid);
   }
 
+  /**
+   * 操作（修改 / 确认修改 / 跳过 / 全文修改）完成后 → **自动滑到下一条**（desktop + 手机都生效）。
+   *
+   * 口径：以「操作前那份可见列表」的**下一条**为准（filteredComments() 是派生的，操作后它的成员会变，
+   * 所以先把操作前的顺序存进 S.prevVis，再取 done 之后的 next）。若 done 已是最后一条 → 回卷到第一条；
+   * 没有再下一条（列表空）→ 什么都不做。滚到那一条：卡片容器滚到卡片顶，原稿容器滚到它对应的 mark 顶。
+   */
+  function advanceAfterAction(doneCid){
+    var prev = S.prevVis || [];
+    var nextCid = null;
+    var at = prev.indexOf(doneCid);
+    if(at >= 0){
+      for(var i = at + 1; i < prev.length; i++){
+        // 找下一个「还没处理掉」的（这次操作后它可能还在；若已被处理就继续向后找）
+        var c = prev[i];
+        if(c && c !== doneCid) { nextCid = c; break; }
+      }
+      if(!nextCid && at > 0) nextCid = prev[0] || null; // 末尾 → 回卷到第一条
+    }
+    if(!nextCid){
+      var vis = filteredComments();
+      if(vis.length) nextCid = vis[0].commentId;
+    }
+    if(!nextCid) return;
+    S.activeId = nextCid;
+    setActive(nextCid, null);            // 高亮（两栏）
+    scrollToActive();                    // 滚到它（桌面：两栏各自滚；手机：两栏容器各自滚）
+  }
+
+  /** 把 active 那一条滚进两条栏的视口：桌面两栏各自的 scroll 容器；手机（固定上下两栏）同容器内滚。 */
+  function scrollToActive(){
+    if(!S.activeId) return;
+    var leftBox = $('manuscriptTextView'), rightBox = $('cardsContainer');
+    if(leftBox){
+      var m = leftBox.querySelector('[data-cid="'+S.activeId+'"]');
+      if(m) scrollIntoViewMobile(m);
+    }
+    if(rightBox){
+      var c = rightBox.querySelector('.ecard[data-cid="'+S.activeId+'"]');
+      if(c) scrollIntoViewMobile(c);
+    }
+  }
+
   function renderWorkbench(){
     var d = S.data; if(!d || !d.loaded) return;
     var bm = d.bm || { chapters: [], blocks: [] };
     var allComments = (d.effective && d.effective.comments) || [];
     var vis = filteredComments();
+    S.prevVis = vis.map(function(c){ return c.commentId; });
     var vc = $('visibleCount'); if(vc) vc.textContent = String(vis.length);
 
     // Left collapsible Book TOC sidebar
@@ -672,13 +808,16 @@ const PROTO_SCRIPT = `(function(){
 
         if(!isFixed(c) && !isSkipped(c)){
           var acts = el('div','ecard-acts');
-          var actType = c.confirmState === 'pending' ? 'confirm' : 'adopt';
+          // ActionKind 里没有 'confirm'（只有 adopt/dismiss/edit/batch_adopt/undo/override_severity/seen/mark_needs_fix）；
+          // doAdopt 对 actionPolicy==='confirm' 的条目会把 confirmState 置 confirmed。所以一律发 'adopt'。
+          var actType = 'adopt';
           var fixBtn = el('button','btn btn-primary btn-sm', c.confirmState === 'pending' ? '确认修改' : '修改');
           fixBtn.addEventListener('click', function(){
-            jpost('/api/action', { commentId: c.commentId, action: actType }).then(function(r){
+            var doneCid = c.commentId;
+            jpost('/api/action', { commentId: doneCid, action: actType }).then(function(r){
               toast(c.confirmState === 'pending' ? '已确认修改，书稿已同步' : '已修改，书稿已同步');
               if(r && r.effective) applyServerPatch(r);
-              return loadWorkbench(false);
+              return loadWorkbench(false).then(function(){ try { advanceAfterAction(doneCid); } catch(e){} });
             }).catch(function(e){ toast('操作失败：'+e.message); });
           });
           acts.appendChild(fixBtn);
@@ -696,10 +835,11 @@ const PROTO_SCRIPT = `(function(){
 
           var skipBtn = el('button','btn btn-sm','跳过');
           skipBtn.addEventListener('click', function(){
-            jpost('/api/action', { commentId: c.commentId, action: 'dismiss' }).then(function(r){
+            var doneCid = c.commentId;
+            jpost('/api/action', { commentId: doneCid, action: 'dismiss' }).then(function(r){
               toast('已跳过');
               if(r && r.effective) applyServerPatch(r);
-              return loadWorkbench(false);
+              return loadWorkbench(false).then(function(){ try { advanceAfterAction(doneCid); } catch(e){} });
             }).catch(function(e){ toast('操作失败：'+e.message); });
           });
           acts.appendChild(skipBtn);
@@ -886,10 +1026,12 @@ const PROTO_SCRIPT = `(function(){
   $('confirmApplyAllBtn').addEventListener('click', function(){
     if(!S.pendingBatch) return;
     var ids = S.pendingBatch.ids;
+    var doneCid = S.pendingBatch.c && S.pendingBatch.c.commentId ? S.pendingBatch.c.commentId : (ids && ids[0]);
     closeModal();
-    jpost('/api/batch_adopt', { commentIds: ids }).then(function(){
+    jpost('/api/batch_adopt', { commentIds: ids }).then(function(r){
       toast('已全文批量修改 ' + ids.length + ' 处');
-      return loadWorkbench(false);
+      if(r && r.effective) applyServerPatch(r);
+      return loadWorkbench(false).then(function(){ try { advanceAfterAction(doneCid); } catch(e){} });
     }).catch(function(e){ toast('批量修改失败：' + e.message); });
   });
 

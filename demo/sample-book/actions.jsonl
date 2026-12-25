@@ -1,2 +1,6 @@
 {"action":"edit","anchor":{"blockId":"ch03.b003","charStart":158,"charEnd":163,"quoteSelector":{"exact":"。总而言之","prefix":"形成了较为成熟的做法，并在知识管理方面积累了经验","suffix":"，分类理论和生命周期管理的共同作用，构成了文献学"}},"before":{"blockId":"ch03.b003","charStart":158,"charEnd":163,"text":"。总而言之"},"after":{"blockId":"ch03.b003","charStart":158,"charEnd":158,"text":""},"offsetsAfter":{"c-003-ad4d2da8":null},"source":"ui","actor":"editor","seq":1,"at":"2026-12-22T02:44:28.296Z","actionId":"act-1-5a5e1d2a"}
 {"action":"batch_adopt","batchId":"ui-1797907750820","commentIds":["c-008-81979feb","c-008-ef863a58"],"source":"ui","actor":"editor","seq":2,"at":"2026-12-22T02:49:10.829Z","actionId":"act-2-678bfe67"}
+{"commentId":"c-003-234d3d7c","action":"dismiss","source":"ui","actor":"editor","seq":3,"at":"2026-12-25T00:11:59.594Z","actionId":"act-3-d90479d9"}
+{"commentId":"c-004-acbca890","action":"dismiss","source":"ui","actor":"editor","seq":4,"at":"2026-12-25T00:12:06.183Z","actionId":"act-4-2f862077"}
+{"commentId":"c-006-f3f4d522","action":"dismiss","source":"ui","actor":"editor","seq":5,"at":"2026-12-25T00:12:26.676Z","actionId":"act-5-b35127e9"}
+{"commentId":"c-001-802925e7","action":"adopt","source":"ui","actor":"editor","seq":6,"at":"2026-12-25T00:20:32.713Z","actionId":"act-6-5a276eb0"}
