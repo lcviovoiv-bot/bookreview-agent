@@ -35,7 +35,7 @@ test('自进化词库：新增词对规则 → 新书稿 runMechanical 自动 10
       sourcePath: 'draft-b.md',
       chapters: [{ chapterId: 'ch01', title: '第一章', blockIds: ['b1'] }],
       blocks: [
-        { blockId: 'b1', chapterId: 'ch01', type: 'paragraph', text: '据史料记载，司马迁著《汉书》详述西汉典制。', excluded: false },
+        { blockId: 'b1', chapterId: 'ch01', type: 'paragraph', text: '据史料记载，司马迁著《汉书》详述西汉典制。' },
       ],
     } as unknown as BookMap
 

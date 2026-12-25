@@ -819,7 +819,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const { parseDocument } = (await import('../doc/index.ts')) as unknown as {
           parseDocument: (p: string) => Promise<{ blocks: { text?: string }[] }>
         }
-        const parsed = await parseDocument(saved.filePath)
+        const parsed = await parseDocument(saved.path)
         const origText = (state.bm.blocks ?? []).map((b) => String(b.text ?? '')).join('\n')
         const finalText = (parsed.blocks ?? []).map((b) => String(b.text ?? '')).join('\n')
         const pairs = mineConfusionPairs(origText, finalText)
