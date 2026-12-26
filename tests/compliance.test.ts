@@ -486,3 +486,19 @@ test('rev-docedit #2/#3/#6/#7：作者后缀、三级字降噪、核心部位/mi
   const r = computeErrorRate({ comments: [mixedPunct], totalChars: 10000 })
   assert.equal(r.weightedErrors, 0.1)
 })
+
+test('rev-docedit #9：页眉作者署名后缀归一化（「张三」vs「张三 著」不误报）', () => {
+  assert.equal(checkHeaderConsistency({ headers: ['张三'], canonicalAuthor: '张三 著' }).items.length, 0)
+  assert.equal(checkHeaderConsistency({ headers: ['张三丰'], canonicalAuthor: '张三 著' }).items.length, 1)
+})
+
+test('rev-docedit #10 / #8：合规披露只在合规小节内检「待核」；clip 不劈开代理对', async () => {
+  const { clip } = await import('../src/report/shared.ts')
+  assert.equal(clip('😀'.repeat(5), 4), '😀…')
+  const compliance = runCompliance({ expectsMajorTopicFiling: true, totalChars: 100000 })
+  assert.ok(compliance.publishingRisks.risks.length > 0)
+  const d = doc([])
+  const md = renderReport(d, { compliance }).replace(/待核/g, '核对')
+  const r = auditReview({ doc: d, reportMd: md, compliance })
+  assert.equal(r.checks.find(c => c.id === 'disclosure-compliance')?.ok, false)
+})

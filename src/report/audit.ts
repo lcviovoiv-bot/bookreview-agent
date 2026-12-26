@@ -413,9 +413,13 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
     }
     if (input.compliance) {
       // 合规披露：报告必须含合规小节；有 risk 项时必须出现「待核」；不得出现禁语（已由上方全面检查）。
-      const hasSection = reportMd.includes('出版国标合规补丁')
+      // rev-docedit #10：只在合规小节切片内检「待核」；全文检索会被 12.4「待核清单」字样
+      // 恒真击穿（reportMd 总含「待核」→ 该断言近乎失效）。
+      const secIdx = reportMd.indexOf('出版国标合规补丁')
+      const hasSection = secIdx >= 0
+      const secSlice = hasSection ? reportMd.slice(secIdx, secIdx + 6000) : ''
       const riskN = input.compliance.publishingRisks?.risks?.length ?? 0
-      const riskDisclosed = riskN === 0 || reportMd.includes('待核')
+      const riskDisclosed = riskN === 0 || secSlice.includes('待核')
       const ok = hasSection && riskDisclosed
       push(
         'disclosure-compliance',

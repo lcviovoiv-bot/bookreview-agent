@@ -127,5 +127,13 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - **自进化**：`004064d` 补全 auto-learn 闭环（配置/来源标签/inline edit 请求形状/server 读取）；`c1f0d3d` + 后续加自动学习防污染护栏（普通改稿/数字改写不入库）、`DEFAULT_LEARNED_DIR` 锚定仓库根、tmp/空目录隔离、`editInputFrom` 校验后再学习、`runtime.reasoningEffort` 接线、`cmdEval` 全参数转发与退出码、`gate.ts` Phase1 不许 SKIP、`today()` 本地日历日。
 - **rev-viewer**：P0 adopt 空可选链 500、P1 `revisedView` 重写/手改进场/左栏坐标投影/`advanceAfterAction` 跳回第一条、CSRF 收紧、cid 转义等 11 条全处理。
 - **rev-docedit**：tex ReDoS（30× `\noindent` 27s → 33ms）、作者「 著」后缀误报、三级字过度降噪、核心部位/mixedScript 权重、auditFix 豁免 human 通道。
-- **当前门禁（2026-12-26 实测）**：`tsc` 0 错；`node --test tests/*.test.ts` **1170/1170 PASS**；`node eval/ci-assert.ts` 15/15 ok；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true（40/40）；`node eval/gate.ts` **10 步全 PASS，exit 0**。
+- **当前门禁（2026-12-26 实测）**：`tsc` 0 错；`node --test tests/*.test.ts` **1172/1172 PASS**；`node eval/ci-assert.ts` 15/15 ok；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true（40/40）；`node eval/gate.ts` **10 步全 PASS，exit 0**。
 - 未处理的 P2/P3 及设计口径已在 `docs/DECISIONS.md` D-072 如实记录（非阻断）。
+
+### 2026-12-26 续：P2/P3 补修
+
+- `cli.ts`：`--help` exit 0（parseArgs 前判原始 argv，修 #10 实测仍为 1 的残留）、新增 `--version`；`cmdRecheck` 按 `runResult.ok===false` 返回 1（#8）。
+- `report/shared.ts`：`clip()` 不劈开 UTF-16 代理对（rev-docedit #8）。
+- `compliance/checks.ts`：页眉作者双侧归一化（rev-docedit #9）。
+- `report/audit.ts`：`disclosure-compliance` 只在「出版国标合规补丁」小节切片内检「待核」（rev-docedit #10）。
+- 回归测试 +2 → **1172/1172**；gate 10 步全 PASS exit 0。

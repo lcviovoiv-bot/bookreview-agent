@@ -22,7 +22,10 @@ export function clip(text: string, max: number): string {
   const t = text ?? ''
   if (t.length <= max) return t
   if (max <= 1) return '…'
-  return t.slice(0, max - 1).trimEnd() + '…'
+  // rev-docedit #8：按 UTF-16 切可能劈开代理对（'😀'.repeat(5) → '\ud83d…' 孤立代理 → 写 utf8 变 U+FFFD）
+  let cut = t.slice(0, max - 1)
+  if (/[\uD800-\uDBFF]/.test(cut.slice(-1)) && !/[\uDC00-\uDFFF]/.test(cut.slice(-1))) cut = cut.slice(0, -1)
+  return cut.trimEnd() + '…'
 }
 
 /**

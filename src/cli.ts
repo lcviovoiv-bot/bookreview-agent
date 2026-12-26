@@ -571,15 +571,31 @@ async function cmdRecheck(a: Args): Promise<number> {
     },
   })
   outJson(res)
-  return 0
+  // rev-cli #8：recheck 实质重跑失败时（runResult.ok===false）不再恒 exit 0；plan-only 仍为 0
+  const runOk = res.runResult && typeof res.runResult === 'object' ? res.runResult.ok : undefined
+  return runOk === false ? 1 : 0
 }
 
 // ---------------------------------------------------------------- main
 
 async function main(): Promise<number> {
-  const a = parseArgs(process.argv.slice(2))
+  // rev-cli #10：parseArgs 会把 `--help` / `--version` 吸收成 flag → 必须在 parseArgs 之前看原始 argv。
+  const argv = process.argv.slice(2)
+  if (argv.includes('--version') || argv.includes('-v')) {
+    let version = '1.7.0'
+    try {
+      const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as { version?: string }
+      if (typeof pkg.version === 'string') version = pkg.version
+    } catch { /* 读不到时回退常量 */ }
+    process.stdout.write(`${version}\n`)
+    return 0
+  }
+  if (argv.length === 0 || argv[0] === 'help' || argv.includes('--help') || argv.includes('-h')) {
+    process.stdout.write(USAGE)
+    return argv.length === 0 ? 1 : 0
+  }
+  const a = parseArgs(argv)
   const cmd = a._[0]
-  if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') { process.stdout.write(USAGE); return cmd ? 0 : 1 }
   if (bool(a.flags.debug)) setLogLevel('debug')
   switch (cmd) {
     case 'doctor': return cmdDoctor(a)

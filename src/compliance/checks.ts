@@ -204,7 +204,10 @@ export function checkHeaderConsistency(input: {
     .map(h => (typeof h === 'string' ? h.replace(/\s+/g, ' ').trim() : ''))
     .filter(h => h.length > 0)
   const title = (input.canonicalTitle ?? '').replace(/\s+/g, '').trim()
-  const author = (input.canonicalAuthor ?? '').replace(/\s+/g, '').trim()
+  // rev-docedit #9：页眉作者双侧归一化（去空白 + 剥「著/编著/主编/译」等署名后缀）→
+  // 版权页「张三 著」与页眉「张三」不再误报（#2 修了 extract，这里保护外部直接调用）。
+  const normAuthor = (s: string): string => s.replace(/\s+/g, '').replace(/(?:等|合著|编著|副主编|主编|译者|译|撰|著)+$/, '')
+  const author = normAuthor(input.canonicalAuthor ?? '')
   const items: HeaderConsistencyItem[] = []
   const push = (kind: HeaderConsistencyItem['kind'], header: string, canonical: string, message: string): void => {
     items.push({
@@ -230,8 +233,8 @@ export function checkHeaderConsistency(input: {
       if (near) push('页眉书名', h, input.canonicalTitle ?? '', '页眉书名与版权页 / 书名页记录不一致；请逐条确认页眉用字（不得全文批量替换）。')
     }
     if (author) {
-      const exact = cands.some(c => c.replace(/\s+/g, '') === author)
-      const near = !exact && cands.some(c => nearVariant(c, author))
+      const exact = cands.some(c => normAuthor(c) === author)
+      const near = !exact && cands.some(c => nearVariant(normAuthor(c), author))
       if (near) push('页眉作者', h, input.canonicalAuthor ?? '', '页眉作者署名与版权页 / 书名页记录不一致；请逐条确认页眉用字（不得全文批量替换）。')
     }
   }

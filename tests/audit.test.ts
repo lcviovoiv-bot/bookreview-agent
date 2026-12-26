@@ -867,3 +867,4 @@ test('auditFix：human change 与 skipped 同 commentId 共存属设计行为，
   const bad = auditFix({ ...inp, changes: [...inp.changes, { changeId: 'chg-confirm-x', commentId: ID.kb2, channel: 'confirm', source: 'rule' }] })
   assert.equal(bad.checks.find(c => c.id === 'fidelity-excludes-skipped')?.ok, false)
 })
+
