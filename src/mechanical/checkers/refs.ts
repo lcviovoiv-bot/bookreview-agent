@@ -498,18 +498,43 @@ export function runRefsAudit(bm: BookMap, opts: RefAuditOptions = {}): RefAuditR
       const old = block.text.slice(a.charStart, a.charEnd)
       if (old.length === 0) continue
       const issues: string[] = []
+      const semanticIssues: string[] = []
       if (!e.docType) issues.push('缺文献类型标识（如 [M]、[J]、[D]）')
       if (e.authors.length === 0) issues.push('缺作者')
       if (!e.title) issues.push('缺题名')
       if (!e.year) issues.push('缺出版年')
-      if (e.authors.length > 0 && e.title) {
-        // 作者与题名之间应为「. 」（半角句点 + 空格）：看文献类型标识之前的 head 部分
-        const dtIdx = DOC_TYPE_RE.exec(old)
-        const headRaw = (dtIdx ? old.slice(0, dtIdx.index) : old).replace(ID_PREFIX_RE, '').trim()
-        if (headRaw.length > 0 && !/[.．]\s+/.test(headRaw)) {
-          issues.push('作者与题名之间缺「. 」分隔')
-        }
+      // 语义级题录异常（D-078）：只报明显的机读/录入损坏线索，不下「伪造/不存在」断言。
+      // 作者名中的连续非字母噪声（如 "A H a L V G"、"AH DLVG"）或 "(none)" / "(Complete)" 占位符
+      const authorBlob = e.authors.join(' ')
+      if (/\(\s*(?:none|complete|unknown|n\/a)\s*\)/i.test(authorBlob)) {
+        semanticIssues.push('作者字段含占位文本，须核对原始题录')
       }
+      if (/[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(authorBlob) && /[A-Za-z]{4,}/.test(e.title ?? '')) {
+        // 拉丁字母作者名中连续 ≥3 个全大写词（如 "A H a L V G" / "AH DLVG"）→ 疑似 OCR/解析串列
+        const upperRuns = authorBlob.match(/\b[A-Z]{2,}\b/g) ?? []
+        if (upperRuns.length >= 2) semanticIssues.push('作者姓名疑似大小写或解析异常，须核对原始题录')
+      }
+      if (e.pages && /(?:^|[:：\-–—])\s*0\s*[-–—~]\s*\d/.test(e.pages)) {
+        semanticIssues.push('页码起始为 0，须核对页码字段')
+      }
+      const pageRange = /[:：]\s*(\d{1,4})\s*[-–—~]\s*(\d{1,4})\b/.exec(old)
+      if (pageRange && Number(pageRange[1]) === 0) {
+        semanticIssues.push('页码起始为 0，须核对页码字段')
+      }
+      if (/\b\d{6}\s*-\s*\d{2}\b/.test(old)) {
+        semanticIssues.push('页码范围含疑似挤压数字（缺空格或连字符），须核对')
+      }
+      if (e.year && e.journal && !e.volume && !e.issue && !e.pages) {
+        semanticIssues.push('期刊题录缺卷、期、页码，须核对是否解析遗漏')
+      }
+      if (e.docType === 'J' && e.authors.length > 0 && e.title && /(?:^|\s)(?:Dk|NA|N\/A)(?:\s|$)/.test(old)) {
+        semanticIssues.push('题录含可疑缩写字段，须核对')
+      }
+      // 与正文一致性的弱线索：题录作者全为单字母缩写串（如 "A S S A"）且无正常姓氏形态
+      if (e.authors.length >= 3 && e.authors.every((a) => /^[A-Za-z](?:\s+[A-Za-z]){0,2}$/.test(a.trim()) && !/[a-z]{2,}/.test(a.trim()))) {
+        semanticIssues.push('作者姓名疑似被拆成单字母组合，须核对原始题录')
+      }
+      issues.push(...semanticIssues)
       if (issues.length === 0) continue
       const lite = issues.filter((s) => s !== '缺文献类型标识（如 [M]、[J]、[D]）')
       findings.push(
@@ -518,8 +543,8 @@ export function runRefsAudit(bm: BookMap, opts: RefAuditOptions = {}): RefAuditR
           message: `题录轻量格式偏差（GB/T 7714）：${issues.join('；')}`,
           category: CAT,
           severity: 'MINOR',
-          triage: lite.length > 0 ? 'suspected' : 'hint',
-          detail: { issues, docType: e.docType ?? null },
+          triage: semanticIssues.length > 0 ? 'suspected' : (lite.length > 0 ? 'suspected' : 'hint'),
+          detail: { issues, semanticIssues, docType: e.docType ?? null },
         }),
       )
     }

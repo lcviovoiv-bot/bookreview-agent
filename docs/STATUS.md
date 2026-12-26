@@ -161,3 +161,10 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 修复 `applyEraGuard` 把同块内所有批注误改成纪年条目的 fallback 缺陷；补回归 1 条。
 - 用程序化护栏重算 `demo/first-chapter` 快照与 effective：仅 `c-001-68db92c0` 修正为锚点 `1776年` (6-11) → `1775年`（effective BLOCKER/error），其余 15 条不变；8790 已重启加载。
 - 回归测试 **1181/1181**，gate 10 步 PASS。
+
+### 2026-12-26 续：D-078 机械层 + LLM 层学术检查能力升级
+
+- 新增第 7 个机械检查器 `academic`（`src/mechanical/checkers/academic.ts`）：统计方法声明缺口 / 负值 R² / 正文↔图表方向矛盾 / 图题单位与公式变量释义 / PDF 缺字与内部修订备注 / 定式空格密度降噪。
+- `C-REF-FORMAT` 扩题录语义级异常（作者占位符/串列乱码、页码 `0-`、挤压页码、期刊缺卷期页），全部 suspected/hint、最高 MINOR。
+- 9 通道 FTS 词表与 C5/C6/C7/C9 提示词、3 路 verifier 透镜升级至学术方法与题录/图表/公式/数据一致性导向；LLM 候选约束不变。
+- 回归测试 +11（`tests/academic.test.ts`）→ **1192/1192 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（eval 100%、adversarial 0.148 条/万字、latechapter 16/16、perf 93.5%）。

@@ -37,11 +37,12 @@ import { checkDuplicate } from './checkers/duplicate.ts'
 import { runRefsAudit } from './checkers/refs.ts'
 import type { RefAuditOptions, RefAuditResult } from './checkers/refs.ts'
 import { checkCrossChapter } from './checkers/crosschapter.ts'
+import { checkAcademicIntegrity } from './checkers/academic.ts'
 import { runMechanicalCoverage } from './coverage-mech.ts'
 import { loadLearnedRules } from '../store/learned.ts'
 
 /** 机械层检查器 id（checkerId 冻结；与 MechError.checkerId 同表）。 */
-export const MECHANICAL_CHECKER_IDS = ['rules', 'numbering', 'arithmetic', 'duplicate', 'refs', 'crosschapter'] as const
+export const MECHANICAL_CHECKER_IDS = ['rules', 'numbering', 'arithmetic', 'duplicate', 'refs', 'crosschapter', 'academic'] as const
 export type MechanicalCheckerId = (typeof MECHANICAL_CHECKER_IDS)[number]
 
 /** 测试注入点（可选；生产调用不传）。 */
@@ -50,6 +51,7 @@ export interface MechanicalOverrides {
   arithmetic?: (bm: BookMap) => MechFinding[]
   duplicate?: (bm: BookMap) => MechFinding[]
   crosschapter?: (bm: BookMap) => MechFinding[]
+  academic?: (bm: BookMap) => MechFinding[]
   refs?: (bm: BookMap, opts: RefAuditOptions) => RefAuditResult
 }
 
@@ -241,10 +243,14 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
   const crossFn = opts.overrides?.crosschapter ?? ((b: BookMap) => checkCrossChapter(b, opts.ledger, { severity: opts.crossChapterSeverity ?? 'MAJOR' }))
   findings.push(...safe<MechFinding[]>('crosschapter', () => crossFn(bm) ?? [], []))
 
-  // ---- 7) 收尾：去重 + 排序（确定性）----
+  // ---- 7) academic：统计/图表/公式/PDF 生产线索（D-078）----
+  const academicFn = opts.overrides?.academic ?? checkAcademicIntegrity
+  findings.push(...safe<MechFinding[]>('academic', () => academicFn(bm) ?? [], []))
+
+  // ---- 8) 收尾：去重 + 排序（确定性）----
   const finalFindings = finalizeFindings(bm, findings)
 
-  // ---- 8) 覆盖账本（100% 块扫描；有检查器抛错 → failedCheckers 记入，本次标「未完成」）----
+  // ---- 9) 覆盖账本（100% 块扫描；有检查器抛错 → failedCheckers 记入，本次标「未完成」）----
   const failedCheckers = [...new Set(errors.map((e) => e.checkerId))]
   const coverage = safe('coverage', () => runMechanicalCoverage(bm, finalFindings, errors), {
     scannedBlocks: 0,
@@ -268,5 +274,13 @@ export { runRefsAudit, checkRefs, parseReferences, parseRefEntry, scanCitations 
 export type { RefAuditOptions, RefAuditResult } from './checkers/refs.ts'
 export { checkCrossChapter } from './checkers/crosschapter.ts'
 export type { CrossChapterOptions } from './checkers/crosschapter.ts'
+export {
+  checkAcademicIntegrity,
+  checkStatisticalReporting,
+  checkTableTextContradiction,
+  checkFigureFormulaIntegrity,
+  checkPdfProductionSignals,
+  checkFormulaicDensity,
+} from './checkers/academic.ts'
 export { mkFinding, scannableBlocks, blockIndexMap, parseCnOrArabicNumber, normalizeNumberToken } from './checkers/common.ts'
 export type { FindingSeed } from './checkers/common.ts'

@@ -222,11 +222,11 @@ export const CHANNEL_FTS_QUERIES: Readonly<Record<string, string>> = {
   C2: '"一致" OR "矛盾" OR "术语" OR "数值"',
   C3: '"论证" OR "因果" OR "因此" OR "结论"',
   C4: '"概念" OR "定义" OR "术语" OR "解释"',
-  C5: '"引文" OR "引用" OR "文献" OR "出处"',
-  C6: '"数据" OR "年份" OR "数字" OR "事实"',
-  C7: '"证据" OR "样本" OR "实验" OR "方法"',
-  C8: '"问题" OR "争议" OR "局限" OR "不足"',
-  C9: '"表格" OR "图" OR "公式" OR "变量"',
+  C5: '"引文" OR "引用" OR "文献" OR "出处" OR "作者" OR "题录" OR "页码"',
+  C6: '"数据" OR "年份" OR "数字" OR "事实" OR "样本" OR "模型" OR "拟合"',
+  C7: '"证据" OR "样本" OR "实验" OR "方法" OR "方差" OR "检验" OR "显著" OR "统计"',
+  C8: '"问题" OR "争议" OR "局限" OR "不足" OR "备注" OR "修订"',
+  C9: '"表格" OR "图" OR "公式" OR "变量" OR "单位" OR "坐标轴" OR "图题"',
 }
 
 /** 确定性切片：按码点截断，避免半个代理对。 */
