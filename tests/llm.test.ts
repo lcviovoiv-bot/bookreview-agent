@@ -664,6 +664,25 @@ test('doctor：端点不可达 → 全部回退默认值 + warnings，不抛', a
   assert.ok(!Number.isNaN(Date.parse(info.probedAt)))
 })
 
+test('doctor (D-074)：probeOk 结构化判活——能力探针降级仍 true，整体失败才 false', async () => {
+  // 正常 chat 2xx + response_format 400 + throughput 0（可用端点的正常降级）
+  await withStub((req) => {
+    const hasJson = req.body && typeof req.body === 'object' && 'response_format' in req.body
+    if (hasJson) return { status: 400, json: { error: { message: 'unsupported response_format' } } }
+    return { status: 200, json: { choices: [{ message: { content: '{"ok":true}' } }], usage: { prompt_tokens: 5, completion_tokens: 0 } } }
+  }, async (stub) => {
+    const info = await runDoctor(stub.baseUrl, 'stub-model', undefined, { timeoutMs: 1000 })
+    assert.equal(info.probeOk, true)
+    assert.equal(info.jsonMode, false)
+    assert.ok((info.warnings ?? []).some(w => /response_format|jsonMode/.test(w)))
+  })
+  // 全 500
+  await withStub(() => ({ status: 500, json: { error: { message: 'boom' } } }), async (stub) => {
+    const info = await runDoctor(stub.baseUrl, 'stub-model', undefined, { timeoutMs: 1000 })
+    assert.equal(info.probeOk, false)
+  })
+})
+
 test('doctor：端点全部 500 → 不抛，回退默认值', async () => {
   await withStub(() => ({ status: 500, json: { error: { message: 'boom' } } }), async (stub) => {
     const info = await runDoctor(stub.baseUrl, 'stub-model', undefined, { timeoutMs: 1000 })

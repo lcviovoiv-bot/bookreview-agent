@@ -159,9 +159,11 @@ function tokensOf(usage: unknown, text: string): { p: number; c: number } {
 export async function runDoctor(baseUrl: string, model: string, apiKey?: string, opts: DoctorOpts = {}): Promise<RuntimeInfo> {
   const info = defaultRuntime(baseUrl, model)
   const warnings: string[] = []
+  // rev-cli #9：端点是否至少有一次 chat 探针拿到 2xx（结构化 probeOk，供 cmdDoctor 判退出码）
+  let probeOk = false
   info.source = opts.source ?? detectSource(baseUrl)
   const dis = opts.disable ?? {}
-    let fetchImpl: typeof fetch | undefined
+  let fetchImpl: typeof fetch | undefined
   try {
     fetchImpl = opts.fetchImpl ?? globalThis.fetch
     if (typeof fetchImpl !== 'function') throw new Error('当前运行时不提供 fetch')
@@ -201,11 +203,15 @@ export async function runDoctor(baseUrl: string, model: string, apiKey?: string,
     let maxOutKnown = meta.maxOutputTokens !== null
 
     // 探针公共函数：发一条最小 chat。
-    const probeChat = async (extra: Record<string, unknown>, content: string, maxTokens: number): Promise<RawRes> =>
-      req(doFetch, chatUrl, {
+    // rev-cli #9：记录端点是否至少有一次 chat 2xx（结构化 probeOk），cmdDoctor 不再扫中文 warning 文本。
+    const probeChat = async (extra: Record<string, unknown>, content: string, maxTokens: number): Promise<RawRes> => {
+      const r = await req(doFetch, chatUrl, {
         method: 'POST', apiKey: auth, timeoutMs,
         body: { model, messages: [{ role: 'user', content }], max_tokens: maxTokens, stream: false, ...extra },
       })
+      if (r.status >= 200 && r.status < 300) probeOk = true
+      return r
+    }
 
     // ---- 2) jsonMode 探针（response_format）
     if (!dis.json) {
@@ -312,6 +318,7 @@ export async function runDoctor(baseUrl: string, model: string, apiKey?: string,
     warnings.push(`doctor 探测整体失败（${errMsg(e)}），全部字段回退默认值`)
   }
   info.probedAt = nowIso()
+  info.probeOk = probeOk
   if (warnings.length > 0) {
     info.warnings = warnings
     for (const w of warnings) logger.warn(`doctor: ${w}`)

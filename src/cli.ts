@@ -159,10 +159,10 @@ async function cmdDoctor(a: Args): Promise<number> {
     writeRuntime(resolve(outDir), info)
   }
   outJson(info)
-  // rev-cli #9：端点完全不可达或全部探针失败（无吞吐且无 jsonMode 且含失败/4xx/5xx 告警）→ 返回退出码 1
-  const warns = Array.isArray(info.warnings) ? info.warnings : []
-  const unreachable = info.throughputOut === 0 && info.jsonMode === false && warns.some((w) => /失败|不可达|HTTP [45]\d\d/.test(w))
-  return unreachable ? 1 : 0
+  // rev-cli #9：结构化判活（runDoctor 的 probeOk = 至少一次 chat 2xx）。
+  // 单个能力探针降级（response_format / reasoning_effort / throughput 4xx）属正常，不判死；
+  // 仅全部 chat 探针失败 / 整体异常 → exit 1。
+  return info.probeOk === false ? 1 : 0
 }
 
 // ---------------------------------------------------------------- review

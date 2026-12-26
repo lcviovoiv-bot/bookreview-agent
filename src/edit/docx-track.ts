@@ -41,8 +41,8 @@
  * 由 `AUTHOR_BY_KIND` 常量与 `authorForChange(change)` 确定性决定；未标注者默认 `审校·自动编校`。
  *
  * v2.0 §3.4 / AUdit-C M-9 / M-10 补充：
- *  - M-10：含 OMML 公式的段落不再「整段跳过」——**段内公式子树（m:oMath / m:oMathPara）受保护**，
- *    段内其它普通 w:t 仍可正常修订写回（不再把整段丢进未处理区）；
+ *  - M-10：含 OMML 公式的段落整段跳过并列入未处理区（保守隔离，绝不切分公式子树 m:oMath / m:oMathPara；
+ *    与 245 行 / 591 行 / docx-locator.ts:221 的 protectedReason 一致）；
  *  - M-9：原生批注锚点偏移按「该段已插入修订的长度差」平移（同段内已有 w:ins/w:del 改变段文本长度）；
  *    表格块锚点 → 按 cellRef / 单元格段映射到具体单元格段落再插 commentRangeStart/End。
  */
@@ -242,8 +242,8 @@ const PROTECTED_ANCESTORS = ['ins', 'del', 'moveFrom', 'moveTo', 'fldSimple', 'o
  *   · 祖先链上有 w:ins / w:del / w:moveFrom / w:moveTo / w:fldSimple / m:oMath / m:oMathPara
  *     → 已有修订区 / 域代码容器 / OMML 公式（公式整体隔离，绝不切分）；
  *   · 段落内出现 w:instrText / w:fldChar（复杂域）→ `hasField`，具体受保护文本由嵌套栈判定；
- *   · 段落内出现 m:oMath / m:oMathPara → `hasFormula`，仅公式子树自身受保护（M-10），
- *     段内公式之外的普通文字可正常写回修订；落入公式子树的改动才跳过并列入未处理区。
+ *   · 段落内出现 m:oMath / m:oMathPara → `hasFormula`，整段跳过并列入未处理区（M-10 冻结口径，
+ *     绝不切分含公式的段落；与 44 行、591 行及 docx-locator.ts:221 的 protectedReason 一致）。
  * 方案 §8「写回约束」：文本框 / 公式 / 域代码 / 已有修订区**默认跳过并列入「未处理区」清单**。
  */
 function collectParagraphs(xml: string, els: El[]): Para[] {

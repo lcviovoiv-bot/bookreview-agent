@@ -604,3 +604,63 @@ test('exportFromActions 端到端：表格单元格 A 类改动通过 DocxLocato
   assert.match(docXml, /<w:ins\b/)
   assert.match(docXml, /<w:del\b/)
 })
+
+test('D-074：exportFromActions 多段落单元格 + 段首/段尾空格 → 精确写回第二段', async () => {
+  const { parseDocx } = await import('../src/doc/docx.ts')
+  const { exportFromActions } = await import('../src/edit/export-from-actions.ts')
+  const { SCHEMA_VERSION } = await import('../src/contracts.ts')
+  const { readFileSync, mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const src = join(tmp, `multi-para-${seq++}.docx`)
+  // 单元格内含两个 w:p，均有段首/段尾空格；改动落在第二段「做为」
+  const body = `<w:tbl><w:tr><w:tc>`
+    + `<w:p><w:r><w:t xml:space="preserve"> 甲段 </w:t></w:r></w:p>`
+    + `<w:p><w:r><w:t xml:space="preserve"> 乙段做为 </w:t></w:r></w:p>`
+    + `</w:tc></w:tr></w:tbl>`
+  makeDocx(src, body)
+  const parsed = parseDocx(readFileSync(src))
+  const tblIdx = parsed.blocks.findIndex(b => b.type === 'table')
+  assert.ok(tblIdx >= 0)
+  const tableBlock = parsed.blocks[tblIdx]!
+  assert.equal(tableBlock.text, '甲段 乙段做为')
+  const blockId = 'tbl-multi'
+  const start = tableBlock.text.indexOf('做为')
+  assert.ok(start >= 0)
+  const c = {
+    commentId: 'cm-multi', origin: 'rule', lane: 'proofreading', triage: 'error', severity: 'MAJOR',
+    category: '规范词', confidence: 'certain', summary: '多段落单元格错词', bodyMarkdown: '',
+    location: { book: { chapterId: 'ch01', blockId, charStart: start, charEnd: start + 2, quoteSelector: { exact: '做为', prefix: '', suffix: '' } } },
+    evidence: [], basis: { ruleId: 'R' }, suggestedEdit: { kind: 'replace', text: '作为' },
+    actionPolicy: 'auto', editorState: 'open',
+  }
+  const effective = {
+    schemaVersion: SCHEMA_VERSION, bookId: 'bk', bookTitle: 't', asOf: '2026-01-01', dataAsOf: null,
+    staleAtReview: false, asOfStale: false, verdict: { level: '可进入编校', confidence: '低', basis: [] },
+    comments: [c],
+    stats: { total: 1, byTriage: { error: 1, suspected: 0, hint: 0, risk: 0 }, bySeverity: { BLOCKER: 0, CRITICAL: 0, MAJOR: 1, MINOR: 0, SUGGESTION: 0 }, byPolicy: { auto: 1, confirm: 0, advice: 0, risk: 0 } },
+    effectiveOf: 'snapshot', appliedActions: 0,
+  }
+  const bm = {
+    schemaVersion: SCHEMA_VERSION, source: 'docx', sourcePath: src, sourceSha256: 'x', bookId: 'bk', title: 't',
+    chapters: [{ chapterId: 'ch01', title: 'c', blockIds: parsed.blocks.map((_, i) => `b${i}`), charCount: tableBlock.text.length }],
+    blocks: parsed.blocks.map((b, i) => ({
+      blockId: i === tblIdx ? blockId : `b${i}`, chapterId: 'ch01', type: b.type, text: b.text,
+      bookStart: 0, bookEnd: b.text.length, docxParagraph: b.docxParagraph ?? -1,
+    })),
+    notes: [],
+  }
+  const outDir = mkdtempSync(join(tmpdir(), 'br-d074-cell-'))
+  const res = await exportFromActions({ effective: effective as any, actions: [], bm: bm as any, sourcePath: src, outDir, mode: 'tracked' })
+  assert.equal(res.ok, true, res.problems.join('; '))
+  assert.equal(res.applied, 1, `applied=${res.applied} problems=${res.problems.join('; ')}`)
+  const outDocx = res.outputFiles.find(f => f.endsWith('.docx'))!
+  const docXml = docXmlOf(outDocx)
+  assertWellFormed(docXml)
+  // 写回必须落在第二段（乙段做为 → 乙段作为），第一段「 甲段 」保持原样
+  assert.match(docXml, /<w:t xml:space="preserve"> 甲段 <\/w:t>/)
+  assert.match(docXml, /<w:delText[^>]*>做为<\/w:delText>/)
+  assert.match(docXml, /<w:t[^>]*>作为<\/w:t>/)
+  assert.match(docXml, /<w:ins\b/)
+  assert.match(docXml, /<w:del\b/)
+})

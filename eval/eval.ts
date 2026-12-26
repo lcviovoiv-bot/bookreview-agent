@@ -293,20 +293,18 @@ function spansOverlap(a: Span, b: Span): boolean {
   return a.blockId === b.blockId && a.start < b.end && b.start < a.end
 }
 
-/** 在书里定位 quote（去重）；给了 wrong 就取 quote 内所有 wrong 区间，否则取整段 quote。 */
+/**
+ * 在书里定位 quote（按 blockId:start:end 去重）；给了 wrong 就取 quote 内 wrong 的**首个**区间，否则取整段 quote。
+ * rev-cli #19 只要求「quote 在书里多命中 + secondQuote 合并去重」；
+ * D-073 曾枚举 quote 内所有 wrong 出现位置 → hitReview 只要任一 span 重叠即判命中，
+ * 同一 quote 内重复 wrong 时「报一处漏一处」也会假阳性通过 → 回退为首个 indexOf，不放水。
+ */
 function spansOf(bm: BookMap, quote: string, wrong?: string): Span[] {
   const out: Span[] = []
   const seen = new Set<string>()
   if (typeof quote !== 'string' || quote.length === 0) return out
   const w = typeof wrong === 'string' && wrong.length > 0 ? wrong : ''
-  const wOffsets: number[] = []
-  if (w) {
-    let k = quote.indexOf(w)
-    while (k >= 0) {
-      wOffsets.push(k)
-      k = quote.indexOf(w, k + 1)
-    }
-  }
+  const wi = w ? quote.indexOf(w) : -1
   const pushUnique = (blockId: string, start: number, end: number): void => {
     const key = `${blockId}:${start}:${end}`
     if (seen.has(key)) return
@@ -317,11 +315,8 @@ function spansOf(bm: BookMap, quote: string, wrong?: string): Span[] {
     if (typeof b?.text !== 'string' || b.text.length === 0) continue
     let i = b.text.indexOf(quote)
     while (i >= 0) {
-      if (wOffsets.length > 0) {
-        for (const wi of wOffsets) pushUnique(b.blockId, i + wi, i + wi + w.length)
-      } else {
-        pushUnique(b.blockId, i, i + quote.length)
-      }
+      if (wi >= 0) pushUnique(b.blockId, i + wi, i + wi + w.length)
+      else pushUnique(b.blockId, i, i + quote.length)
       i = b.text.indexOf(quote, i + 1)
     }
   }

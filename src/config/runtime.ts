@@ -65,6 +65,13 @@ export interface RuntimeInfo {
   /** 追加可选：doctor 探测降级 / 回退记录 */
   warnings?: string[]
   /**
+   * 追加可选（rev-cli #9）：doctor 是否至少有一次 chat 探针拿到 2xx（**端点实际可用**）。
+   * 单独的能力探针不支持（response_format / reasoning_effort / maxOutputTokens / throughput 返回 4xx）
+   * 属于正常降级，probeOk 仍为 true；仅全部 chat 探针失败 / 整体异常时为 false。
+   * cmdDoctor 据此决定退出码，不再靠中文 warning 正则猜测。
+   */
+  probeOk?: boolean
+  /**
    * 追加可选：PARSE_REF（脏题录模型抽取）调用数。方案 §3「PARSE_REF ≤10/本（另计）」——
    * **不进** baseCalls / 328 / 492；review / fix 固定写 0。
    */
