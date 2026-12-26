@@ -1045,38 +1045,26 @@ function planCiteDiff(
 
 function buildRiskDrafts(
   risks: Unit[],
-  anchor: AnchorSpan | null,
+  _anchor: AnchorSpan | null,
   blockMap: Map<string, { text: string }>,
   citeAuthorities: readonly AuthorityItem[],
 ): CommentDraft[] {
   const drafts: CommentDraft[] = []
-  if (risks.length === 0) return drafts
-  // P1-2：优先检查簇内 cite_suspect（使用其自身精确区间而非簇首 anchor），命中 Myers 近邻 Diff 独立升格产出
-  const remaining: Unit[] = []
+  // 每条 risk 用自身精确 anchor（第一章 252 字案例：合同法 risk 不再借用簇首「国家数据局」坐标）。
+  // 无锚点 kbRisk（blockId=''）也独立出条，保持 §7.2 行 12 契约。
   for (const u of risks) {
+    const ownAnchor: AnchorSpan | null = u.blockId.length > 0
+      ? { blockId: u.blockId, charStart: u.charStart, charEnd: u.charEnd }
+      : null
     if (u.kind === 'cite' && u.model) {
-      const ownAnchor: AnchorSpan = { blockId: u.blockId, charStart: u.charStart, charEnd: u.charEnd }
       const diffPlan = planCiteDiff(u.model, ownAnchor, blockMap, citeAuthorities)
-      if (diffPlan) {
-        drafts.push(diffPlan)
-        continue
-      }
+      if (diffPlan) { drafts.push(diffPlan); continue }
     }
-    remaining.push(u)
+    let plan: CommentDraft | null = null
+    if (u.kind === 'krisk' && u.k) plan = planKbRisk(u.k, ownAnchor)
+    else if ((u.kind === 'mrisk' || u.kind === 'cite') && u.model) plan = planModelRisk(u.model, ownAnchor)
+    if (plan) drafts.push(plan)
   }
-  if (remaining.length === 0) return drafts
-  const first = remaining[0]!
-  let plan: CommentDraft | null = null
-  if (first.kind === 'krisk' && first.k) plan = planKbRisk(first.k, anchor)
-  else if ((first.kind === 'mrisk' || first.kind === 'cite') && first.model) plan = planModelRisk(first.model, anchor)
-  if (!plan) return drafts
-  const extraEv: Evidence[] = []
-  for (const other of remaining.slice(1)) {
-    if (other.kind === 'krisk' && other.k) extraEv.push(...planKbRisk(other.k, anchor).evidence)
-    else if ((other.kind === 'mrisk' || other.kind === 'cite') && other.model) extraEv.push(...candidateEvidence(other.model))
-  }
-  if (extraEv.length > 0) plan.evidence = uniqByEvidence([...plan.evidence, ...extraEv])
-  drafts.push(plan)
   return drafts
 }
 

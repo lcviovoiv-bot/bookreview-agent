@@ -1665,3 +1665,43 @@ test('risk 无锚点条目的 location 是合法空结构（不因 verifyLocatio
   // triage==='risk' && actionPolicy==='risk' && blockId==='' 的条目）。
   assert.equal(verifyLocation(BM, c.location.book), false)
 })
+
+test('D-076：同簇不同位置 risk 各用自身精确 anchor（第一章案例：合同法 risk 不误挂国家数据局）', () => {
+  const text = '关于法律依据，本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文，并提到了国家数据局和中华人民共和国工业和信息化部。'
+  const bm = {
+    schemaVersion: SCHEMA_VERSION, source: 'md', sourcePath: 'x.md', sourceSha256: '0'.repeat(64),
+    bookId: 'b', title: 't',
+    chapters: [{ chapterId: 'ch01', title: '第一章', blockIds: ['ch01.b005'], charCount: text.length }],
+    blocks: [{ blockId: 'ch01.b005', chapterId: 'ch01', type: 'paragraph', text, bookStart: 0, bookEnd: text.length }],
+    notes: [],
+  } as unknown as BookMap
+  const q1 = '国家数据局'
+  const q2 = '已废止的《中华人民共和国合同法》旧条文'
+  const mkRisk = (path: string, q: string, summary: string): ModelCandidate => {
+    const s = text.indexOf(q)
+    return {
+      path, quote: q, blockId: 'ch01.b005', charStart: s, charEnd: s + q.length,
+      summary, bodyMarkdown: summary, category: 'compliance',
+      suggestedTriage: 'risk', suggestedSeverity: 'SUGGESTION', confidence: 'human', evidence: [],
+      suggestedEdit: null, advice: summary, actionPolicy: 'risk', editorState: 'open',
+    } as unknown as ModelCandidate
+  }
+  // 簇首按 charStart 排序为 44..63（合同法），另一个 risk 为 68..73（国家数据局）
+  // 无论顺序，两个 risk 都必须各锚自己的引文
+  const out = arbitrate(fuseInput({
+    bm,
+    candidates: [
+      mkRisk('window:ch01-w01:debate', q1, '机构名称待核'),
+      mkRisk('window:ch01-w01:debate', q2, '将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。'),
+    ],
+  }))
+  const risks = out.doc.comments.filter(c => c.triage === 'risk')
+  assert.equal(risks.length, 2)
+  for (const c of risks) {
+    const loc = c.location.book
+    const actual = text.slice(loc.charStart, loc.charEnd)
+    assert.ok(actual === q1 || actual === q2, `risk 锚点=${JSON.stringify(actual)} 不属于自身引文`)
+    if (c.summary.includes('已废止法律')) assert.equal(actual, q2)
+    else assert.equal(actual, q1)
+  }
+})
