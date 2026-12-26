@@ -1324,6 +1324,16 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       doc.stats.byPolicy[sc.actionPolicy] = (doc.stats.byPolicy[sc.actionPolicy] ?? 0) + 1
     }
   }
+  // D-075：确定性年号→公元换算护栏（纠正模型通道 MINOR 降级与说明文字误填 suggestedEdit）
+  try {
+    const { applyEraGuard } = await import('../fuse/era-guard.ts')
+    if (applyEraGuard(doc, bm) > 0) {
+      const { computeStats, computeVerdict } = await import('../fuse/triage.ts')
+      doc.stats = computeStats(doc)
+      doc.verdict = computeVerdict(doc)
+    }
+  } catch { /* 护栏异常不影响主链 */ }
+
   const disagreement: DisagreementLike[] = fuseOut ? fuseOut.disagreement ?? [] : []
   const unanchoredOut: ModelCandidate[] = fuseOut ? fuseOut.unanchored ?? unanchored : unanchored
 
