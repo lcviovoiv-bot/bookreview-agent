@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "bookreview/1.7",
+  "source": "md",
+  "sourcePath": "/Users/flunent/Documents/deepseek-harness/default-workspace/bookreview/out/live-demo/sample-editorial.md",
+  "sourceSha256": "6299e278474f6b919855ef6dd091f747591854aeaf62d8c18ec1af5348e03a94",
+  "bookId": "a63f014396",
+  "title": "第一章 出版审校与事实核查",
+  "chapters": [
+    {
+      "chapterId": "ch01",
+      "title": "第一章 出版审校与事实核查",
+      "blockIds": [
+        "ch01.b001",
+        "ch01.b002",
+        "ch01.b003",
+        "ch01.b004",
+        "ch01.b005"
+      ],
+      "charCount": 236
+    }
+  ],
+  "blocks": [
+    {
+      "blockId": "ch01.b001",
+      "chapterId": "ch01",
+      "type": "heading",
+      "text": "第一章 出版审校与事实核查",
+      "bookStart": 0,
+      "bookEnd": 13,
+      "headingLevel": 1
+    },
+    {
+      "blockId": "ch01.b002",
+      "chapterId": "ch01",
+      "type": "paragraph",
+      "text": "做为一名资深图书编辑，我们在日常审稿中既使面对复杂书稿，也绝不能按装不规范的校对工具。",
+      "bookStart": 13,
+      "bookEnd": 56
+    },
+    {
+      "blockId": "ch01.b003",
+      "chapterId": "ch01",
+      "type": "paragraph",
+      "text": "乾隆四十年（1776年），清廷编纂文献；而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。",
+      "bookStart": 56,
+      "bookEnd": 113
+    },
+    {
+      "blockId": "ch01.b004",
+      "chapterId": "ch01",
+      "type": "paragraph",
+      "text": "所谓“不胫而走”是指消息没有腿却能跑得很快，常用来形容事物传播极快。",
+      "bookStart": 113,
+      "bookEnd": 147
+    },
+    {
+      "blockId": "ch01.b005",
+      "chapterId": "ch01",
+      "type": "paragraph",
+      "text": "关于法律依据，本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文，并提到了国家数据局和中华人民共和国工业和信息化部。",
+      "bookStart": 147,
+      "bookEnd": 236
+    }
+  ],
+  "notes": [
+    "偏移单位 UTF-16 code unit（半开区间）；bookStart/bookEnd 为全部块 text 依扁平顺序直接拼接（块间无分隔符）的累积偏移；charCount = Σ block.text.length"
+  ]
+}

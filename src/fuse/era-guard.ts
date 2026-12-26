@@ -104,6 +104,16 @@ export function findEraMismatches(text: string): EraMismatch[] {
   return out.sort((a, b) => a.start - b.start)
 }
 
+/** 由 mismatch 反查其年号文本（用于确认评论是否确指该纪年）。 */
+function hitReign(m: EraMismatch, text: string): string {
+  // 锚点前最近的表内年号
+  const before = text.slice(Math.max(0, m.start - 12), m.start)
+  for (const k of Object.keys(REIGN_START_YEAR).sort((a, b) => b.length - a.length)) {
+    if (before.includes(k)) return k
+  }
+  return ''
+}
+
 /** 把块内偏移投影到评论的 book 锚点是否覆盖该错误年份区间。 */
 function commentCovers(comment: ReviewComment, start: number, end: number): boolean {
   const loc = comment.location?.book
@@ -128,8 +138,16 @@ export function applyEraGuard(doc: { comments: ReviewComment[] }, bm: BookMap | 
     const text = blocks.get(loc.blockId)
     if (!text) continue
     const mismatches = findEraMismatches(text)
-    const hit = mismatches.find(m => commentCovers(c, m.start, m.end))
-      ?? (mismatches.length === 1 && loc.charStart <= text.length && loc.charEnd <= text.length ? mismatches[0] : undefined)
+    // 严格限定：仅当评论锚点覆盖错误年份，或评论文本明确指向该年号/错误年份时才纠正。
+    // 绝不能把同块内「地名 / 文献 / 机构」等无关批注误改成纪年问题（D-077 修复）。
+    const words = `${c.summary ?? ''} ${c.bodyMarkdown ?? ''}`
+    const covered = mismatches.find(m => commentCovers(c, m.start, m.end))
+    const related = covered ?? (mismatches.length === 1 && (() => {
+      const only = mismatches[0]!
+      const reign = hitReign(only, text)
+      return reign.length > 0 && words.includes(reign) && words.includes(String(only.stated))
+    })() ? mismatches[0] : undefined)
+    const hit = related
     if (!hit) continue
     const expectedText = hit.hasUnit ? `${hit.expected}年` : String(hit.expected)
     const basisNote = `${hit.reign}元年为${REIGN_START_YEAR[hit.reign]}年，${hit.reign}${hit.reignYearText === '元' ? '元年' : `${hit.reignYearText}年`}对应当为${hit.expected}年`

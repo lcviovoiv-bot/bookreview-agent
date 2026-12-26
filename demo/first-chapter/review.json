@@ -1,0 +1,1325 @@
+{
+  "schemaVersion": "bookreview/1.7",
+  "bookId": "a63f014396",
+  "bookTitle": "第一章 出版审校与事实核查",
+  "asOf": "2026-12-22",
+  "dataAsOf": null,
+  "staleAtReview": false,
+  "asOfStale": false,
+  "verdict": {
+    "level": "可进入编校",
+    "confidence": "低",
+    "basis": []
+  },
+  "comments": [
+    {
+      "commentId": "c-001-46aa8144",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "规范词命中 M-K1「做为」 → 推荐写法「作为」；须编辑确认语境后采用。",
+      "bodyMarkdown": "规范词命中 M-K1「做为」 → 推荐写法「作为」；须编辑确认语境后采用。\n\ntypo_pair\n\n知识包条目：做为（M-K1 1.0.0 / mk1:typo_pair:000001）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b002",
+          "charStart": 0,
+          "charEnd": 2,
+          "quoteSelector": {
+            "exact": "做为",
+            "prefix": "",
+            "suffix": "一名资深图书编辑，我们在日常审稿中既使面对复杂书"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词命中 M-K1「做为」 → 推荐写法「作为」；须编辑确认语境后采用。",
+          "support": "做为"
+        },
+        {
+          "claim": "词表命中：做为 → 作为",
+          "support": "R-TYPO-PAIR"
+        },
+        {
+          "claim": "人称与数量不一致",
+          "support": "“一名资深图书编辑”为单数表述，后文主语为“我们”。"
+        },
+        {
+          "claim": "存在词表命中错别字",
+          "support": "机械层已知项命中“做为→作为”“既使→即使”“按装→安装”。"
+        },
+        {
+          "claim": "“一名”为单数限定，“我们”为复数第一人称",
+          "support": "本窗正文：做为一名资深图书编辑，我们在日常审稿中既使面对复杂书稿，也绝不能按装不规范的校对工具。"
+        },
+        {
+          "claim": "规范词形为“作为”",
+          "support": "机械层已知项 ch01.b002 [rules/R-TYPO-PAIR] 词表命中：做为 → 作为"
+        },
+        {
+          "claim": "规范写法为“即使”",
+          "support": "机械层已知项 ch01.b002 [rules/R-TYPO-PAIR] 词表命中：既使 → 即使"
+        },
+        {
+          "claim": "“按装”为“安装”的错字",
+          "support": "机械层已知项 ch01.b002 [rules/R-TYPO-PAIR] 词表命中：按装 → 安装"
+        },
+        {
+          "claim": "书卡摘要表述为“不能依赖不规范的校对工具”",
+          "support": "书卡摘要：“不能依赖不规范的校对工具”"
+        },
+        {
+          "claim": "句首为单数“一名”",
+          "support": "本窗正文：“做为一名资深图书编辑，我们在日常审稿中……”"
+        },
+        {
+          "claim": "主语数量不一致",
+          "support": "“一名资深图书编辑”为单数，“我们”为复数"
+        },
+        {
+          "claim": "动词与宾语搭配不合",
+          "support": "“安装工具”指装设，与“不规范的工具不应使用/依赖”的表意不符"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "前半句为“一名……编辑”单数指称，后半句用“我们”，人称与数量不一致；同句另有三处词表命中错字，候选成立。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“一名”为单数指称，紧接“我们”为复数，指代与数量不一致，候选成立（与第3条部分重叠）。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“做为”应为“作为”，与机械层词表命中一致，候选成立。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“既使”应为“即使”，与机械层词表命中一致，候选成立。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“按装”应为“安装”，且即便改作“安装”，“安装……工具”与全书主张的“不依赖、不使用”语义仍不合，属需推敲表达的候选，成立。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "与同句前段“一名资深图书编辑”单数指称不一致，人称与数量冲突，候选成立（与第3、7条同类）。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“按装”为错字，应为“安装”；且“安装不规范的校对工具”与句意（应不依赖、不使用）不合，属词语误用兼搭配不当候选，成立。"
+        },
+        {
+          "claim": "“做为”应为“作为”",
+          "support": "做为一名资深图书编辑"
+        },
+        {
+          "claim": "“既使”应为“即使”",
+          "support": "既使面对复杂书稿"
+        },
+        {
+          "claim": "“按装”应为“安装”",
+          "support": "也绝不能按装不规范的校对工具"
+        },
+        {
+          "claim": "词表命中：做为 → 作为",
+          "support": "机械层已知项 ch01.b002 [rules/R-TYPO-PAIR]"
+        },
+        {
+          "claim": "词表命中：既使 → 即使",
+          "support": "机械层已知项 ch01.b002 [rules/R-TYPO-PAIR]"
+        },
+        {
+          "claim": "词表命中：按装 → 安装",
+          "support": "机械层已知项 ch01.b002 [rules/R-TYPO-PAIR]"
+        },
+        {
+          "claim": "人称数量不一致",
+          "support": "候选 index 3/7/23/26/37/41/48 多窗一致指出"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:typo_pair:000001",
+          "refText": "做为",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "作为"
+      },
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】规范词命中 「做为」 → 推荐写法「作为」；须编辑确认语境后采用。建议改为「作为」。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "norm_word"
+    },
+    {
+      "commentId": "c-001-9020ea83",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "规范词命中 M-K1「既使」 → 推荐写法「即使」；须编辑确认语境后采用。",
+      "bodyMarkdown": "规范词命中 M-K1「既使」 → 推荐写法「即使」；须编辑确认语境后采用。\n\ntypo_pair\n\n知识包条目：既使（M-K1 1.0.0 / mk1:typo_pair:000002）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b002",
+          "charStart": 19,
+          "charEnd": 21,
+          "quoteSelector": {
+            "exact": "既使",
+            "prefix": "做为一名资深图书编辑，我们在日常审稿中",
+            "suffix": "面对复杂书稿，也绝不能按装不规范的校对工具。"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词命中 M-K1「既使」 → 推荐写法「即使」；须编辑确认语境后采用。",
+          "support": "既使"
+        },
+        {
+          "claim": "词表命中：既使 → 即使",
+          "support": "R-TYPO-PAIR"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:typo_pair:000002",
+          "refText": "既使",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "即使"
+      },
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】规范词命中 「既使」 → 推荐写法「即使」；须编辑确认语境后采用。建议改为「即使」。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "norm_word"
+    },
+    {
+      "commentId": "c-001-959001aa",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "规范词命中 M-K1「按装」 → 推荐写法「安装」；须编辑确认语境后采用。",
+      "bodyMarkdown": "规范词命中 M-K1「按装」 → 推荐写法「安装」；须编辑确认语境后采用。\n\ntypo_pair\n\n知识包条目：按装（M-K1 1.0.0 / mk1:typo_pair:000004）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b002",
+          "charStart": 32,
+          "charEnd": 34,
+          "quoteSelector": {
+            "exact": "按装",
+            "prefix": "编辑，我们在日常审稿中既使面对复杂书稿，也绝不能",
+            "suffix": "不规范的校对工具。"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "规范词命中 M-K1「按装」 → 推荐写法「安装」；须编辑确认语境后采用。",
+          "support": "按装"
+        },
+        {
+          "claim": "词表命中：按装 → 安装",
+          "support": "R-TYPO-PAIR"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:typo_pair:000004",
+          "refText": "按装",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "安装"
+      },
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】规范词命中 「按装」 → 推荐写法「安装」；须编辑确认语境后采用。建议改为「安装」。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "norm_word"
+    },
+    {
+      "commentId": "c-001-68db92c0",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "乾隆四十年（1776年）纪年换算不一致：乾隆元年为1736年，乾隆四十年对应当为1775年，文中写作1776年。",
+      "bodyMarkdown": "乾隆四十年（1776年）纪年换算不一致：乾隆元年为1736年，乾隆四十年对应当为1775年，文中写作1776年。\n\n乾隆元年为1736年，乾隆四十年对应当为1775年；建议将「1776年」改为「1775年」。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b003",
+          "charStart": 6,
+          "charEnd": 11,
+          "quoteSelector": {
+            "exact": "1776年",
+            "prefix": "",
+            "suffix": "（1776年），清廷编纂文献；而在杭州市西湖区属"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。",
+          "support": "乾隆四十年"
+        },
+        {
+          "claim": "乾隆四十年对应公元1775年",
+          "support": "乾隆元年为1736年，乾隆四十年＝1736+39＝1775年；1776年为乾隆四十一年。"
+        },
+        {
+          "claim": "乾隆四十年对应公元1775年",
+          "support": "本窗正文标注为“乾隆四十年（1776年）”；乾隆元年为1736年，四十年即1736+39=1775年。"
+        },
+        {
+          "claim": "乾隆元年为1736年",
+          "support": "乾隆于1735年即位，1736年改元乾隆元年；按此推算乾隆四十年为1775年。"
+        },
+        {
+          "claim": "乾隆四十年对应公元年份",
+          "support": "乾隆元年为1736年，乾隆四十年=1736+39=1775年"
+        },
+        {
+          "claim": "分号使用不当",
+          "support": "分号通常连接并列或对照的分句，此处两例证无并列关系"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "按通行纪年换算（乾隆元年为1736年），乾隆四十年通常对应1775年，与文中标注的1776年相差一年，纪年与公元对应关系存疑，保留为待核候选。"
+        },
+        {
+          "claim": "文献指代不明",
+          "support": "正文未出现具体文献名称；涉及清代官修文献时，应核对书名、编纂年份与史实出处。"
+        },
+        {
+          "claim": "例证缺少可核验的书名信息",
+          "support": "本窗正文：乾隆四十年（1776年），清廷编纂文献。"
+        },
+        {
+          "claim": "书卡备注提示需核对清廷编纂文献的具体所指",
+          "support": "章卡备注：“清廷编纂文献的具体所指……需交叉核对”"
+        },
+        {
+          "claim": "例证要素缺失",
+          "support": "句中只有“清廷编纂文献”，无文献名称、起始年份等可核信息"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "表述仅言“清廷编纂文献”，未指明具体文献名称与编纂活动，与乾隆四十年的对应关系无法据文判断，属需补充或核对的引用线索，候选成立。"
+        },
+        {
+          "claim": "介词结构造成句子逻辑不清",
+          "support": "“在……错误记载中”与“编辑必须第一时间核查”搭配不畅；该记载是错误示例，应明确引出。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“在……错误记载中”作状语与后句“编辑必须……核查”搭配生硬，错误示例的引出方式不清，属语言表述候选，成立。"
+        },
+        {
+          "claim": "分号使用与句间关系不符",
+          "support": "分号前后为两个不同示例，后句以“而在……中”起句，非并列分句。"
+        },
+        {
+          "claim": "分号连接的两个分句不构成并列关系",
+          "support": "本窗正文：乾隆四十年（1776年），清廷编纂文献；而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "分号前后并非并列或转折的分句，前一为史事陈述、后一为介词结构，分号使用不当，候选成立。"
+        },
+        {
+          "claim": "引述的错误内容未加标示，且状语与主语搭配不畅",
+          "support": "本窗正文：而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "被引述的错误内容未加引号或提示语，直接嵌入介词结构，易被误读为正文陈述，表述含混，候选成立。"
+        },
+        {
+          "claim": "原句使用“在……中”结构",
+          "support": "本窗正文：“而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。”"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "“在……错误记载中”介词结构搭配不当，宜改为“对于……的错误记载”，候选成立。"
+        },
+        {
+          "claim": "状语误用导致句意含混",
+          "support": "“在……的错误记载中，编辑必须……”中，“错误记载”被当作动作背景而非待核查对象"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "介词状语把“待核的错误记载”与“编辑核查”两种语义挤在同一结构中，句法混乱、表意不清，作为句法类候选成立（严重度可再斟酌）。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "分号前后一则史事、一则介词结构，无并列或转折关系，硬接造成论证跳跃，候选成立（与第6条同类）。"
+        },
+        {
+          "claim": "多窗一致指出换算疑误",
+          "support": "候选 index 0/8/19/25/34 均指向同一锚点与同一判断"
+        },
+        {
+          "claim": "多窗指出所指不明",
+          "support": "候选 index 1/11/20/28/35"
+        },
+        {
+          "claim": "多窗指出介词结构搭配不当",
+          "support": "候选 index 2/10/24/29/36/42/49/51"
+        },
+        {
+          "claim": "多窗指出分号使用不当",
+          "support": "候选 index 6/9/30/40/52"
+        },
+        {
+          "claim": "乾隆四十年（1776年）",
+          "support": "章卡备注：“乾隆四十年（1776年）”的纪年与公元对应关系、清廷编纂文献的具体所指需交叉核对"
+        },
+        {
+          "claim": "清廷编纂文献",
+          "support": "要点：乾隆四十年（1776年）清廷编纂文献。"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "清廷编纂文献"
+        },
+        {
+          "claim": "乾隆四十年（1776年）",
+          "support": "led-fea1286b claims 原文"
+        },
+        {
+          "claim": "乾隆四十年（1776年）",
+          "support": "led-f0bdb2b8 terms 原文"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "乾隆四十年（1776年）"
+        },
+        {
+          "claim": "杭州市西湖区属于江苏省",
+          "support": "章卡备注：杭州市西湖区属江苏省的记载需核对现行行政区划"
+        },
+        {
+          "claim": "杭州市西湖区",
+          "support": "术语：杭州市西湖区；江苏省"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "杭州市西湖区"
+        },
+        {
+          "claim": "杭州市西湖区属于江苏省",
+          "support": "led-a4d1f897 机械项原文"
+        },
+        {
+          "claim": "杭州市西湖区",
+          "support": "led-e1f6cde6 术语项原文"
+        },
+        {
+          "claim": "乾隆四十年（1776年）",
+          "support": "章卡要点与备注均出现该纪年标注，备注亦提示“纪年与公元对应关系需交叉核对”。"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:era:000710",
+          "refText": "乾隆四十年",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": {
+        "kind": "replace",
+        "text": "1775年"
+      },
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。建议改为「1775年」。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "era_mismatch",
+      "confirmSeverity": "BLOCKER"
+    },
+    {
+      "commentId": "c-001-1fa4774a",
+      "origin": "model",
+      "lane": "review",
+      "triage": "hint",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "single_pass",
+      "summary": "“清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。",
+      "bodyMarkdown": "正文仅称“清廷编纂文献”，未给出书名、编纂起讫时间或出处；若指《四库全书》，其开馆在乾隆三十八年（1773年），与“乾隆四十年”这一时间点需对应核查。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b003",
+          "charStart": 13,
+          "charEnd": 19,
+          "quoteSelector": {
+            "exact": "清廷编纂文献",
+            "prefix": "乾隆四十年（1776年），",
+            "suffix": "；而在杭州市西湖区属于江苏省的错误记载中，编辑必"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文献指代不明",
+          "support": "正文未出现具体文献名称；涉及清代官修文献时，应核对书名、编纂年份与史实出处。"
+        }
+      ],
+      "basis": {},
+      "suggestedEdit": null,
+      "advice": "“清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】“清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "debate": "upheld"
+      }
+    },
+    {
+      "commentId": "c-001-aa37daeb",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。",
+      "bodyMarkdown": "地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。\n\nplace_admin_error\n\n知识包条目：杭州市（M-K1 1.0.0 / mk1:place:012484）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b003",
+          "charStart": 22,
+          "charEnd": 25,
+          "quoteSelector": {
+            "exact": "杭州市",
+            "prefix": "乾隆四十年（1776年），清廷编纂文献；而在",
+            "suffix": "西湖区属于江苏省的错误记载中，编辑必须第一时间核"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。",
+          "support": "杭州市"
+        },
+        {
+          "claim": "介词结构造成句子逻辑不清",
+          "support": "“在……错误记载中”与“编辑必须第一时间核查”搭配不畅；该记载是错误示例，应明确引出。"
+        },
+        {
+          "claim": "分号使用与句间关系不符",
+          "support": "分号前后为两个不同示例，后句以“而在……中”起句，非并列分句。"
+        },
+        {
+          "claim": "分号连接的两个分句不构成并列关系",
+          "support": "本窗正文：乾隆四十年（1776年），清廷编纂文献；而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。"
+        },
+        {
+          "claim": "引述的错误内容未加标示，且状语与主语搭配不畅",
+          "support": "本窗正文：而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。"
+        },
+        {
+          "claim": "例证缺少可核验的书名信息",
+          "support": "本窗正文：乾隆四十年（1776年），清廷编纂文献。"
+        },
+        {
+          "claim": "书卡备注提示需核对清廷编纂文献的具体所指",
+          "support": "章卡备注：“清廷编纂文献的具体所指……需交叉核对”"
+        },
+        {
+          "claim": "原句使用“在……中”结构",
+          "support": "本窗正文：“而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。”"
+        },
+        {
+          "claim": "例证要素缺失",
+          "support": "句中只有“清廷编纂文献”，无文献名称、起始年份等可核信息"
+        },
+        {
+          "claim": "状语误用导致句意含混",
+          "support": "“在……的错误记载中，编辑必须……”中，“错误记载”被当作动作背景而非待核查对象"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:place:012484",
+          "refText": "杭州市",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "place_admin_error"
+    },
+    {
+      "commentId": "c-001-fdd4cff7",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。",
+      "bodyMarkdown": "地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。\n\nplace_admin_error\n\n知识包条目：西湖区（M-K1 1.0.0 / mk1:place:012519）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b003",
+          "charStart": 25,
+          "charEnd": 28,
+          "quoteSelector": {
+            "exact": "西湖区",
+            "prefix": "隆四十年（1776年），清廷编纂文献；而在杭州市",
+            "suffix": "属于江苏省的错误记载中，编辑必须第一时间核查行政"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。",
+          "support": "西湖区"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:place:012519",
+          "refText": "西湖区",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "place_admin_error"
+    },
+    {
+      "commentId": "c-001-ba0b471d",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "地名表述命中 M-K1「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。",
+      "bodyMarkdown": "地名表述命中 M-K1「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。\n\n知识包条目：江苏省（M-K1 1.0.0 / mk1:place:010878）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b003",
+          "charStart": 30,
+          "charEnd": 33,
+          "quoteSelector": {
+            "exact": "江苏省",
+            "prefix": "1776年），清廷编纂文献；而在杭州市西湖区属于",
+            "suffix": "的错误记载中，编辑必须第一时间核查行政区划归属。"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "地名表述命中 M-K1「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。",
+          "support": "江苏省"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:place:010878",
+          "refText": "江苏省",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】地名表述命中 「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "place_mention"
+    },
+    {
+      "commentId": "c-001-b4914dc3",
+      "origin": "model",
+      "lane": "review",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "style",
+      "confidence": "single_pass",
+      "summary": "释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。",
+      "bodyMarkdown": "“不胫而走”中“胫”指小腿，成语是比喻说法，规范释义宜为“没有腿却能跑，形容（消息等）传播迅速”；本处写成“是指消息没有腿却能跑得很快”，把比喻的字面义直接作为义项，并把适用范围窄化到“消息”，与后文“常用来形容事物传播极快”自相宽窄不一。\n\n“胫”指小腿，成语字面义为“没有小腿却能跑”，释义宜贴合字面；本句又以“跑得很快”与“传播极快”重复表述同一层意思。建议释义与用法说明分工：前半释字面，后半说用法，避免重复。\n\n**问题**：释义方式把字面义当词义，未交代“胫”指小腿，且前后语义重复。\n\n**建议**：改为“‘不胫而走’原指没有腿却能跑，现多形容消息、事物传播极快。”",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b004",
+          "charStart": 0,
+          "charEnd": 34,
+          "quoteSelector": {
+            "exact": "所谓“不胫而走”是指消息没有腿却能跑得很快，常用来形容事物传播极快。",
+            "prefix": "",
+            "suffix": ""
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "释义先限定“消息”，后又称“形容事物传播极快”，前后范围不一",
+          "support": "本窗正文：所谓“不胫而走”是指消息没有腿却能跑得很快，常用来形容事物传播极快。"
+        },
+        {
+          "claim": "“胫”的字面义",
+          "support": "“胫”指小腿，非泛指的“腿”"
+        },
+        {
+          "claim": "语义重复",
+          "support": "“跑得很快”与“传播极快”表述同一含义"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "释义未交代“胫”为小腿这一关键语素，仅以“没有腿却能跑”的字面说法代替词义解释，释义要点可再完善，属释义质量候选，成立。"
+        },
+        {
+          "claim": "多窗指出释义要点不准确",
+          "support": "候选 index 12/31/43"
+        }
+      ],
+      "basis": {},
+      "suggestedEdit": null,
+      "advice": "释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 3,
+        "agreed": 3,
+        "debate": "upheld",
+        "channel": "debate"
+      }
+    },
+    {
+      "commentId": "c-001-c6e03920",
+      "origin": "rule",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MINOR",
+      "category": "compliance",
+      "confidence": "single_pass",
+      "summary": "非权威释义，待核辞书：词条「不胫而走」命中 M-K1 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿却能跑。比喻事物无需推行，就已迅速地传播开去。。须编辑对照授权辞书后再定。",
+      "bodyMarkdown": "非权威释义，待核辞书：词条「不胫而走」命中 M-K1 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿却能跑。比喻事物无需推行，就已迅速地传播开去。。须编辑对照授权辞书后再定。\n\n非权威释义，待核辞书；source=non_authoritative；trigger=phrase\n\n知识包条目：不胫而走（M-K1 1.0.0 / mk1:definition:001918）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b004",
+          "charStart": 3,
+          "charEnd": 7,
+          "quoteSelector": {
+            "exact": "不胫而走",
+            "prefix": "所谓“",
+            "suffix": "”是指消息没有腿却能跑得很快，常用来形容事物传播"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "非权威释义，待核辞书：词条「不胫而走」命中 M-K1 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿却能跑。比喻事物无需推行，就已迅速地传播开去。。须编辑对照授权辞书后再定。",
+          "support": "不胫而走"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K1",
+          "packVersion": "1.0.0",
+          "entryId": "mk1:definition:001918",
+          "refText": "不胫而走",
+          "effectiveFrom": null,
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": "非权威释义，待核辞书",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可改可不改】非权威释义，待核辞书：词条「不胫而走」命中 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿…非权威释义，待核辞书",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "ruleTag": "definition_non_authoritative"
+    },
+    {
+      "commentId": "c-001-6a93dfd4",
+      "origin": "model",
+      "lane": "review",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "citation",
+      "confidence": "single_pass",
+      "summary": "文号年份为2026，需核对文号真实性与有效性。",
+      "bodyMarkdown": "文号中的年份“2026”与同段所引现行法律及本窗时政（2023-03-10）时间跨度较大；“工信部联科”文号还需与发文机关、文件标题、时效性交叉核对，确认是否为笔误或已失效文件。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b005",
+          "charStart": 28,
+          "charEnd": 43,
+          "quoteSelector": {
+            "exact": "工信部联科〔2026〕285号",
+            "prefix": "依据，本书同时援引了《中华人民共和国著作权法》、",
+            "suffix": "和已废止的《中华人民共和国合同法》旧条文，并提到"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文号年份需核实",
+          "support": "文号含“2026”；本窗时政日期为2023-03-10，文号需与发文机关、标题、时效性交叉核对。"
+        }
+      ],
+      "basis": {},
+      "suggestedEdit": null,
+      "advice": "文号年份为2026，需核对文号真实性与有效性。",
+      "actionPolicy": "advice",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】文号年份为2026，需核对文号真实性与有效性。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "debate": "upheld"
+      }
+    },
+    {
+      "commentId": "c-001-d9536073",
+      "origin": "model",
+      "lane": "review",
+      "triage": "risk",
+      "severity": "SUGGESTION",
+      "category": "citation",
+      "confidence": "human",
+      "summary": "只给发文字号未给文件名称，且年份为2026，需核对文号与内容是否对应。",
+      "bodyMarkdown": "本处仅列发文字号而未出现文件标题、发布机关与发布日期，读者无法据以查证；“〔2026〕”属较后年份，需核对发文字号、年份与所述政策内容是否一一对应，并统一文号中六角括号〔〕的用法。按审读要求，此处仅作待核线索，不作结论。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b005",
+          "charStart": 28,
+          "charEnd": 43,
+          "quoteSelector": {
+            "exact": "工信部联科〔2026〕285号",
+            "prefix": "依据，本书同时援引了《中华人民共和国著作权法》、",
+            "suffix": "和已废止的《中华人民共和国合同法》旧条文，并提到"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "文号缺少对应文件名称，年份需核对",
+          "support": "本窗正文：本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文。"
+        }
+      ],
+      "basis": {},
+      "suggestedEdit": null,
+      "advice": "只给发文字号未给文件名称，且年份为2026，需核对文号与内容是否对应。",
+      "actionPolicy": "risk",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】只给发文字号未给文件名称，且年份为2026，需核对文号与内容是否对应。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1
+      }
+    },
+    {
+      "commentId": "c-001-b1405f13",
+      "origin": "model",
+      "lane": "review",
+      "triage": "risk",
+      "severity": "SUGGESTION",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。",
+      "bodyMarkdown": "《中华人民共和国合同法》已随《中华人民共和国民法典》于2021年1月1日施行而废止；书稿将其旧条文作为法律依据援引，应说明系历史条文或案例，或改引《民法典》合同编现行规定，并核对具体条文序号。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b005",
+          "charStart": 44,
+          "charEnd": 63,
+          "quoteSelector": {
+            "exact": "已废止的《中华人民共和国合同法》旧条文",
+            "prefix": "和国著作权法》、工信部联科〔2026〕285号和",
+            "suffix": "，并提到了国家数据局和中华人民共和国工业和信息化"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "《合同法》已废止",
+          "support": "《中华人民共和国合同法》自2021年1月1日《民法典》施行起废止；旧条文不宜直接作为现行依据。"
+        },
+        {
+          "claim": "正文提及已废止法律但未给出废止与替代依据",
+          "support": "本窗正文：本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文。"
+        }
+      ],
+      "basis": {},
+      "suggestedEdit": null,
+      "advice": "将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。",
+      "actionPolicy": "risk",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1
+      }
+    },
+    {
+      "commentId": "c-001-d5bdb1d2",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "机构 / 会议 / 文件全称命中 M-K2 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。",
+      "bodyMarkdown": "机构 / 会议 / 文件全称命中 M-K2 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。\n\n知识包条目：国家数据局（M-K2 1.0.0 / mk2:org:000060）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b005",
+          "charStart": 68,
+          "charEnd": 73,
+          "quoteSelector": {
+            "exact": "国家数据局",
+            "prefix": "已废止的《中华人民共和国合同法》旧条文，并提到了",
+            "suffix": "和中华人民共和国工业和信息化部。"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "机构 / 会议 / 文件全称命中 M-K2 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。",
+          "support": "国家数据局"
+        },
+        {
+          "claim": "“法律依据”下混列法律、部门发文与机构名称",
+          "support": "本窗正文：关于法律依据，本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文，并提到了国家数据局和中华人民共和国工业和信息化部。"
+        },
+        {
+          "claim": "本窗时政条目日期均为2023-03-10",
+          "support": "本窗时政列出的条目日期均为2023-03-10"
+        },
+        {
+          "claim": "书卡备注提示文号与内容需交叉核对",
+          "support": "章卡备注：“文号与内容……需交叉核对”"
+        },
+        {
+          "claim": "《合同法》已废止",
+          "support": "《中华人民共和国合同法》自2021年1月1日起废止，由《中华人民共和国民法典》承继；书卡备注亦提示“已废止法律的旧条文适用性”需交叉核对。"
+        },
+        {
+          "claim": "文号年份与发文信息待核",
+          "support": "原文标注年份为〔2026〕，需与发文时间、机关代字及现行效力交叉核对"
+        },
+        {
+          "claim": "旧法条文的引用前提需交代",
+          "support": "原文仅有“已废止的……旧条文”，未标明适用时点或替代法依据"
+        },
+        {
+          "claim": "文号年份需核实",
+          "support": "文号含“2026”；本窗时政日期为2023-03-10，文号需与发文机关、标题、时效性交叉核对。"
+        },
+        {
+          "claim": "文号缺少对应文件名称，年份需核对",
+          "support": "本窗正文：本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "文号年份标为2026，命名与年份需与发文机关公开目录交叉核对，属待核文号类候选，成立但不作定论。"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "句首以“法律依据”统领，其后却并列法律、部门文号与机构名称，概念层级不一，且未交代与审校核查的关联，候选成立。"
+        },
+        {
+          "claim": "多窗指出文号年份与标题缺失",
+          "support": "候选 index 4/14/21/32/38"
+        },
+        {
+          "claim": "两窗指出概念混用",
+          "support": "候选 index 15/44"
+        },
+        {
+          "claim": "已废止的《中华人民共和国合同法》旧条文",
+          "support": "章卡备注：《中华人民共和国合同法》已废止，其旧条文援引的适用性需核对"
+        },
+        {
+          "claim": "本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文",
+          "support": "crossRefs 条目 led-5da9f6ac"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文"
+        },
+        {
+          "claim": "已废止的《中华人民共和国合同法》旧条文",
+          "support": "led-be01d5a7 claims 原文"
+        },
+        {
+          "claim": "本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文",
+          "support": "led-5da9f6ac crossRefs 原文"
+        },
+        {
+          "claim": "中华人民共和国工业和信息化部",
+          "support": "章卡备注：国家数据局与工业和信息化部的名称表述需核对"
+        },
+        {
+          "claim": "工信部联科〔2026〕285号",
+          "support": "章卡备注：工信部联科〔2026〕285号的文号与内容需核对原文"
+        },
+        {
+          "claim": "另一处原文",
+          "support": "工信部联科〔2026〕285号"
+        },
+        {
+          "claim": "中华人民共和国工业和信息化部",
+          "support": "led-0e6a2deb terms 原文"
+        },
+        {
+          "claim": "工信部联科〔2026〕285号",
+          "support": "led-777d0a5e terms 原文"
+        },
+        {
+          "claim": "工信部联科〔2026〕285号",
+          "support": "章卡要点与术语表均出现该文号；备注提示“工信部联科〔2026〕285号的文号与内容需核对原文”。"
+        },
+        {
+          "claim": "已废止的《中华人民共和国合同法》旧条文",
+          "support": "章卡要点原文；备注提示“《中华人民共和国合同法》已废止，其旧条文援引的适用性需核对”。"
+        },
+        {
+          "claim": "国家数据局和中华人民共和国工业和信息化部",
+          "support": "章卡要点原文；备注提示“国家数据局与工业和信息化部的名称表述需核对”。"
+        },
+        {
+          "claim": "工信部联科〔2026〕285号的文号与内容需核对原文",
+          "support": "章卡备注：工信部联科〔2026〕285号的文号与内容需核对原文"
+        },
+        {
+          "claim": "《中华人民共和国合同法》已废止，其旧条文援引的适用性需核对",
+          "support": "章卡备注：《中华人民共和国合同法》已废止，其旧条文援引的适用性需核对"
+        },
+        {
+          "claim": "国家数据局与工业和信息化部的名称表述需核对",
+          "support": "章卡备注：国家数据局与工业和信息化部的名称表述需核对"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K2",
+          "packVersion": "1.0.0",
+          "entryId": "mk2:org:000060",
+          "refText": "国家数据局",
+          "effectiveFrom": "2023-03-10",
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】机构 / 会议 / 文件全称命中 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "org_fullname"
+    },
+    {
+      "commentId": "c-001-28f9210a",
+      "origin": "model",
+      "lane": "review",
+      "triage": "risk",
+      "severity": "SUGGESTION",
+      "category": "compliance",
+      "confidence": "human",
+      "summary": "将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。",
+      "bodyMarkdown": "《中华人民共和国合同法》已随《中华人民共和国民法典》于2021年1月1日施行而废止；书稿将其旧条文作为法律依据援引，应说明系历史条文或案例，或改引《民法典》合同编现行规定，并核对具体条文序号。",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b005",
+          "charStart": 68,
+          "charEnd": 73,
+          "quoteSelector": {
+            "exact": "国家数据局",
+            "prefix": "已废止的《中华人民共和国合同法》旧条文，并提到了",
+            "suffix": "和中华人民共和国工业和信息化部。"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "《合同法》已废止",
+          "support": "《中华人民共和国合同法》自2021年1月1日《民法典》施行起废止；旧条文不宜直接作为现行依据。"
+        },
+        {
+          "claim": "正文提及已废止法律但未给出废止与替代依据",
+          "support": "本窗正文：本书同时援引了《中华人民共和国著作权法》、工信部联科〔2026〕285号和已废止的《中华人民共和国合同法》旧条文。"
+        },
+        {
+          "claim": "《合同法》已废止",
+          "support": "《中华人民共和国合同法》自2021年1月1日起废止，由《中华人民共和国民法典》承继；书卡备注亦提示“已废止法律的旧条文适用性”需交叉核对。"
+        },
+        {
+          "claim": "旧法条文的引用前提需交代",
+          "support": "原文仅有“已废止的……旧条文”，未标明适用时点或替代法依据"
+        },
+        {
+          "claim": "辩论裁决",
+          "support": "该法已随民法典施行而废止，文中将其旧条文与现行法律、政策文号并列作为“法律依据”而未说明适用前提，属适用性风险候选，成立。"
+        },
+        {
+          "claim": "多窗指出援引已废止法律",
+          "support": "候选 index 5/13/22/33/39"
+        }
+      ],
+      "basis": {},
+      "suggestedEdit": null,
+      "advice": "将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。",
+      "actionPolicy": "risk",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【可选优化】将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "debate"
+      }
+    },
+    {
+      "commentId": "c-001-543a9b1c",
+      "origin": "rule_k",
+      "lane": "proofreading",
+      "triage": "suspected",
+      "severity": "MAJOR",
+      "category": "compliance",
+      "confidence": "certain",
+      "summary": "机构 / 会议 / 文件全称命中 M-K2 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与简称用法。",
+      "bodyMarkdown": "机构 / 会议 / 文件全称命中 M-K2 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与简称用法。\n\n知识包条目：中华人民共和国工业和信息化部（M-K2 1.0.0 / mk2:org:000014）",
+      "location": {
+        "book": {
+          "chapterId": "ch01",
+          "blockId": "ch01.b005",
+          "charStart": 74,
+          "charEnd": 88,
+          "quoteSelector": {
+            "exact": "中华人民共和国工业和信息化部",
+            "prefix": "华人民共和国合同法》旧条文，并提到了国家数据局和",
+            "suffix": "。"
+          }
+        }
+      },
+      "evidence": [
+        {
+          "claim": "机构 / 会议 / 文件全称命中 M-K2 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与简称用法。",
+          "support": "中华人民共和国工业和信息化部"
+        }
+      ],
+      "basis": {
+        "pack": {
+          "packId": "M-K2",
+          "packVersion": "1.0.0",
+          "entryId": "mk2:org:000014",
+          "refText": "中华人民共和国工业和信息化部",
+          "effectiveFrom": "2023-03-10",
+          "packBuiltAt": "2026-12-22T00:00:00.000Z",
+          "supersedes": null
+        }
+      },
+      "suggestedEdit": null,
+      "advice": null,
+      "actionPolicy": "confirm",
+      "editorState": "open",
+      "severityOverride": null,
+      "severityOverrideReason": null,
+      "authorNote": "【建议修改】机构 / 会议 / 文件全称命中 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与…请按意见核对修改。",
+      "relatedCommentIds": [],
+      "source": {
+        "passes": 1,
+        "agreed": 1,
+        "channel": "kb"
+      },
+      "confirmState": "pending",
+      "ruleTag": "org_fullname"
+    }
+  ],
+  "stats": {
+    "total": 16,
+    "byTriage": {
+      "error": 0,
+      "suspected": 12,
+      "hint": 1,
+      "risk": 3
+    },
+    "bySeverity": {
+      "BLOCKER": 0,
+      "CRITICAL": 0,
+      "MAJOR": 11,
+      "MINOR": 1,
+      "SUGGESTION": 4
+    },
+    "byPolicy": {
+      "auto": 0,
+      "confirm": 9,
+      "advice": 4,
+      "risk": 3
+    }
+  }
+}

@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图书审读报告：第一章 出版审校与事实核查</title>
+<style>
+:root{--paper:#ffffff;--paper-2:#ffffff;--paper-3:#f0f4f9;--ink:#202124;--ink-2:#3c4043;--ink-3:#5f6368;--ink-4:#6b6f6d;--line:#dadce0;--line-2:#e8eaed;--border-strong:#747775;--accent:#1a73e8;--accent-hover:#174ea6;--accent-active:#0842a0;--accent-soft:rgba(26,115,232,.08);--accent-ring:rgba(26,115,232,.28);--accent-container:#e8f0fe;--accent-on-container:#0842a0;--on-accent:#ffffff;--sev-blocker:#8c1d18;--sev-critical:#b3261e;--sev-major:#a15200;--sev-minor:#41607d;--sev-suggestion:#5f6368;--sev-blocker-soft:rgba(140,29,24,.10);--sev-critical-soft:rgba(179,38,30,.08);--sev-major-soft:rgba(161,82,0,.08);--sev-minor-soft:rgba(65,96,125,.08);--sev-suggestion-soft:rgba(95,99,104,.08);--success:#0f5223;--success-container:#c4eed0;--success-on-container:#0f5223;--danger:#b3261e;--danger-container:#f9dedc;--danger-on-container:#8c1d18;--info-container:#c2e7ff;--info-on-container:#004a77;--notice-bg:#fef7e0;--notice-border:#e0b45c;--notice-text:#7a3e00;--mark-open:#ffe066;--mark-adopted:#c8f7c5;--mark-dismissed:#eee;--mark-dismissed-ink:#777;--mark-edited:#c8f7c5;--mark-edited-line:#6c6;--mark-risk:#fff3cd;--mark-risk-line:#e67e22;--mark-stale:#ddd;--mark-stale-ink:#999;--mark-on:#e74c3c;--mark-ix:#c0392b;--font-serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC",serif;--font-sans:"Source Han Sans SC","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;--fs-11:11px;--fs-12:12px;--fs-13:13px;--fs-14:14px;--fs-16:16px;--fs-18:18px;--fs-22:22px;--fs-30:32px;--fw-regular:400;--fw-medium:500;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;--sp-10:40px;--sp-12:48px;--r-xs:4px;--r-sm:4px;--r-md:8px;--r-lg:12px;--r-pill:999px;--sh-pop:0 1px 2px 0 rgba(60,64,67,.3),0 2px 6px 2px rgba(60,64,67,.15);--overlay:rgba(32,33,36,.4);--motion-fast:150ms;--motion-base:200ms;--ease-standard:cubic-bezier(.2,0,0,1);--focus-ring:0 0 0 3px var(--accent-ring);--container-max:1080px;}@media (prefers-color-scheme:dark){:root{--paper:#131314;--paper-2:#1b1e23;--paper-3:#23272d;--ink:#e3e3e3;--ink-2:#c2c7cc;--ink-3:#9aa1a8;--ink-4:#6e757c;--line:#2e3339;--line-2:#252a30;--border-strong:#8e918f;--accent:#a8c7fa;--accent-hover:#c2dbff;--accent-active:#d3e3fd;--accent-soft:rgba(168,199,250,.12);--accent-ring:rgba(168,199,250,.32);--accent-container:#0b2a52;--accent-on-container:#d3e3fd;--on-accent:#062e6f;--sev-blocker:#c5221f;--sev-critical:#d33a2f;--sev-major:#b06000;--sev-minor:#8fb3d9;--sev-suggestion:#8e918f;--sev-blocker-soft:rgba(197,34,31,.18);--sev-critical-soft:rgba(211,58,47,.16);--sev-major-soft:rgba(176,96,0,.18);--sev-minor-soft:rgba(143,179,217,.16);--sev-suggestion-soft:rgba(142,145,143,.16);--success:#5fa97d;--success-container:#0f5223;--success-on-container:#c4eed0;--danger:#d33a2f;--danger-container:#8c1d18;--danger-on-container:#f9dedc;--info-container:#004a77;--info-on-container:#c2e7ff;--notice-bg:#3a2a00;--notice-border:#7a5c00;--notice-text:#fdd663;--mark-open:#7a5c00;--mark-adopted:#0f5223;--mark-dismissed:#2e3339;--mark-dismissed-ink:#9aa1a8;--mark-edited:#0f5223;--mark-edited-line:#5fa97d;--mark-risk:#5c3d00;--mark-risk-line:#b06000;--mark-stale:#2e3339;--mark-stale-ink:#6e757c;--mark-on:#d33a2f;--mark-ix:#f28b82;--overlay:rgba(0,0,0,.6);}}
+*{box-sizing:border-box}body{margin:0;font:var(--fs-14)/1.7 var(--font-sans);color:var(--ink);background:var(--paper)}a{color:var(--accent)}a:hover{color:var(--accent-hover)}code{font:var(--fs-13) var(--font-mono);background:var(--paper-3);padding:1px 4px;border-radius:var(--r-xs)}table{border-collapse:collapse;width:100%;font-size:var(--fs-13)}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--paper-3);color:var(--ink-2);font-weight:var(--fw-medium)}hr{border:0;border-top:1px solid var(--line);margin:var(--sp-5) 0}:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.sev-shape{flex:none;display:inline-block;width:10px;height:10px}.sev-shape--square-ring{background:currentColor;border-radius:0;outline:2px solid currentColor;outline-offset:1px}.sev-shape--square{background:currentColor;border-radius:0}.sev-shape--triangle{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid currentColor;background:transparent}.sev-shape--dot{background:currentColor;border-radius:50%}.sev-shape--ring{border:1.5px solid currentColor;border-radius:50%;background:transparent}.sev-badge{display:inline-flex;align-items:center;gap:var(--sp-1);height:20px;padding:0 var(--sp-2);border:1px solid transparent;border-radius:var(--r-xs);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:1;letter-spacing:.02em;white-space:nowrap}.sev-badge--BLOCKER{background:var(--sev-blocker);color:#fff;box-shadow:inset 0 0 0 1.5px #fff}.sev-badge--CRITICAL{background:var(--sev-critical);color:#fff}.sev-badge--MAJOR{background:var(--sev-major);color:#fff}.sev-badge--MINOR{background:var(--sev-minor-soft);border:1.5px solid var(--sev-minor);color:var(--sev-minor);padding:0 7px}.sev-badge--SUGGESTION{background:transparent;border:1px dashed var(--sev-suggestion);color:var(--sev-suggestion);padding:0 7px}.sev-badge--UNLOCATED{background:transparent;border:1px dashed var(--ink-4);color:var(--ink-4);padding:0 7px}.sev-badge__count{font-variant-numeric:tabular-nums;opacity:.85}
+.layout{display:flex;gap:var(--sp-6);max-width:1280px;margin:0 auto;padding:var(--sp-6)}
+nav.toc{position:sticky;top:var(--sp-4);align-self:flex-start;flex:0 0 220px;max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-3) 14px;background:var(--paper-3);font-size:var(--fs-13)}
+nav.toc h2{font-size:var(--fs-14);margin:0 0 var(--sp-2);color:var(--ink-2);font-weight:var(--fw-medium)}
+nav.toc ul{list-style:none;margin:0;padding:0}
+nav.toc li{margin:2px 0}
+nav.toc li.l3{padding-left:var(--sp-3)}
+nav.toc a{color:var(--accent);text-decoration:none}
+nav.toc a:hover{color:var(--accent-hover);text-decoration:underline}
+main{flex:1;min-width:0}
+h1{font:var(--fw-medium) var(--fs-30)/1.3 var(--font-serif);border-bottom:2px solid var(--line);padding-bottom:var(--sp-2)}
+h2{font:var(--fw-medium) var(--fs-22)/1.4 var(--font-serif);margin-top:var(--sp-8);border-bottom:1px solid var(--line);padding-bottom:var(--sp-1)}
+h3{font-size:var(--fs-18);margin-top:var(--sp-6);font-weight:var(--fw-medium)}
+h4{font-size:var(--fs-16);margin-top:var(--sp-5);font-weight:var(--fw-medium)}
+.table-wrap{overflow-x:auto;margin:var(--sp-2) 0 14px}
+blockquote{margin:var(--sp-2) 0;padding:6px var(--sp-3);border-left:4px solid var(--accent);background:var(--paper-3);color:var(--ink-2)}
+ol,ul{padding-left:22px}
+@media print{nav.toc{display:none}.layout{padding:0}}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="目录"><h2>目录</h2><ul><li class="l2"><a href="#sec-0">§0 编辑判定</a></li>
+<li class="l3"><a href="#sec-0-2">§0.1 出版合规分立披露（内容质量红线 ｜ 编校质量差错率）</a></li>
+<li class="l2"><a href="#sec-1">§1 书稿画像与 Q0 质检</a></li>
+<li class="l3"><a href="#h-1-1-Q0-质检">1.1 Q0 质检</a></li>
+<li class="l3"><a href="#h-1-2-替代版知识基线披露-M-2">1.2 替代版知识基线披露（M-2）</a></li>
+<li class="l3"><a href="#h-1-3-替代降级披露">1.3 替代降级披露</a></li>
+<li class="l2"><a href="#sec-2">§2 总体评估（优势 / 不足）</a></li>
+<li class="l3"><a href="#h-优势-Strengths">优势（Strengths）</a></li>
+<li class="l3"><a href="#h-不足-Weaknesses">不足（Weaknesses）</a></li>
+<li class="l2"><a href="#sec-3">§3 结构、章节与论证链（C1）</a></li>
+<li class="l2"><a href="#sec-4">§4 跨章一致性与连贯性（C2）</a></li>
+<li class="l2"><a href="#sec-5">§5 分章评审</a></li>
+<li class="l3"><a href="#h-第-1-章-第一章-出版审校与事实核查-13-条">第 1 章 第一章 出版审校与事实核查（13 条）</a></li>
+<li class="l2"><a href="#sec-6">§6 内容正确性与事实核查（离线待核）</a></li>
+<li class="l3"><a href="#sec-7a">§7A 合规与知识核校（§7 的加挂子节，不单独计节）</a></li>
+<li class="l3"><a href="#sec-7a-2">§7A.1 出版国标合规补丁</a></li>
+<li class="l2"><a href="#sec-7">§7 引文与文献表审计</a></li>
+<li class="l3"><a href="#h-7-1-引文与文献类条目">7.1 引文与文献类条目</a></li>
+<li class="l2"><a href="#sec-8">§8 图表、公式与数据（C9）</a></li>
+<li class="l2"><a href="#sec-9">§9 写作与体例（含编校层汇总）</a></li>
+<li class="l3"><a href="#h-9-1-编校层汇总-确定性层">9.1 编校层汇总（确定性层）</a></li>
+<li class="l3"><a href="#h-9-2-etype-对照覆盖">9.2 `etype` 对照覆盖</a></li>
+<li class="l3"><a href="#h-9-3-写作与体例类条目-审读层">9.3 写作与体例类条目（审读层）</a></li>
+<li class="l2"><a href="#sec-10">§10 作者问题清单（≤15 条）</a></li>
+<li class="l2"><a href="#sec-11">§11 修改路线图</a></li>
+<li class="l3"><a href="#h-A-阻断-必须改-阻断-0-条">A 阻断（必须改 · 阻断）（0 条）</a></li>
+<li class="l3"><a href="#h-B-必改-必须改-重大-应改-11-条">B 必改（必须改 · 重大 / 应改）（11 条）</a></li>
+<li class="l3"><a href="#h-C-建议-建议改-可选优化-提示-2">C 建议（建议改 / 可选优化 / 提示）（2 条）</a></li>
+<li class="l2"><a href="#sec-12">§12 附录</a></li>
+<li class="l3"><a href="#h-12-1-覆盖账本">12.1 覆盖账本</a></li>
+<li class="l4"><a href="#h-未充分评审区块">未充分评审区块</a></li>
+<li class="l3"><a href="#h-12-2-编校层覆盖-机械层">12.2 编校层覆盖（机械层）</a></li>
+<li class="l3"><a href="#h-12-3-未锚定-被否决-未完成通道">12.3 未锚定 / 被否决 / 未完成通道</a></li>
+<li class="l3"><a href="#h-12-4-待核清单">12.4 待核清单</a></li>
+<li class="l3"><a href="#h-12-5-知识包版本与日期">12.5 知识包版本与日期</a></li>
+<li class="l3"><a href="#h-12-6-disagreement-摘要">12.6 disagreement 摘要</a></li>
+<li class="l3"><a href="#h-12-7-替代版基线覆盖缺口与采购建议-M-2">12.7 替代版基线覆盖缺口与采购建议（M-2）</a></li>
+<li class="l3"><a href="#h-12-8-其他披露">12.8 其他披露</a></li>
+<li class="l3"><a href="#h-12-9-内部审计字段-内部">12.9 内部审计字段（内部）</a></li></ul></nav>
+<main>
+<h1 id="h-图书审读报告-第一章-出版审校与事实核查">图书审读报告：第一章 出版审校与事实核查</h1>
+<ul>
+<li>书稿编号：a63f014396</li>
+<li>基准日：2026-12-22</li>
+<li>报告版本：编辑版（bookreview 1.7）</li>
+<li>问题条目：16 条</li>
+</ul>
+<blockquote>阅读提示：本报告由程序按统一口径机械拼装；每条判断都带问题条目编号（形如 c-001-…），可在有效裁决视图里逐条回溯。</blockquote>
+<hr>
+<h2 id="sec-0">§0 编辑判定</h2>
+<p><strong>编辑判定：可进入编校</strong>　置信：低</p>
+<p>判定依据：未处理的「错误」级条目中，必须改 · 阻断 0 条、必须改 · 重大 0 条（已采纳 / 已判不修改 / 人工改的条目视为已处理；手改条目另行标「人工改（未确认）」）。</p>
+<p><strong>关键依据：依据不足</strong>（当前没有未处理的「错误」级条目，列为空）。</p>
+<blockquote>四档口径：需重构（必须改 · 阻断 ≥4 条，或 必须改 · 重大 ≥10 条）→ 大修（必须改 · 阻断 1–3 条，或 必须改 · 重大 6–9 条）→ 小修（必须改 · 重大 1–5 条）→ 可进入编校（均为 0 条）。</blockquote>
+<h3 id="sec-0-2">§0.1 出版合规分立披露（内容质量红线 ｜ 编校质量差错率）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>统计口径</th><th>结果</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>内容质量红线（一票否决，不计入差错率）</td><td>未触发</td><td>重大级未处理 0 条；仅统计内容类（涉政 / 逻辑 / 事实 / 结构）错误级条目</td></tr>
+<tr><td>编校质量差错率（‱，CY/T 266）</td><td>0.0000（合格）</td><td>合格线 ≤ 1.0；加权计错 0 / 总字数 236；编校类 error 级批注 0 条；三级字表降噪 0 条</td></tr>
+</tbody></table></div>
+<h2 id="sec-1">§1 书稿画像与 Q0 质检</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>项目</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>书名</td><td>第一章 出版审校与事实核查</td></tr>
+<tr><td>书稿编号</td><td>a63f014396</td></tr>
+<tr><td>基准日（asOf）</td><td>2026-12-22</td></tr>
+<tr><td>时政资料基准日（dataAsOf）</td><td>无时政包</td></tr>
+<tr><td>基准日状态</td><td>基准日在有效期内</td></tr>
+<tr><td>审读时数据状态</td><td>正常</td></tr>
+<tr><td>章数</td><td>1</td></tr>
+<tr><td>块数</td><td>未提供</td></tr>
+<tr><td>字数</td><td>未提供</td></tr>
+<tr><td>体裁</td><td>学术专著（默认）</td></tr>
+<tr><td>问题条目总数</td><td>16</td></tr>
+</tbody></table></div>
+<h3 id="h-1-1-Q0-质检">1.1 Q0 质检</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>指标</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>乱码率</td><td>0.00%（上限 2%）</td></tr>
+<tr><td>扫描页占比</td><td>0.00%（上限 10%）</td></tr>
+<tr><td>空块数</td><td>0</td></tr>
+<tr><td>字体损坏</td><td>无</td></tr>
+<tr><td>质检结论</td><td>可接受</td></tr>
+</tbody></table></div>
+<h3 id="h-1-2-替代版知识基线披露-M-2">1.2 替代版知识基线披露（M-2）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>披露项</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>基准日（asOf）</td><td>2026-12-22</td></tr>
+<tr><td>时政资料基准日（dataAsOf）</td><td>未提供（非 mock 包）</td></tr>
+<tr><td>dataAsOf 距评审日</td><td>未提供（非 mock 包）</td></tr>
+<tr><td>涉政与重要讲话包 待核 / 涉政条目</td><td>2 / 2（100.0%）</td></tr>
+<tr><td>辞书基线覆盖 / 待核</td><td>30895 条（非权威待核 1 条）</td></tr>
+<tr><td>晚于基准日条目数</td><td>0</td></tr>
+<tr><td>调用重试 / 补跑次数</td><td>0 / 0</td></tr>
+<tr><td>上下文裁剪</td><td>未提供（非 mock 包）</td></tr>
+<tr><td>知识包 规范与纪年地名包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 76604；已审签</td></tr>
+<tr><td>知识包 涉政与重要讲话包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 153；已审签</td></tr>
+<tr><td>知识包 法规包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 45170；已审签</td></tr>
+<tr><td>知识包 出版标准包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 20；已审签</td></tr>
+</tbody></table></div>
+<p>涉政与重要讲话包 五类覆盖缺口：领导人姓名 0/500（缺 500）；领导人职务 0/300（缺 300）；排序组 0/50（缺 50）；机构 / 会议 / 文件全称 153/2000（缺 1847）；讲话 / 文献片段 0/300（缺 300）</p>
+<p>首页提示：建议采购 涉政与重要讲话包 增强包或补社内规范；未覆盖条目一律进待核，不改变红线。</p>
+<h3 id="h-1-3-替代降级披露">1.3 替代降级披露</h3>
+<ul>
+<li>待核清单：3 条（只列待核清单，不下结论）</li>
+<li>任职链缺口：0</li>
+<li>职务声明未抽取：0</li>
+<li>未确认候选（长尾）：0 条</li>
+<li>未锚定候选：22 条</li>
+<li>知识包：规范与纪年地名包 1.0.0（2026-12-22T00:00:00.000Z）；涉政与重要讲话包 1.0.0（2026-12-22T00:00:00.000Z）；法规包 1.0.0（2026-12-22T00:00:00.000Z）；出版标准包 1.0.0（2026-12-22T00:00:00.000Z）</li>
+</ul>
+<h2 id="sec-2">§2 总体评估（优势 / 不足）</h2>
+<h3 id="h-优势-Strengths">优势（Strengths）</h3>
+<ul>
+<li>书稿主旨较明确：资深编辑在审稿中应坚持规范、不依赖不规范的校对工具，并对行政区划归属、纪年、法律政策依据等事实性问题第一时间核查。。</li>
+<li>内容概要：本章围绕出版审校与事实核查展开，强调资深编辑面对复杂书稿也不能依赖不规范的校对工具，而应坚持审校规范。正文以乾隆四十年（1776年）清廷编纂文献、杭州市西湖区被误记为属江苏省等例，说明编辑须第一时间核查行政区划归属等事实性问题；同时解释“…。</li>
+<li>评审覆盖面完整：应评审区块 5 块，充分评审 5 块（100.0%）。</li>
+<li>确定性层未发现「错误」级条目（字词、标点、编号、引文配对等）。</li>
+<li>未发现必须改·阻断级问题（未修阻断 0 条，可通过）。</li>
+<li>未发现必须改·重大级问题。</li>
+<li>文献表与正文引用编号基本配对，未见重复题录。</li>
+</ul>
+<h3 id="h-不足-Weaknesses">不足（Weaknesses）</h3>
+<ul>
+<li>问题条目合计 16 条：必须改 · 阻断 0 条，必须改 · 重大 0 条，应改 11 条，建议改 1 条，可选优化 1 条。</li>
+<li>按判定：错误 0 条，疑似 12 条，提示 1 条，待核 3 条。</li>
+<li>主要问题类别：合规与规范 10 条；引文与文献 2 条；写作与体例 1 条。</li>
+<li>最需优先处理：<code>c-001-46aa8144</code> 规范词命中 规范资料「做为」 → 推荐写法「作为」；须编辑确认语境后采用。；<code>c-001-543a9b1c</code> 机构 / 会议 / 文件全称命中 涉政资料 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑…；<code>c-001-68db92c0</code> 纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。。</li>
+</ul>
+<h2 id="sec-3">§3 结构、章节与论证链（C1）</h2>
+<p>本节目的是回答「结构要不要动」：结构类、论证链类条目按章序列出。</p>
+<p>（无）</p>
+<h2 id="sec-4">§4 跨章一致性与连贯性（C2）</h2>
+<p>跨章一致性条目（术语 / 数字 / 人名 / 日期）与连贯性条目；台账机械项按 <code>claimId</code> 列出，并给出两处原文锚点。</p>
+<p>（无）</p>
+<h2 id="sec-5">§5 分章评审</h2>
+<p>按章切段，每章一段，可直接贴进退改信。</p>
+<blockquote>「待核」条目只列 §12 待核清单，不在分章评审核下发结论。</blockquote>
+<h3 id="h-第-1-章-第一章-出版审校与事实核查-13-条">第 1 章 第一章 出版审校与事实核查（13 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-46aa8144</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>规范词命中 规范资料「做为」 → 推荐写法「作为」；须编辑确认语境后采用。</td></tr>
+<tr><td><code>c-001-9020ea83</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>规范词命中 规范资料「既使」 → 推荐写法「即使」；须编辑确认语境后采用。</td></tr>
+<tr><td><code>c-001-959001aa</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>规范词命中 规范资料「按装」 → 推荐写法「安装」；须编辑确认语境后采用。</td></tr>
+<tr><td><code>c-001-68db92c0</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。</td></tr>
+<tr><td><code>c-001-1fa4774a</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>“清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。</td></tr>
+<tr><td><code>c-001-aa37daeb</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。</td></tr>
+<tr><td><code>c-001-fdd4cff7</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。</td></tr>
+<tr><td><code>c-001-ba0b471d</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>地名表述命中 规范资料「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。</td></tr>
+<tr><td><code>c-001-b4914dc3</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 4 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>写作与体例</td><td>释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。</td></tr>
+<tr><td><code>c-001-c6e03920</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>疑似</td><td>合规与规范</td><td>非权威释义，待核辞书：词条「不胫而走」命中 规范资料 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿却能跑。比喻事物无需推行，就已迅速地传播开去。。须编辑对照授权辞书后再定。</td></tr>
+<tr><td><code>c-001-6a93dfd4</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>引文与文献</td><td>文号年份为2026，需核对文号真实性与有效性。</td></tr>
+<tr><td><code>c-001-d5bdb1d2</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>机构 / 会议 / 文件全称命中 涉政资料 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。</td></tr>
+<tr><td><code>c-001-543a9b1c</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>合规与规范</td><td>机构 / 会议 / 文件全称命中 涉政资料 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与简称用法。</td></tr>
+</tbody></table></div>
+<h2 id="sec-6">§6 内容正确性与事实核查（离线待核）</h2>
+<p>本工具离线运行，<strong>只列待核</strong>（不下结论、不联网核实）。编辑可自行决定是否联网核对；下列条目均需人工复核。</p>
+<p>（无待核条目）</p>
+<h3 id="sec-7a">§7A 合规与知识核校（§7 的加挂子节，不单独计节）</h3>
+<p>覆盖：涉政 / 重要讲话 / 法规 / 时政 / 纪年与地名规范。<strong>未确认的核校条目只是候选，不进结论、不进路线图</strong>；待核项只列待核清单。</p>
+<p>另有 2 条合规类「待核」只列 §12 待核清单，不在本子节下结论。 按知识包分组：规范与纪年地名包 8 条；涉政与重要讲话包 2 条。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>知识包</th><th>级别</th><th>判定</th><th>处理状态</th><th>事项</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-46aa8144</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>规范词命中 规范资料「做为」 → 推荐写法「作为」；须编辑确认语境后采用。</td></tr>
+<tr><td><code>c-001-9020ea83</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>规范词命中 规范资料「既使」 → 推荐写法「即使」；须编辑确认语境后采用。</td></tr>
+<tr><td><code>c-001-959001aa</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>规范词命中 规范资料「按装」 → 推荐写法「安装」；须编辑确认语境后采用。</td></tr>
+<tr><td><code>c-001-68db92c0</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。</td></tr>
+<tr><td><code>c-001-aa37daeb</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。</td></tr>
+<tr><td><code>c-001-fdd4cff7</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。</td></tr>
+<tr><td><code>c-001-ba0b471d</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>地名表述命中 规范资料「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。</td></tr>
+<tr><td><code>c-001-c6e03920</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 4 块</td><td>规范与纪年地名包 v1.0.0</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>非权威释义，待核辞书：词条「不胫而走」命中 规范资料 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿却能跑。比喻事物无需推行，就已迅速地传播开去。。须编辑对照授权辞书后再定。</td></tr>
+<tr><td><code>c-001-d5bdb1d2</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td>涉政与重要讲话包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>机构 / 会议 / 文件全称命中 涉政资料 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。</td></tr>
+<tr><td><code>c-001-543a9b1c</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td>涉政与重要讲话包 v1.0.0</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>待确认（未进结论）</td><td>机构 / 会议 / 文件全称命中 涉政资料 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与简称用法。</td></tr>
+</tbody></table></div>
+<h3 id="sec-7a-2">§7A.1 出版国标合规补丁</h3>
+<p>本节只列出版合规待核事项与缺失清单，不下结论、不替代法定审签。内容质量红线与编校质量差错率分两栏分立统计。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>检查项</th><th>结果</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>内容质量红线（一票否决，不计入差错率）</td><td>未触发</td><td>重大级未处理 0 条；仅统计内容类（涉政 / 逻辑 / 事实 / 结构）错误级条目，不进编校差错率分子</td></tr>
+<tr><td>编校质量差错率（‱，CY/T 266）</td><td>0.0000（合格）</td><td>合格线 ≤ 1.0；加权计错 0 / 总字数 236；编校类 error 级批注 0 条（内容类 0 条另列；三级字表降噪 0 条）</td></tr>
+<tr><td>重大选题 / 地图审图号</td><td>待核 1 项</td><td>备案线索 0 条；审图号线索 0 条</td></tr>
+<tr><td>书名页 / 版权页</td><td>缺失 10 项</td><td>ISBN-13 未提供 / 非 13 位；一致性差异 0 项</td></tr>
+<tr><td>页眉书名 / 作者一致性</td><td>逐条确认 0 项（检查页眉 0 条）</td><td>不一致按 CY/T 266 核心部位双倍计错（每条 ×2）；一律逐条确认，禁止全文批量替换</td></tr>
+</tbody></table></div>
+<p>待核清单（只列待核，不下结论）：</p>
+<ul>
+<li>COMP-R-001：稿件出现地图 / 疆域类图注表述，文本中未见审图号线索；请核对版权页与图注的审图号。（证据：政区）</li>
+</ul>
+<p>待补齐字段：出版社、ISBN、CIP、版次、印次、开本、印张、字数、定价、印厂。</p>
+<p>可复制的编辑核对提示词：</p>
+<pre><code>请重点核对以下出版合规事项，并补充相关信息（只列待核，不需要下结论）： 1. 编校差错率（CY/T 266）：当前折算 0.0000‱，合格线 ≤ 1.0‱；内容质量红线未触发。请核对总字数与 error 级批注是否齐全。 2. 重大选题与地图：请确认重大选题备案号、地图审图号是否已在稿件与版权页中列明；当前备案线索 0 条、审图号线索 0 条。 3. 书名页 / 版权页：请补齐必备字段（出版社、ISBN、CIP、版次、印次、开本、印张、字数、定价、印厂），并核对 ISBN-13 校验位、书名 / 作者跨部位一致性与页眉一致性（页眉不一致请逐条确认，不得全文批量替换）。 请将补充信息回填至书稿说明与相应版权页 / 书名页字段，再复跑审读。</code></pre>
+<h2 id="sec-7">§7 引文与文献表审计</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>审计项</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>题录条数</td><td>0</td></tr>
+<tr><td>正文引用编号数</td><td>0</td></tr>
+<tr><td>正文引用了但文献表找不到的编号</td><td>无</td></tr>
+<tr><td>文献表条目但正文未引用</td><td>无</td></tr>
+<tr><td>重复题录</td><td>无</td></tr>
+<tr><td>自引集中度</td><td>0.0%（正常）</td></tr>
+<tr><td>题录字段完整率</td><td>—（0/0）</td></tr>
+</tbody></table></div>
+<h3 id="h-7-1-引文与文献类条目">7.1 引文与文献类条目</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th><th>来源</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-1fa4774a</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span></td><td>提示</td><td>引文与文献</td><td>“清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。</td><td>智能审校</td></tr>
+<tr><td><code>c-001-6a93dfd4</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>引文与文献</td><td>文号年份为2026，需核对文号真实性与有效性。</td><td>智能审校</td></tr>
+</tbody></table></div>
+<h2 id="sec-8">§8 图表、公式与数据（C9）</h2>
+<p>图表编号、公式与数据类条目；表内数字语义的修改交编辑人工判断。</p>
+<p>（无）</p>
+<h2 id="sec-9">§9 写作与体例（含编校层汇总）</h2>
+<h3 id="h-9-1-编校层汇总-确定性层">9.1 编校层汇总（确定性层）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>分组</th><th>条数</th><th>其中「错误」级</th></tr></thead>
+<tbody>
+<tr><td>字词（错别字 / 混淆对 / 异形词）</td><td>0</td><td>0</td></tr>
+<tr><td>标点</td><td>0</td><td>0</td></tr>
+<tr><td>单位与量</td><td>0</td><td>0</td></tr>
+<tr><td>编号与序号</td><td>0</td><td>0</td></tr>
+<tr><td>重复</td><td>0</td><td>0</td></tr>
+<tr><td>文献格式</td><td>0</td><td>0</td></tr>
+<tr><td>写作与体例（其他）</td><td>0</td><td>0</td></tr>
+<tr><td>其他编校项</td><td>10</td><td>0</td></tr>
+</tbody></table></div>
+<p>编校层条目合计：10 条（按类别分组；同一条目只归一个组）。</p>
+<h3 id="h-9-2-etype-对照覆盖">9.2 <code>etype</code> 对照覆盖</h3>
+<p>方正 etype 对照覆盖：11 / 13（84.6%）。 待补项：译文检查、不规范名词。</p>
+<h3 id="h-9-3-写作与体例类条目-审读层">9.3 写作与体例类条目（审读层）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>级别</th><th>判定</th><th>类别</th><th>事项</th><th>来源</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-b4914dc3</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 4 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span></td><td>疑似</td><td>写作与体例</td><td>释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。</td><td>智能审校</td></tr>
+</tbody></table></div>
+<h2 id="sec-10">§10 作者问题清单（≤15 条）</h2>
+<p>按级别高低与章序排列，可直接贴进退改函第一屏；每条带条目编号（可回溯）与原文位置。</p>
+<ol>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 规范词命中 「做为」 → 推荐写法「作为」；须编辑确认语境后采用。建议改为「作为」。（条目 <code>c-001-46aa8144</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 2 块；原文：「做为」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 规范词命中 「既使」 → 推荐写法「即使」；须编辑确认语境后采用。建议改为「即使」。（条目 <code>c-001-9020ea83</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 2 块；原文：「既使」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 规范词命中 「按装」 → 推荐写法「安装」；须编辑确认语境后采用。建议改为「安装」。（条目 <code>c-001-959001aa</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 2 块；原文：「按装」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。建议改为「1775年」。（条目 <code>c-001-68db92c0</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 3 块；原文：「乾隆四十年」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。请按意见核对修改。（条目 <code>c-001-aa37daeb</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 3 块；原文：「杭州市」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。请按意见核对修改。（条目 <code>c-001-fdd4cff7</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 3 块；原文：「西湖区」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 地名表述命中 「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。请按意见核对修改。（条目 <code>c-001-ba0b471d</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 3 块；原文：「江苏省」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。请按意见核对修改。（条目 <code>c-001-b4914dc3</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 4 块；原文：「所谓“不胫而走”是指消息没有腿却能跑得很快，常用来形容事物传播极快。」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 文号年份为2026，需核对文号真实性与有效性。请按意见核对修改。（条目 <code>c-001-6a93dfd4</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 5 块；原文：「工信部联科〔2026〕285号」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 机构 / 会议 / 文件全称命中 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。请按意见核对修改。（条目 <code>c-001-d5bdb1d2</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 5 块；原文：「国家数据局」</li>
+<li><strong>建议修改 · 疑似（请核对）</strong> — 机构 / 会议 / 文件全称命中 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与…请按意见核对修改。（条目 <code>c-001-543a9b1c</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 5 块；原文：「中华人民共和国工业和信息化部」</li>
+<li><strong>可改可不改 · 疑似（请核对）</strong> — 非权威释义，待核辞书：词条「不胫而走」命中 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿…非权威释义，待核辞书（条目 <code>c-001-c6e03920</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 4 块；原文：「不胫而走」</li>
+<li><strong>可选优化 · 提示</strong> — “清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。请按意见核对修改。（条目 <code>c-001-1fa4774a</code>）</li>
+<li>位置：第 1 章 第一章 出版审校与事实核查 · 第 3 块；原文：「清廷编纂文献」</li>
+</ol>
+<h2 id="sec-11">§11 修改路线图</h2>
+<blockquote>工作量口径：S = 1–2 条同锚点字句级；M = 3–5 条或段落级；L = ≥6 条或结构级，或需补写。默认按章序排列；「待核」条目只进待核清单，不列入路线图。</blockquote>
+<h3 id="h-A-阻断-必须改-阻断-0-条">A 阻断（必须改 · 阻断）（0 条）</h3>
+<p>（无）</p>
+<h3 id="h-B-必改-必须改-重大-应改-11-条">B 必改（必须改 · 重大 / 应改）（11 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>条目编号</th><th>位置</th><th>级别 / 判定</th><th>类别</th><th>事项</th><th>工作量</th><th>处理状态</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>c-001-46aa8144</td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>规范词命中 规范资料「做为」 → 推荐写法「作为」；须编辑确认语境后采用。</td><td>M</td><td>未处理</td></tr>
+<tr><td>2</td><td>c-001-9020ea83</td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>规范词命中 规范资料「既使」 → 推荐写法「即使」；须编辑确认语境后采用。</td><td>M</td><td>未处理</td></tr>
+<tr><td>3</td><td>c-001-959001aa</td><td>第 1 章 第一章 出版审校与事实核查 · 第 2 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>规范词命中 规范资料「按装」 → 推荐写法「安装」；须编辑确认语境后采用。</td><td>M</td><td>未处理</td></tr>
+<tr><td>4</td><td>c-001-68db92c0</td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>纪年换算与原文相差 1 年：「乾隆四十年」对应公元 1775 年，文中写作 1776 年（清乾隆元年=1736年）。</td><td>M</td><td>未处理</td></tr>
+<tr><td>5</td><td>c-001-aa37daeb</td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>地名层级 / 归属错误：「杭州市」——地名归属与该条目记载的行政归属矛盾（条目：浙江省；文中：属于江苏省）。</td><td>M</td><td>未处理</td></tr>
+<tr><td>6</td><td>c-001-fdd4cff7</td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>地名层级 / 归属错误：「西湖区」——地名归属与该条目记载的行政归属矛盾（条目：浙江省杭州市；文中：属于江苏省）。</td><td>M</td><td>未处理</td></tr>
+<tr><td>7</td><td>c-001-ba0b471d</td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>地名表述命中 规范资料「江苏省」（省级行政区（代码 32））；须编辑核对地名层级与归属。</td><td>M</td><td>未处理</td></tr>
+<tr><td>8</td><td>c-001-b4914dc3</td><td>第 1 章 第一章 出版审校与事实核查 · 第 4 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>写作与体例</td><td>释义方式把字面义当词义，未交代“胫”指小腿，释义要点不准确。</td><td>S</td><td>未处理</td></tr>
+<tr><td>9</td><td>c-001-6a93dfd4</td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>引文与文献</td><td>文号年份为2026，需核对文号真实性与有效性。</td><td>M</td><td>未处理</td></tr>
+<tr><td>10</td><td>c-001-d5bdb1d2</td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>机构 / 会议 / 文件全称命中 涉政资料 名录「国家数据局」（生效 2023-03-10）；须编辑确认全称与简称用法。</td><td>M</td><td>未处理</td></tr>
+<tr><td>11</td><td>c-001-543a9b1c</td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td><span class="sev-badge sev-badge--MAJOR"><span class="sev-shape sev-shape--triangle" aria-hidden="true"></span>应改</span> / 疑似</td><td>合规与规范</td><td>机构 / 会议 / 文件全称命中 涉政资料 名录「中华人民共和国工业和信息化部」（生效 2023-03-10）；须编辑确认全称与简称用法。</td><td>M</td><td>未处理</td></tr>
+</tbody></table></div>
+<h3 id="h-C-建议-建议改-可选优化-提示-2">C 建议（建议改 / 可选优化 / 提示）（2 条）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>条目编号</th><th>位置</th><th>级别 / 判定</th><th>类别</th><th>事项</th><th>工作量</th><th>处理状态</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>c-001-1fa4774a</td><td>第 1 章 第一章 出版审校与事实核查 · 第 3 块</td><td><span class="sev-badge sev-badge--SUGGESTION"><span class="sev-shape sev-shape--ring" aria-hidden="true"></span>可选优化</span> / 提示</td><td>引文与文献</td><td>“清廷编纂文献”未指明具体文献，所指编纂活动与乾隆四十年的对应关系需核对。</td><td>M</td><td>未处理</td></tr>
+<tr><td>2</td><td>c-001-c6e03920</td><td>第 1 章 第一章 出版审校与事实核查 · 第 4 块</td><td><span class="sev-badge sev-badge--MINOR"><span class="sev-shape sev-shape--dot" aria-hidden="true"></span>建议改</span> / 疑似</td><td>合规与规范</td><td>非权威释义，待核辞书：词条「不胫而走」命中 规范资料 辞书释义基线（非权威；触发：显式定义句式）；基线释义：胫小腿；走跑。没有腿却能跑。比喻事物无需推行，就已迅速地传播开去。。须…</td><td>S</td><td>未处理</td></tr>
+</tbody></table></div>
+<h2 id="sec-12">§12 附录</h2>
+<h3 id="h-12-1-覆盖账本">12.1 覆盖账本</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>项目</th><th>数值</th></tr></thead>
+<tbody>
+<tr><td>总块数</td><td>5</td></tr>
+<tr><td>默认排除块数（引文 / 古籍 / 代码 / 文本框 / 域代码 / 修订区）</td><td>0</td></tr>
+<tr><td>应评审块数</td><td>5</td></tr>
+<tr><td>充分评审块数（覆盖达标）</td><td>5</td></tr>
+<tr><td>未覆盖块数</td><td>0</td></tr>
+<tr><td>评审不充分块数</td><td>0</td></tr>
+<tr><td>评审覆盖率</td><td>100.0%</td></tr>
+<tr><td>覆盖目标（每块被覆盖次数 / 每窗路数）</td><td>4 次 / 4 路</td></tr>
+</tbody></table></div>
+<h4 id="h-未充分评审区块">未充分评审区块</h4>
+<p>（无）</p>
+<h3 id="h-12-2-编校层覆盖-机械层">12.2 编校层覆盖（机械层）</h3>
+<p>扫描块数 5 / 总块数 5（100.0%）；检查器异常 0 条。</p>
+<h3 id="h-12-3-未锚定-被否决-未完成通道">12.3 未锚定 / 被否决 / 未完成通道</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>披露项</th><th>数值</th></tr></thead>
+<tbody>
+<tr><td>未锚定候选</td><td>22</td></tr>
+<tr><td>被否决（编辑判不修改）</td><td>0</td></tr>
+<tr><td>未完成通道</td><td>无</td></tr>
+<tr><td>未完成窗口</td><td>无</td></tr>
+<tr><td>未完成章级归并（S5）</td><td>无</td></tr>
+<tr><td>已评审窗口 / 切片窗口</td><td>1 / 1</td></tr>
+<tr><td>未确认候选（长尾）</td><td>0</td></tr>
+</tbody></table></div>
+<h3 id="h-12-4-待核清单">12.4 待核清单</h3>
+<p>待核 3 条（占全部条目 18.8%）；只列清单，不进入结论与路线图。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>条目编号</th><th>位置</th><th>事项</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>c-001-d9536073</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td>只给发文字号未给文件名称，且年份为2026，需核对文号与内容是否对应。</td><td>只给发文字号未给文件名称，且年份为2026，需核对文号与内容是否对应。</td></tr>
+<tr><td><code>c-001-b1405f13</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td>将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。</td><td>将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。</td></tr>
+<tr><td><code>c-001-28f9210a</code></td><td>第 1 章 第一章 出版审校与事实核查 · 第 5 块</td><td>将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。</td><td>将已废止法律的旧条文与现行法律、政策文号并列作为依据，适用性需说明。</td></tr>
+</tbody></table></div>
+<h3 id="h-12-5-知识包版本与日期">12.5 知识包版本与日期</h3>
+<p>知识包：规范与纪年地名包 1.0.0（2026-12-22T00:00:00.000Z）；涉政与重要讲话包 1.0.0（2026-12-22T00:00:00.000Z）；法规包 1.0.0（2026-12-22T00:00:00.000Z）；出版标准包 1.0.0（2026-12-22T00:00:00.000Z）</p>
+<h3 id="h-12-6-disagreement-摘要">12.6 disagreement 摘要</h3>
+<p>（无 disagreement 记录）</p>
+<h3 id="h-12-7-替代版基线覆盖缺口与采购建议-M-2">12.7 替代版基线覆盖缺口与采购建议（M-2）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>披露项</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>基准日（asOf）</td><td>2026-12-22</td></tr>
+<tr><td>时政资料基准日（dataAsOf）</td><td>未提供（非 mock 包）</td></tr>
+<tr><td>dataAsOf 距评审日</td><td>未提供（非 mock 包）</td></tr>
+<tr><td>涉政与重要讲话包 待核 / 涉政条目</td><td>2 / 2（100.0%）</td></tr>
+<tr><td>辞书基线覆盖 / 待核</td><td>30895 条（非权威待核 1 条）</td></tr>
+<tr><td>晚于基准日条目数</td><td>0</td></tr>
+<tr><td>调用重试 / 补跑次数</td><td>0 / 0</td></tr>
+<tr><td>上下文裁剪</td><td>未提供（非 mock 包）</td></tr>
+<tr><td>知识包 规范与纪年地名包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 76604；已审签</td></tr>
+<tr><td>知识包 涉政与重要讲话包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 153；已审签</td></tr>
+<tr><td>知识包 法规包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 45170；已审签</td></tr>
+<tr><td>知识包 出版标准包</td><td>版本 1.0.0；builtAt 2026-12-22T00:00:00.000Z；dataAsOf 2026-12-22；条目 20；已审签</td></tr>
+</tbody></table></div>
+<ul>
+<li>待核占比 100.0% 超过 30%</li>
+</ul>
+<p>建议采购 涉政与重要讲话包 增强包或补社内规范；未覆盖条目一律进待核，不改变红线。</p>
+<h3 id="h-12-8-其他披露">12.8 其他披露</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>披露项</th><th>数值</th></tr></thead>
+<tbody>
+<tr><td>任职链缺口</td><td>0</td></tr>
+<tr><td>职务声明未抽取</td><td>0</td></tr>
+<tr><td>基准日（asOf）</td><td>2026-12-22</td></tr>
+<tr><td>时政资料基准日（dataAsOf）</td><td>无时政包</td></tr>
+<tr><td>基准日超期</td><td>否</td></tr>
+<tr><td>审读时数据过期</td><td>否</td></tr>
+<tr><td>编辑判定（重算）</td><td>可进入编校</td></tr>
+</tbody></table></div>
+<h3 id="h-12-9-内部审计字段-内部">12.9 内部审计字段（内部）</h3>
+<p>（本小节仅编辑可见，标注「内部」；报告正文与作者版不含任何内部枚举。）</p>
+<div class="table-wrap"><table>
+<thead><tr><th>内部字段</th><th>值</th></tr></thead>
+<tbody>
+<tr><td>report.schema</td><td>bookreview/1.7</td></tr>
+<tr><td>comments.total</td><td>16</td></tr>
+<tr><td>comments.byTriage</td><td>{&quot;error&quot;:0,&quot;suspected&quot;:12,&quot;hint&quot;:1,&quot;risk&quot;:3}</td></tr>
+<tr><td>comments.bySeverity</td><td>{&quot;BLOCKER&quot;:0,&quot;CRITICAL&quot;:0,&quot;MAJOR&quot;:11,&quot;MINOR&quot;:1,&quot;SUGGESTION&quot;:4}</td></tr>
+<tr><td>comments.byPolicy</td><td>{&quot;auto&quot;:0,&quot;confirm&quot;:9,&quot;advice&quot;:4,&quot;risk&quot;:3}</td></tr>
+<tr><td>verdict.level</td><td>可进入编校</td></tr>
+<tr><td>verdict.confidence</td><td>低</td></tr>
+<tr><td>unprocessed.blockers</td><td>0</td></tr>
+<tr><td>unprocessed.criticals</td><td>0</td></tr>
+<tr><td>unprocessed.total</td><td>0</td></tr>
+</tbody></table></div>
+</main>
+</div>
+</body>
+</html>

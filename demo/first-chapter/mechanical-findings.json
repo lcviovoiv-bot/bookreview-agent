@@ -1,0 +1,62 @@
+[
+  {
+    "checkerId": "rules",
+    "ruleId": "R-TYPO-PAIR",
+    "blockId": "ch01.b002",
+    "charStart": 0,
+    "charEnd": 2,
+    "old": "做为",
+    "newText": "作为",
+    "message": "词表命中：做为 → 作为",
+    "category": "typo",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain",
+    "detail": {
+      "lexiconEntry": "做为→作为",
+      "kind": "confusion",
+      "reason": "「作」表当作、身为，不用「做」",
+      "short": false
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-TYPO-PAIR",
+    "blockId": "ch01.b002",
+    "charStart": 19,
+    "charEnd": 21,
+    "old": "既使",
+    "newText": "即使",
+    "message": "词表命中：既使 → 即使",
+    "category": "typo",
+    "severity": "MINOR",
+    "triage": "error",
+    "confidence": "certain",
+    "detail": {
+      "lexiconEntry": "既使→即使",
+      "kind": "confusion",
+      "reason": "连词「即使」表让步，与「既」无关",
+      "short": false
+    }
+  },
+  {
+    "checkerId": "rules",
+    "ruleId": "R-TYPO-PAIR",
+    "blockId": "ch01.b002",
+    "charStart": 32,
+    "charEnd": 34,
+    "old": "按装",
+    "newText": "安装",
+    "message": "词表命中：按装 → 安装",
+    "category": "typo",
+    "severity": "MINOR",
+    "triage": "hint",
+    "confidence": "certain",
+    "detail": {
+      "lexiconEntry": "按装→安装",
+      "kind": "confusion",
+      "reason": "「安装」用「安」",
+      "short": true
+    }
+  }
+]

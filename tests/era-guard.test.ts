@@ -90,3 +90,15 @@ test('D-075 护栏：纪年一致时不改动模型候选', () => {
   assert.equal(applyEraGuard({ comments: [c] }, bm), 0)
   assert.equal(JSON.stringify(c), before)
 })
+
+test('D-077 护栏不误改同块内无关批注（第一章案例：杭州市/清廷编纂文献不可被改成纪年）', () => {
+  const text = '乾隆四十年（1776年），清廷编纂文献；而在杭州市西湖区属于江苏省的错误记载中，编辑必须第一时间核查行政区划归属。'
+  const bm = bmWith(text, 'ch01.b003')
+  const a = modelComment(text.indexOf('杭州市'), text.indexOf('杭州市') + 3, '杭州市')
+  a.summary = '地名层级 / 归属错误：「杭州市」——与江苏省矛盾'
+  const b = modelComment(text.indexOf('清廷编纂文献'), text.indexOf('清廷编纂文献') + 6, '清廷编纂文献')
+  b.summary = '“清廷编纂文献”未指明具体文献，需核对'
+  const before = [JSON.stringify(a), JSON.stringify(b)]
+  assert.equal(applyEraGuard({ comments: [a, b] }, bm), 0)
+  assert.deepEqual([JSON.stringify(a), JSON.stringify(b)], before)
+})

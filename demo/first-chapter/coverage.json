@@ -1,0 +1,54 @@
+{
+  "blocks": [
+    {
+      "blockId": "ch01.b001",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b002",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b003",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b004",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    },
+    {
+      "blockId": "ch01.b005",
+      "coveredBy": 4,
+      "windows": [
+        "ch01-w01"
+      ]
+    }
+  ],
+  "uncovered": [],
+  "insufficient": [],
+  "excluded": [],
+  "coveredByTarget": 4,
+  "passesPerWindow": 4,
+  "summary": {
+    "totalBlocks": 5,
+    "excludedBlocks": 0,
+    "evaluatedBlocks": 5,
+    "coveredBlocks": 5,
+    "uncoveredBlocks": 0,
+    "insufficientBlocks": 0,
+    "coveredRatio": 1
+  },
+  "insufficientSegments": []
+}
