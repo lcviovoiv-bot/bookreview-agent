@@ -24,6 +24,7 @@ import {
   runCompliance,
 } from '../src/compliance/index.ts'
 import { complianceInputsFromBookMap, extractFrontMatter } from '../src/compliance/extract.ts'
+import { isLevel3Noise, isCoreComment } from '../src/compliance/rules.ts'
 import { renderReport, auditReportText } from '../src/report/render-md.ts'
 import { auditReview } from '../src/report/audit.ts'
 
@@ -464,4 +465,24 @@ test('complianceAuditDisclosure：audit.json 披露键稳定（无 tripleReview�
   const over = runCompliance({ comments: [comment({ commentId: 'c-001-x', category: 'unit' })], totalChars: 1000 })
   assert.equal(over.errorRate.level, '不合格')
   assert.equal(over.level, '不合格')
+})
+
+test('rev-docedit #2/#3/#6/#7：作者后缀、三级字降噪、核心部位/mixedScript 权重口径', () => {
+  const fm = extractFrontMatter({ title: 'T', chapters: [], blocks: [
+    { blockId: 'c', text: '作者：张三 著' }, { blockId: 't', text: '书名：T' },
+  ] } as never)
+  assert.equal(fm['作者'], '张三')
+  assert.equal(fm['书名'], 'T')
+
+  const mk = (summary: string, prefix = '', suffix = '') => ({
+    category: 'typo', summary, location: { book: { quoteSelector: { exact: '圩', prefix, suffix } } },
+  } as never)
+  assert.equal(isLevel3Noise(mk('该地区用字“圩”应为“墟”')), false)
+  assert.equal(isLevel3Noise(mk('错字：圩→墟')), false)
+  assert.equal(isLevel3Noise(mk('地名用字', '浙江某村', '')), true)
+
+  assert.equal(isCoreComment({ category: 'typo', summary: '此处引用了书名页的写法', location: { book: { blockId: 'ch05.b010' } } } as never, new Set()), false)
+  const mixedPunct = comment({ category: 'punctuation', summary: '简繁混用：…' })
+  const r = computeErrorRate({ comments: [mixedPunct], totalChars: 10000 })
+  assert.equal(r.weightedErrors, 0.1)
 })

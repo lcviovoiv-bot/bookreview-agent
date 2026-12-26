@@ -84,7 +84,9 @@ function isMixedScript(c: ReviewComment): boolean {
 export function isCoreComment(c: ReviewComment, coreIds: ReadonlySet<string>): boolean {
   const bid = c.location?.book?.blockId ?? ''
   if (coreIds.has(bid)) return true
-  return /封面|扉页|版权页|书脊|作者署名|书名/.test(`${c.category} ${c.summary ?? ''}`)
+  // rev-docedit #6：旧版对 summary 全文做「书名|版权页…」文本匹配 → 正文块只因摘要提到
+  // 「此处引用了书名页的写法」就被 ×2 加权。核心部位只认 blockId / coreBlockIds。
+  return c.category === 'compliance' && /封面|扉页|版权页|书脊|作者署名|书名/.test(c.category + ' ' + (c.summary ?? ''))
 }
 
 /** 同一错字键：按批注的精确引文，逐字归一化（去空白）。 */
@@ -110,19 +112,24 @@ export const LEVEL3_CHARS: readonly string[] = [
 const LEVEL3_SET: ReadonlySet<string> = new Set(LEVEL3_CHARS)
 
 /** 人名 / 地名上下文标记（summary / bodyMarkdown / 引文前后文中出现即视为专名语境）。 */
-const PROPER_CONTEXT_RE = /人名|地名|姓氏|人名用字|地名用字|村|镇|乡|县|区|市|省|州|旗|盟|河|江|湖|山|岛|湾|港|站|街道|社区|屯|堡|寨|岗|坪|坝|沟|峪|坳|冲|塝|畈|岙|埭|圩/
+// rev-docedit #3：去掉 圩/埭/岙/畈 自身（原正则自匹配会把「错字：圩→墟」直接降噪抹掉），
+// 且只看引文**前后文**而非 summary / bodyMarkdown 全文（否则「该地区用字“圩”应为“墟”」的“地区”
+// 就把普通错字整条抹掉 → 差错率分子偏低）。
+const PROPER_CONTEXT_RE = /人名|地名|姓氏|人名用字|地名用字|村|镇|乡|县|区|市|省|州|旗|盟|河|江|湖|山|岛|湾|港|站|街道|社区|屯|堡|寨|岗|坪|坝|沟|峪|坳|冲|塝/
 
 /**
- * 三级字表降噪：引文含三级字表生僻字 **且** 摘要 / 正文 / 引文前缀呈人名 / 地名等专名语境
+ * 三级字表降噪：引文含三级字表生僻字 **且** 引文前后文呈人名 / 地名等专名语境
  * → 视为专名用字误报，**自动降噪**（不计入差错率，不改写原文）。
  */
 export function isLevel3Noise(c: ReviewComment): boolean {
   const exact = c.location?.book?.quoteSelector?.exact ?? ''
-  const hay = `${exact}${c.location?.book?.quoteSelector?.prefix ?? ''}${c.summary ?? ''}`
   let hasL3 = false
   for (const ch of exact) if (LEVEL3_SET.has(ch)) { hasL3 = true; break }
   if (!hasL3) return false
-  return PROPER_CONTEXT_RE.test(`${c.summary ?? ''} ${c.bodyMarkdown ?? ''} ${hay}`)
+  const ctx = `${c.location?.book?.quoteSelector?.prefix ?? ''}${c.location?.book?.quoteSelector?.suffix ?? ''}`
+  if (PROPER_CONTEXT_RE.test(ctx)) return true
+  // 显式「人名/地名/用字」声明仍允许（只认明确的专名标记，不看「地区」这类普通词）
+  return /人名|地名|姓氏|专名/.test(`${c.summary ?? ''} ${c.bodyMarkdown ?? ''}`)
 }
 
 /**
@@ -159,7 +166,8 @@ export function computeErrorRate(input: ErrorRateInput): ErrorRateResult {
     const om = omissionWeight(c)
     let w = om ?? CATEGORY_WEIGHT[c.category] ?? 1
     // 简繁混用：0.5 / 条（全书封顶 1.5）。按「简繁混用 0.5」单一口径计，不与基础字错叠加。
-    if (isMixedScript(c) && !om) {
+    // rev-docedit #7：简繁权重只作用于 typo 类；否则 punctuation(0.1) 被覆盖成 0.5（5 倍）
+    if (c.category === 'typo' && isMixedScript(c) && !om) {
       if (mixed >= SIMPLIFIED_TRADITIONAL_CAP) {
         w = 0
       } else {

@@ -148,7 +148,22 @@ export function parseTexText(srcInput: string): TexParseResult {
   let seenChapter = false
 
   // 文档结构命令（\maketitle / \tableofcontents …）：不是正文，成段时整段跳过（仅首个 \chapter 前出现才整段判）。
-  const DOC_CMD_ONLY_RE = /^(?:\\(?:maketitle|tableofcontents|listoffigures|listoftables|bigskip|medskip|smallskip|clearpage|newpage|pagebreak|vspace|hspace|centering|noindent)\b\s*(?:\{[^{}]*\})?\s*)+$/
+  // 线性逐 token 判定（rev-docedit #1）：旧版 `^(?:\cmd\s*(?:\{[^{}]*\})?\s*)+$` 的嵌套量词
+  // 在 `\noindent ` 重复 30 次时 27s / parseTexText >60s（指数回溯 ReDoS）。先粗筛（无花括号/反斜杠
+  // 异常）再按空白切 token、逐 token 匹配固定命令白名单，严格 O(n)。
+  const isDocCmdOnly = (text: string): boolean => {
+    // 快速否定：必须全部由反斜杠命令 + 空白组成，且不含嵌套花括号
+    if (!text.includes('\\')) return false
+    const parts = text.split(/\s+/)
+    if (parts.length === 0) return false
+    for (const tk of parts) {
+      if (!tk.startsWith('\\')) return false
+      // 每个 token 形如 \cmd 或 \cmd{...}，花括号不得嵌套
+      if (!/^\\[A-Za-z]+(?:\{[^{}]*\})?$/.test(tk)) return false
+      if (!/^\\(?:maketitle|tableofcontents|listoffigures|listoftables|bigskip|medskip|smallskip|clearpage|newpage|pagebreak|vspace|hspace|centering|noindent)\b/.test(tk)) return false
+    }
+    return true
+  }
 
   const flushParaFixed = (end: number): void => {
     if (paraStart < 0) return
@@ -157,7 +172,7 @@ export function parseTexText(srcInput: string): TexParseResult {
     const text = rawSlice.trim()
     paraStart = -1
     if (!text) return
-    if (!seenChapter && DOC_CMD_ONLY_RE.test(text)) return
+    if (!seenChapter && isDocCmdOnly(text)) return
     const lead = rawSlice.indexOf(text)
     const citations = extractCitations(text)
     push({

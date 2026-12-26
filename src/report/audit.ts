@@ -745,6 +745,10 @@ function runAuditFix(input: AuditFixInput): AuditResult {
       const skipIds = new Set(skipRecs.map(r => strOf(r.commentId)).filter(Boolean))
       const overlap: string[] = []
       for (const rec of changeRecs) {
+        // rev-docedit #4：human 通道手改与 skipped 里同 commentId 的未确认条目**允许共存**
+        // （export-edits 恒 includeHumanEdits=true；fidelity.ts:56-63 已明确豁免 human）。
+        // 旧版不豁免 → 每次 CLI export-edits 必 FAIL `fidelity-excludes-skipped`。
+        if (isHumanRecord(rec) || rec.channel === 'human') continue
         const cid = strOf(rec.commentId)
         if (cid && skipIds.has(cid)) overlap.push(cid)
         if (rec.skipped === true) overlap.push(`${strOf(rec.commentId) || strOf(rec.changeId) || '?'}(skipped 标记)`)

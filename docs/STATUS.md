@@ -118,3 +118,14 @@ token 估算 + 单窗上下文预检、防御式 location 取值、Material 3 to
 8. **PARSE_REF 只补空**：模型抽取的题录字段不覆盖程序已解析的非空字段；含模型字段的题录一律 `ref_llm` → B 类 confirm。
 9. 视觉 token 借鉴自 MIT 仓库（Material 3 系统色 + 严重度形状），未搬品牌资产。
 10. ~~KV-Cache 命中未达 80% 目标~~ **已达标（2026-12-24，D-068）**：`eval/perf.ts` 的 `perf-kv-cache-reuse` 已成**硬门槛** —— 实测 **reuseRatio 84.1%**（改前 69.3%；`LlmClient.prefixCache`，planted-book arm B 92 次调用；unique 211,224→90,297 B、distinctPrefixes 28→15、reusable 478,904 B 绝对量还升了）。改法（只重排、不改字）：`src/agents/prompts.ts` 的 `splitTemplateLines` ① `SHARED_SECTION_RE` 收窄为 `^##[ \t]*(?:上下文|全书材料)[ \t]*$`（`## 正文` 是每章一份的素材，放 shared 会让每次前缀都不同 → 0% 命中；S4 同窗 7 次 / 9 通道 仍逐字节共享）② 静态优先拆分：模板无共享上下文小节时（chapter-card/ledger/book-card/merge/parse-ref/learn/format-spec）按空行分块，含 `{{变量}}` 的块留 task、**不带变量的静态小节（字段/输出规则/schema/台账说明）进 shared**（同任务跨调用逐字节一致）。`renderPromptSegments(x,v).full === renderPrompt(x,v)` 逐字节不变、行多重集配平、`TASK:` 首行仍在 task 段首行。按任务：CHAPTER_CARD 0%→87.5%、LEDGER 87.5%、MERGE 87.5%、VERIFIER 75%、DEBATE/COMPLETENESS/PROOF 100%、CHANNEL 73%。
+
+## 2026-12-25 接手全仓审查与修复（D-072）
+
+antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路审查（rev-viewer / rev-cli / rev-docedit）与全量门禁复核：
+
+- **门禁恢复**：`3ad34e5` 的 P1-5 `ruleId` 正则误杀 `REVIEW:<category>` → `review-blocker-critical-recall` 10/40（25%）、`gate.ts` FAIL；定位并修 `src/agents/verifier.ts`（白名单补 `REVIEW:`）→ **40/40 = 100%、EVAL ok=true**。
+- **自进化**：`004064d` 补全 auto-learn 闭环（配置/来源标签/inline edit 请求形状/server 读取）；`c1f0d3d` + 后续加自动学习防污染护栏（普通改稿/数字改写不入库）、`DEFAULT_LEARNED_DIR` 锚定仓库根、tmp/空目录隔离、`editInputFrom` 校验后再学习、`runtime.reasoningEffort` 接线、`cmdEval` 全参数转发与退出码、`gate.ts` Phase1 不许 SKIP、`today()` 本地日历日。
+- **rev-viewer**：P0 adopt 空可选链 500、P1 `revisedView` 重写/手改进场/左栏坐标投影/`advanceAfterAction` 跳回第一条、CSRF 收紧、cid 转义等 11 条全处理。
+- **rev-docedit**：tex ReDoS（30× `\noindent` 27s → 33ms）、作者「 著」后缀误报、三级字过度降噪、核心部位/mixedScript 权重、auditFix 豁免 human 通道。
+- **当前门禁（2026-12-26 实测）**：`tsc` 0 错；`node --test tests/*.test.ts` **1170/1170 PASS**；`node eval/ci-assert.ts` 15/15 ok；`node eval/eval.ts --mock --as-of 2026-01-20` ok=true（40/40）；`node eval/gate.ts` **10 步全 PASS，exit 0**。
+- 未处理的 P2/P3 及设计口径已在 `docs/DECISIONS.md` D-072 如实记录（非阻断）。

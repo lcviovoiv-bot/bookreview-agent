@@ -180,3 +180,12 @@ test('tex: 数学环境跳过审读替换——Q0 notes 明示只读保护', asy
   assert.ok(parsed.diagnostics!.notes.some(n => n.includes('equation/align')))
   assert.ok(parsed.blocks.filter(b => b.excluded === TEX_MATH_EXCLUDED).length >= 4)
 })
+
+test('tex: 文档结构命令整段识别线性无 ReDoS（rev-docedit #1：30× \\noindent < 200ms）', () => {
+  const src = '\\noindent '.repeat(30) + 'x'
+  const t0 = Date.now()
+  const res = parseTexText(src)
+  const elapsed = Date.now() - t0
+  assert.ok(elapsed < 200, `30× \\noindent 耗时 ${elapsed}ms（旧版嵌套量词 27s）`)
+  assert.ok(res.texBlocks.length >= 1)
+})

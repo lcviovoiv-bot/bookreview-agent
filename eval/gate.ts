@@ -176,7 +176,7 @@ if (!argv.has('--skip-e2e')) {
 
 if (!argv.has('--skip-eval')) {
   step('eval', () => {
-    if (!existsSync(join(ROOT, 'eval', 'eval.ts'))) return { status: 'SKIP', detail: 'eval/eval.ts 未落盘' }
+    if (!existsSync(join(ROOT, 'eval', 'eval.ts'))) return { status: 'FAIL', detail: 'eval/eval.ts 未落盘（Phase 1 必需评测脚本，不许 SKIP）' }
     // --as-of 2026-01-20：mock 知识包的 builtAt/dataAsOf = 2026-01-15；按 today 跑会因「asOf > 90 天 → 包过期」
     // 被设计性地降为 risk（正确行为，非缺陷），使 K 组召回不可测。用包的数据日期跑，K 组才有意义。
     const r = run([join(ROOT, 'eval', 'eval.ts'), '--mock', '--as-of', '2026-01-20'], { timeoutMs: 900_000 })
@@ -272,7 +272,7 @@ if (argv.has('--prod')) {
 
 if (!argv.has('--skip-phase1')) {
   step('adversarial', () => {
-    if (!existsSync(join(ROOT, 'eval', 'adversarial.ts'))) return { status: 'SKIP', detail: 'eval/adversarial.ts 未落盘' }
+    if (!existsSync(join(ROOT, 'eval', 'adversarial.ts'))) return { status: 'FAIL', detail: 'eval/adversarial.ts 未落盘（Phase 1 必需评测脚本，不许 SKIP）' }
     const r = run([join(ROOT, 'eval', 'adversarial.ts'), '--json'], { timeoutMs: 600_000 })
     let detail = tail(r.out + r.err)
     try {
@@ -283,7 +283,7 @@ if (!argv.has('--skip-phase1')) {
   })
 
   step('latechapter', () => {
-    if (!existsSync(join(ROOT, 'eval', 'latechapter.ts'))) return { status: 'SKIP', detail: 'eval/latechapter.ts 未落盘' }
+    if (!existsSync(join(ROOT, 'eval', 'latechapter.ts'))) return { status: 'FAIL', detail: 'eval/latechapter.ts 未落盘（Phase 1 必需评测脚本，不许 SKIP）' }
     const r = run([join(ROOT, 'eval', 'latechapter.ts'), '--json'], { timeoutMs: 1_800_000 })
     let detail = tail(r.out + r.err)
     try {
@@ -294,7 +294,7 @@ if (!argv.has('--skip-phase1')) {
   })
 
   step('perf', () => {
-    if (!existsSync(join(ROOT, 'eval', 'perf.ts'))) return { status: 'SKIP', detail: 'eval/perf.ts 未落盘' }
+    if (!existsSync(join(ROOT, 'eval', 'perf.ts'))) return { status: 'FAIL', detail: 'eval/perf.ts 未落盘（Phase 1 必需评测脚本，不许 SKIP）' }
     const r = run([join(ROOT, 'eval', 'perf.ts'), '--json'], { timeoutMs: 1_800_000 })
     let detail = tail(r.out + r.err)
     try {
@@ -307,6 +307,7 @@ if (!argv.has('--skip-phase1')) {
 
 // ---------------------------------------------------------------- summary
 
-const ok = results.every((r) => r.status !== 'FAIL')
+// rev-cli #13：Phase 1 的 4 项评测不许 SKIP；其余 SKIP（未构建知识包）保留历史口径
+const ok = results.every((r) => r.status !== 'FAIL') && results.every((r) => r.status !== 'SKIP' || !['eval','adversarial','latechapter','perf'].includes(r.step))
 process.stdout.write(JSON.stringify({ ok, steps: results }, null, 2) + '\n')
 process.exitCode = ok ? 0 : 1

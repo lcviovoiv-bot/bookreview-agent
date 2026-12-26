@@ -24,7 +24,7 @@ import type { AnyActionRecord } from '../store/effective.ts'
 import { applyEditToBlock, recomputeOffsets } from '../store/offsets.ts'
 import type { OffsetComment } from '../store/offsets.ts'
 import { OutLayout, runPaths } from '../store/run-dir.ts'
-import { nowIso } from '../util/date.ts'
+import { nowIso, today } from '../util/date.ts'
 import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
@@ -452,7 +452,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     if (!existsSync(docPath)) throw new BrError('UPLOAD_NOT_FOUND', `未找到已上传的文件：${fileName}（先调 /api/upload）`)
     const arm = body.arm === 'A' || body.arm === 'A+' ? body.arm : 'B'
     const precision = body.precision === 'recall' ? 'recall' : 'accurate'
-    const asOf = typeof body.asOf === 'string' && body.asOf.trim() ? body.asOf.trim() : new Date().toISOString().slice(0, 10)
+    const asOf = typeof body.asOf === 'string' && body.asOf.trim() ? body.asOf.trim() : today()
     // **baseUrl / model 可由前端覆盖，但 baseUrl 只允许回环地址**（D-050）：
     // 服务端会带着环境变量里的 `BOOKREVIEW_API_KEY` 向该 URL 发 POST——若允许任意外域，
     // 本机任何进程（或被诱导打开的网页）都能借 `/api/review` 把 key 导向外部主机。

@@ -68,12 +68,16 @@ export function extractFrontMatter(bm: ComplianceBookMapLike): Record<string, st
     if (v && v.length <= 120) out[key] = v
   }
   // 书名：优先 Copyright 页里「书名：」字段，否则用 BookMap.title。
+  // rev-docedit #11：旧正则 `[\s:：]*` 在 1 字书名（「书名：T」）时会把冒号收进捕获 → 剥掉前导冒号/空白。
   const titleHit = /书名[\s:：]*([^\n，。；]{2,60})/.exec(hay)
-  const title = (titleHit?.[1] ?? '').trim() || (typeof bm.title === 'string' ? bm.title.trim() : '')
+  const title = (titleHit?.[1] ?? '').trim().replace(/^[：:]\s*/, '') || (typeof bm.title === 'string' ? bm.title.trim() : '')
   if (title) out['书名'] = title
   // 作者：版权页「作者：」字段或独立署名的「XXX 著」（排除「显著/专著/名著/论著/原著/编著/译著/昭著/土著」误匹配）
   const authorHit = /(?:作者[\s:：]*([^\n，。；]{2,40})|(?:^|\n|\s)([\u4e00-\u9fa5]{2,5})\s+著(?:\s|$|[，。；]))/.exec(hay)
-  const rawAuthor = (authorHit?.[1] ?? authorHit?.[2] ?? '').trim()
+  let rawAuthor = (authorHit?.[1] ?? authorHit?.[2] ?? '').trim().replace(/^[：:]\s*/, '')
+  // rev-docedit #2：剥署名后缀（「张三 著」/「张三 主编」/「张三 等 著」）→ 存纯名，
+  // 否则下游页眉/封面一致性把「张三」vs「张三 著」误报、且 core×2 变成 2 分（0 条批注也 FAIL）。
+  rawAuthor = rawAuthor.replace(/(?:\s*(?:等|合著|编著|主编|副主编|译者|译|撰|著))+$/, '').trim()
   const author = rawAuthor && !/(?:显著|专著|名著|论著|原著|昭著|土著)$/.test(rawAuthor) ? rawAuthor : ''
   if (author) out['作者'] = author
   return out

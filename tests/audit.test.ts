@@ -854,3 +854,16 @@ test('replay-check CLI：node eval/replay-check.ts <outDir> → exit 0（一致�
     rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })
   }
 })
+
+test('auditFix：human change 与 skipped 同 commentId 共存属设计行为，不触发 fidelity-excludes-skipped（rev-docedit #4）', () => {
+  const { eff } = baseline()
+  const inp = fixInput(eff)
+  const humanChange = { changeId: 'chg-human-1', commentId: ID.kb2, channel: 'human', source: 'handEdited' }
+  const r = auditFix({ ...inp, changes: [...inp.changes, humanChange] })
+  assert.equal(r.checks.find(c => c.id === 'fidelity-excludes-skipped')?.ok, true,
+    `human 通道应豁免：${r.checks.find(c => c.id === 'fidelity-excludes-skipped')?.detail ?? ''}`)
+  assert.equal(r.ok, true, `应通过：${r.failures.join(' | ')}`)
+  // 非 human 通道同 id 仍必须 FAIL
+  const bad = auditFix({ ...inp, changes: [...inp.changes, { changeId: 'chg-confirm-x', commentId: ID.kb2, channel: 'confirm', source: 'rule' }] })
+  assert.equal(bad.checks.find(c => c.id === 'fidelity-excludes-skipped')?.ok, false)
+})
