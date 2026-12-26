@@ -38,6 +38,7 @@ import { runRefsAudit } from './checkers/refs.ts'
 import type { RefAuditOptions, RefAuditResult } from './checkers/refs.ts'
 import { checkCrossChapter } from './checkers/crosschapter.ts'
 import { checkAcademicIntegrity } from './checkers/academic.ts'
+import { checkAcademicManuscript } from './checkers/academic-manuscript.ts'
 import { runMechanicalCoverage } from './coverage-mech.ts'
 import { loadLearnedRules } from '../store/learned.ts'
 
@@ -243,8 +244,8 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
   const crossFn = opts.overrides?.crosschapter ?? ((b: BookMap) => checkCrossChapter(b, opts.ledger, { severity: opts.crossChapterSeverity ?? 'MAJOR' }))
   findings.push(...safe<MechFinding[]>('crosschapter', () => crossFn(bm) ?? [], []))
 
-  // ---- 7) academic：统计/图表/公式/PDF 生产线索（D-078）----
-  const academicFn = opts.overrides?.academic ?? checkAcademicIntegrity
+  // ---- 7) academic：统计/图表/公式/PDF 生产线索 + 跨段数值/排版残留/统计口径（D-078/079）----
+  const academicFn = opts.overrides?.academic ?? ((b: BookMap) => [...checkAcademicIntegrity(b), ...checkAcademicManuscript(b)])
   findings.push(...safe<MechFinding[]>('academic', () => academicFn(bm) ?? [], []))
 
   // ---- 8) 收尾：去重 + 排序（确定性）----
@@ -282,5 +283,14 @@ export {
   checkPdfProductionSignals,
   checkFormulaicDensity,
 } from './checkers/academic.ts'
+export {
+  checkAcademicManuscript,
+  checkNamedMetricConflicts,
+  checkStudyScaleConflict,
+  checkEffectiveSampleUnit,
+  checkMarkupResiduals,
+  checkMcNemarPowerClaim,
+  mcnemarRequiredPairs,
+} from './checkers/academic-manuscript.ts'
 export { mkFinding, scannableBlocks, blockIndexMap, parseCnOrArabicNumber, normalizeNumberToken } from './checkers/common.ts'
 export type { FindingSeed } from './checkers/common.ts'

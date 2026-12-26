@@ -23,6 +23,15 @@ import {
   checkPdfProductionSignals,
   checkFormulaicDensity,
 } from '../src/mechanical/checkers/academic.ts'
+import {
+  checkAcademicManuscript,
+  checkNamedMetricConflicts,
+  checkStudyScaleConflict,
+  checkEffectiveSampleUnit,
+  checkMarkupResiduals,
+  checkMcNemarPowerClaim,
+  mcnemarRequiredPairs,
+} from '../src/mechanical/checkers/academic-manuscript.ts'
 import { runMechanical } from '../src/mechanical/index.ts'
 import type { MechFinding } from '../src/mechanical/types.ts'
 
@@ -196,4 +205,94 @@ test('D-078 runMechanical 集成：academic 检查器注册、确定性、anchor
   assert.ok(a.findings.some((f) => f.ruleId === 'C-REF-FORMAT' && /占位文本/.test(f.message)))
   assertAnchors(bm, a.findings)
   assert.equal(checkAcademicIntegrity(bm).length > 0, true)
+})
+
+// ---------------------------------------------------------------- D-079 学术稿跨段数值/排版残留/统计口径
+
+test('D-079 同指标跨段数值矛盾：对照臂 0.708 vs 0.625 被定位', () => {
+  const bm = bmOf([
+    '4.4 的证据型提问使两臂署名率同时抬升（对照臂 0.708、专业臂 0.167），对应意图效应。',
+    '4.4 的证据型提问使两臂署名率同时抬升（对照臂 0.625、专业臂 0.167），对应意图效应。',
+    '证据型 0.625（30/48）、定义型 0.438（21/48）。',
+  ])
+  const fs = checkNamedMetricConflicts(bm)
+  assertAnchors(bm, fs)
+  assert.equal(fs.length, 1)
+  assert.equal(fs[0]?.ruleId, 'C-ACAD-NUM')
+  assert.match(fs[0]?.message ?? '', /0\.708.*0\.625/)
+})
+
+test('D-079 研究设计规模前后不一致：四个引擎 vs 引擎覆盖三个', () => {
+  const bm = bmOf([
+    '在四个引擎（DeepSeek、通义千问、智谱 GLM、Kimi K3）采集 384 条答案。',
+    '局限须与结论同读：引擎覆盖三个而内容平台入口（豆包）因配额中断仅完成 78%。',
+  ])
+  const fs = checkStudyScaleConflict(bm)
+  assertAnchors(bm, fs)
+  assert.equal(fs.length, 1)
+  assert.match(fs[0]?.message ?? '', /引擎数前后不一致/)
+})
+
+test('D-079 有效样本与所需配对数单位混用', () => {
+  const bm = bmOf(['ICC(1,1) 为 0.706，设计效应 3.12，有效样本约 123，仍高于所需配对数。'])
+  const fs = checkEffectiveSampleUnit(bm)
+  assertAnchors(bm, fs)
+  assert.equal(fs.length, 1)
+  assert.match(fs[0]?.message ?? '', /个体观测量纲/)
+})
+
+test('D-079 排版/源码残留：LaTeX 源码、Markdown 行内代码、负指数上标', () => {
+  const bm = bmOf([
+    '$\\text{Presence}_i=\\frac{1}{K}\\sum_{k}\\mathbf{1}[c_{ik}\\ge 1]$',
+    '`` 用户提问 →〔发现：答案层完成〕→〔归属：是否署名〕 ``',
+    'p=7.36×10⁻¹4；p=1.1×10⁻5',
+  ])
+  const fs = checkMarkupResiduals(bm)
+  assertAnchors(bm, fs)
+  assert.ok(fs.some((f) => /LaTeX/.test(f.message)))
+  assert.ok(fs.some((f) => /Markdown/.test(f.message)))
+  assert.ok(fs.some((f) => /上标/.test(f.message)))
+})
+
+test('D-079 McNemar 样本量复算：ψ=1.6、π_D=0.35 约需 419 对，不是 107 对', () => {
+  assert.ok(mcnemarRequiredPairs(1.6, 0.35) >= 415 && mcnemarRequiredPairs(1.6, 0.35) <= 425)
+  const bm = bmOf(['以 McNemar 框架估算，双侧 α=0.05、功效 0.80、预期不一致对比例 0.35、不一致比 1.6 时，所需配对约 107 对。'])
+  const fs = checkMcNemarPowerClaim(bm)
+  assertAnchors(bm, fs)
+  assert.equal(fs.length, 1)
+  assert.equal(fs[0]?.ruleId, 'C-ACAD-POWER')
+  assert.match(fs[0]?.message ?? '', /约需 419 对/)
+})
+
+test('D-079 误报护栏：同指标同值、正常指数、正确 McNemar 样本量不报', () => {
+  const bm = bmOf([
+    '证据型 0.625（30/48）、定义型 0.438（21/48）。',
+    'p=7.36×10⁻¹⁴；p=1.1×10⁻⁵',
+    '以 McNemar 框架估算，不一致比 1.6、不一致对比例 0.35，所需配对约 419 对。',
+    '在四个引擎（DeepSeek、通义千问、智谱 GLM、Kimi K3）采集 384 条答案。',
+  ])
+  assert.equal(checkNamedMetricConflicts(bm).length, 0)
+  assert.equal(checkStudyScaleConflict(bm).length, 0)
+  assert.equal(checkMarkupResiduals(bm).length, 0)
+  assert.equal(checkMcNemarPowerClaim(bm).length, 0)
+})
+
+test('D-079 runMechanical 集成：全部 6 类问题一次命中且确定性', () => {
+  const bm = bmOf([
+    '在四个引擎（DeepSeek、通义千问、智谱 GLM、Kimi K3）采集 384 条答案。',
+    '局限：引擎覆盖三个而内容平台入口（豆包）因配额中断仅完成 78%。',
+    'ICC(1,1) 为 0.706，设计效应 3.12，有效样本约 123，仍高于所需配对数。',
+    '4.4 的证据型提问使两臂署名率同时抬升（对照臂 0.708、专业臂 0.167）。',
+    '4.4 的证据型提问使两臂署名率同时抬升（对照臂 0.625、专业臂 0.167）。',
+    '$\\text{Presence}_i$',
+    '`` 用户提问 →〔发现〕→〔归属〕 ``',
+    '以 McNemar 框架估算，预期不一致对比例 0.35、不一致比 1.6 时，所需配对约 107 对。',
+  ])
+  const a = runMechanical(bm)
+  assert.deepEqual(a, runMechanical(bm))
+  assert.equal(a.errors.length, 0)
+  assertAnchors(bm, a.findings)
+  const rules = new Set(a.findings.map((f) => f.ruleId))
+  for (const r of ['C-ACAD-NUM', 'C-ACAD-MARKUP', 'C-ACAD-POWER']) assert.ok(rules.has(r), r)
+  assert.equal(checkAcademicManuscript(bm).length >= 6, true)
 })

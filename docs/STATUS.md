@@ -168,3 +168,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - `C-REF-FORMAT` 扩题录语义级异常（作者占位符/串列乱码、页码 `0-`、挤压页码、止页待补 `82-`、期刊缺页码），全部 suspected/hint、最高 MINOR。
 - 9 通道 FTS 词表与 C5/C6/C7/C9 提示词、3 路 verifier 透镜升级至学术方法与题录/图表/公式/数据一致性导向；LLM 候选约束不变。
 - 回归测试 +12（`tests/academic.test.ts`）→ **1193/1193 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（eval 100%、adversarial 0.148 条/万字、latechapter 16/16、perf 93.5%）。
+
+### 2026-12-26 续：D-079 STM 报告差集补齐
+
+- 新增 `src/mechanical/checkers/academic-manuscript.ts`：`C-ACAD-NUM`（同指标跨段冲突 / 引擎数前后不一致 / 有效样本 vs 配对数单位混用）、`C-ACAD-MARKUP`（LaTeX/Markdown 源码残留与负指数上标格式）、`C-ACAD-POWER`（McNemar 样本量标准公式复算）。
+- `C-REF-FORMAT` 补止页待补 `82-` 与期刊缺页码；C3/C5/C6/C7/C9 与三路 verifier 透镜补统计功效/单位/设计规模/代数退化/源码残留线索。
+- 回归测试 +7（`tests/academic.test.ts`）→ **1200/1200 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（eval 100%、adversarial 0.148 条/万字、latechapter 16/16、perf 93.5%）。
