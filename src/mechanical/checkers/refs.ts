@@ -27,6 +27,8 @@ const CAT = 'citation'
 
 const ID_PREFIX_RE = /^\s*[\[［]\s*(\d{1,4})\s*[\]］]\s*/
 const DOC_TYPE_RE = /[\[［]\s*([A-Z]{1,2})\s*(?:\/\s*(OL|CD|DK|MT))?\s*[\]］]/
+/** 期刊页码：允许「82-」「82–」等止页待补的显式缺口形态。 */
+const JOURNAL_PAGES_RE = /[:：]\s*([0-9]+(?:[-–—~][0-9]*)?)/
 
 function splitAuthors(authorPart: string): string[] {
   return authorPart
@@ -100,6 +102,10 @@ export function parseRefEntry(raw: string, extra: { id?: number; blockId?: strin
       } else {
         const ym = /((?:19|20)\d{2})/.exec(tail)
         if (ym) entry.year = ym[1]!
+      }
+      if (!entry.pages) {
+        const pf = JOURNAL_PAGES_RE.exec(tail)
+        if (pf) entry.pages = pf[1]!
       }
     } else {
       // 出版地: 出版社, 年. / 城市: 学校, 年. / 日期[日期]. URL.
@@ -516,6 +522,12 @@ export function runRefsAudit(bm: BookMap, opts: RefAuditOptions = {}): RefAuditR
       }
       if (e.pages && /(?:^|[:：\-–—])\s*0\s*[-–—~]\s*\d/.test(e.pages)) {
         semanticIssues.push('页码起始为 0，须核对页码字段')
+      }
+      if (e.pages && /(?:^|[:：\-–—])\s*\d+\s*[-–—~]\s*$/.test(e.pages)) {
+        semanticIssues.push('页码止页待补（形如「82-」），须补齐止页')
+      }
+      if (e.docType === 'J' && e.journal && e.year && !e.pages) {
+        semanticIssues.push('期刊题录缺页码，须核对是否解析遗漏')
       }
       const pageRange = /[:：]\s*(\d{1,4})\s*[-–—~]\s*(\d{1,4})\b/.exec(old)
       if (pageRange && Number(pageRange[1]) === 0) {

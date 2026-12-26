@@ -86,6 +86,19 @@ test('D-078 题录正常条目不误报', () => {
   assert.equal(findings.filter((f) => f.ruleId === 'C-REF-FORMAT').length, 0)
 })
 
+test('D-078 止页待补「82-」与期刊缺页码明确提示', () => {
+  const bm = bmOf([
+    '[1] 刘广东, 杨石华. 从区域传播效率到全球知识共享[J]. 出版发行研究, 2025, 4: 82-.',
+    '[2] 刘广东. 平台化出版[J]. 现代出版, 2025, 3.',
+  ], 'reference')
+  const { findings } = runRefsAudit(bm)
+  const fmt = findings.filter((f) => f.ruleId === 'C-REF-FORMAT')
+  assertAnchors(bm, fmt)
+  assert.equal(fmt.length, 2)
+  assert.match(fmt[0]?.message ?? '', /止页待补/)
+  assert.match(fmt[1]?.message ?? '', /缺页码/)
+})
+
 // ---------------------------------------------------------------- 统计与一致性
 
 test('D-078 统计方法声明缺口：章内有统计结论但无方法/样本量 → suspected', () => {
