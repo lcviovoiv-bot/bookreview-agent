@@ -159,7 +159,10 @@ async function cmdDoctor(a: Args): Promise<number> {
     writeRuntime(resolve(outDir), info)
   }
   outJson(info)
-  return 0
+  // rev-cli #9：端点完全不可达或全部探针失败（无吞吐且无 jsonMode 且含失败/4xx/5xx 告警）→ 返回退出码 1
+  const warns = Array.isArray(info.warnings) ? info.warnings : []
+  const unreachable = info.throughputOut === 0 && info.jsonMode === false && warns.some((w) => /失败|不可达|HTTP [45]\d\d/.test(w))
+  return unreachable ? 1 : 0
 }
 
 // ---------------------------------------------------------------- review

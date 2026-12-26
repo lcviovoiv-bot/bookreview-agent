@@ -242,7 +242,8 @@ const PROTECTED_ANCESTORS = ['ins', 'del', 'moveFrom', 'moveTo', 'fldSimple', 'o
  *   · 祖先链上有 w:ins / w:del / w:moveFrom / w:moveTo / w:fldSimple / m:oMath / m:oMathPara
  *     → 已有修订区 / 域代码容器 / OMML 公式（公式整体隔离，绝不切分）；
  *   · 段落内出现 w:instrText / w:fldChar（复杂域）→ `hasField`，具体受保护文本由嵌套栈判定；
- *   · 段落内出现 m:oMath / m:oMathPara → `hasFormula`，整段跳过并列入未处理区。
+ *   · 段落内出现 m:oMath / m:oMathPara → `hasFormula`，仅公式子树自身受保护（M-10），
+ *     段内公式之外的普通文字可正常写回修订；落入公式子树的改动才跳过并列入未处理区。
  * 方案 §8「写回约束」：文本框 / 公式 / 域代码 / 已有修订区**默认跳过并列入「未处理区」清单**。
  */
 function collectParagraphs(xml: string, els: El[]): Para[] {

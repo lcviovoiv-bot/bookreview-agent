@@ -293,18 +293,35 @@ function spansOverlap(a: Span, b: Span): boolean {
   return a.blockId === b.blockId && a.start < b.end && b.start < a.end
 }
 
-/** 在书里定位 quote（可多命中）；给了 wrong 就取 quote 内 wrong 的区间，否则取整段 quote。 */
+/** 在书里定位 quote（去重）；给了 wrong 就取 quote 内所有 wrong 区间，否则取整段 quote。 */
 function spansOf(bm: BookMap, quote: string, wrong?: string): Span[] {
   const out: Span[] = []
+  const seen = new Set<string>()
   if (typeof quote !== 'string' || quote.length === 0) return out
   const w = typeof wrong === 'string' && wrong.length > 0 ? wrong : ''
-  const wi = w ? quote.indexOf(w) : -1
+  const wOffsets: number[] = []
+  if (w) {
+    let k = quote.indexOf(w)
+    while (k >= 0) {
+      wOffsets.push(k)
+      k = quote.indexOf(w, k + 1)
+    }
+  }
+  const pushUnique = (blockId: string, start: number, end: number): void => {
+    const key = `${blockId}:${start}:${end}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ blockId, start, end })
+  }
   for (const b of bm.blocks ?? []) {
     if (typeof b?.text !== 'string' || b.text.length === 0) continue
     let i = b.text.indexOf(quote)
     while (i >= 0) {
-      if (wi >= 0) out.push({ blockId: b.blockId, start: i + wi, end: i + wi + w.length })
-      else out.push({ blockId: b.blockId, start: i, end: i + quote.length })
+      if (wOffsets.length > 0) {
+        for (const wi of wOffsets) pushUnique(b.blockId, i + wi, i + wi + w.length)
+      } else {
+        pushUnique(b.blockId, i, i + quote.length)
+      }
       i = b.text.indexOf(quote, i + 1)
     }
   }
@@ -360,7 +377,13 @@ function normalizeItems(raw: unknown, bm: BookMap): { items: PlantedItem[]; warn
     const wrong = typeof o.wrong === 'string' ? o.wrong : undefined
     const secondQuote = typeof o.secondQuote === 'string' && o.secondQuote.length > 0 ? o.secondQuote : undefined
     const spans = spansOf(bm, quote, wrong)
-    if (secondQuote) spans.push(...spansOf(bm, secondQuote, wrong && secondQuote.includes(wrong) ? wrong : undefined))
+    if (secondQuote) {
+      const seen = new Set(spans.map((s) => `${s.blockId}:${s.start}:${s.end}`))
+      for (const s of spansOf(bm, secondQuote, wrong && secondQuote.includes(wrong) ? wrong : undefined)) {
+        const key = `${s.blockId}:${s.start}:${s.end}`
+        if (!seen.has(key)) { seen.add(key); spans.push(s) }
+      }
+    }
     if (spans.length === 0) warnings.push(`expected[${i}]（${String(o.id ?? '')}）的 quote 在样书里定位不到：${quote.slice(0, 40)}`)
     if (wrong && quote && !quote.includes(wrong)) warnings.push(`expected[${i}]（${String(o.id ?? '')}）的 wrong 不在 quote 内，按整段 quote 计`)
     items.push({

@@ -71,8 +71,41 @@ function blockOf(bm: BookMap, blockId: string): { text: string; docxParagraph?: 
   return b ? { text: b.text ?? '', docxParagraph: b.docxParagraph } : undefined
 }
 
-interface LocatorInfo extends DocxLocatorLite { /** 表格块专用：cellRef → 该单元格段落的定位（paraIndexInPart + 段文本） */ cells?: Map<string, { paraIndexInPart: number; text: string }> }
+type CellParaInfo = { paraIndexInPart: number; text: string }
+interface LocatorInfo extends DocxLocatorLite { /** 表格块专用：cellRef → 该单元格内全部段落的定位（支持多段落单元格，按文档序） */ cells?: Map<string, CellParaInfo[]> }
 type LocatorMap = Map<string, LocatorInfo>
+
+/** 把单元格内偏移（基于 cellText 单空格拼接）精确映射到该单元格内的具体 w:p 段落及段内偏移（支持多段落单元格）。 */
+function mapCellParasOffset(
+  cellParas: readonly CellParaInfo[],
+  localStart: number,
+  localEnd: number,
+): { paraIndexInPart: number; start: number; end: number } | undefined {
+  if (!cellParas.length) return undefined
+  if (cellParas.length === 1) {
+    return { paraIndexInPart: cellParas[0]!.paraIndexInPart, start: localStart, end: localEnd }
+  }
+  let cursor = 0
+  let nonEmptyCount = 0
+  for (const cp of cellParas) {
+    const trimmed = cp.text.trim()
+    if (!trimmed) continue
+    if (nonEmptyCount > 0) cursor += 1 // cellText() 段间单空格
+    const pStart = cursor
+    const pEnd = cursor + trimmed.length
+    if (localStart >= pStart && localEnd <= pEnd) {
+      const leadWs = cp.text.length - cp.text.trimStart().length
+      return {
+        paraIndexInPart: cp.paraIndexInPart,
+        start: localStart - pStart + leadWs,
+        end: localEnd - pStart + leadWs,
+      }
+    }
+    cursor = pEnd
+    nonEmptyCount++
+  }
+  return undefined
+}
 
 /**
  * v2.0 §3.4：为 BookMap 的块按顺序对齐多部件定位（blockId → DocxLocatorRef）。
@@ -89,21 +122,32 @@ async function locatorMapFor(sourcePath: string, bm: BookMap): Promise<LocatorMa
     const buf = fs.readFileSync(sourcePath)
     const locs = mod.parseDocxLocators(buf)
     if (locs.length !== bm.blocks.length) return out // 对齐失败就不给（退回老口径）
-    // 表格块 cells：从 docx-locator 的索引取（需要时再建）
-    let cellsByPara: Map<string, { paraIndexInPart: number; text: string }> | null = null
-    const getCells = async (): Promise<Map<string, { paraIndexInPart: number; text: string }>> => {
+    // 表格块 cells：从 docx-locator 的索引取（需要时再建；支持同单元格多个 w:p 段落，rev-docedit P2）
+    let cellsByPara: Map<string, CellParaInfo[]> | null = null
+    const getCells = async (): Promise<Map<string, CellParaInfo[]>> => {
       if (cellsByPara) return cellsByPara
       cellsByPara = new Map()
       const locMod = await tryImport<{ buildDocxIndex: (p: string) => { paragraphs: { kind: string; partUri: string; paraIndexInPart: number; cellRef?: string; tblIndex?: number; text: string }[] } }>('./docx-locator.ts')
       if (locMod?.buildDocxIndex) {
         try {
           const idx = locMod.buildDocxIndex(sourcePath)
+          const firstTblForCell = new Map<string, number>()
           for (const p of idx.paragraphs) {
             if (p.kind === 'table-cell' && p.cellRef) {
-              // M-8：带 tblIndex 键（区分多表格同 R1C1），保留无 tblIndex 回退键仅在首次写入时不覆盖
-              cellsByPara.set(`${p.partUri}|${p.tblIndex ?? 1}|${p.cellRef}`, { paraIndexInPart: p.paraIndexInPart, text: p.text })
-              if (!cellsByPara.has(`${p.partUri}|${p.cellRef}`)) {
-                cellsByPara.set(`${p.partUri}|${p.cellRef}`, { paraIndexInPart: p.paraIndexInPart, text: p.text })
+              const tblIdx = p.tblIndex ?? 1
+              const item: CellParaInfo = { paraIndexInPart: p.paraIndexInPart, text: p.text }
+              // M-8：带 tblIndex 键（区分多表格同 R1C1），保留同单元格多段落顺序
+              const fullKey = `${p.partUri}|${tblIdx}|${p.cellRef}`
+              const list = cellsByPara.get(fullKey) ?? []
+              list.push(item)
+              cellsByPara.set(fullKey, list)
+              // 无 tblIndex 回退键仅绑定首次出现该 cellRef 的表（不混入后续表的同 R1C1）
+              const fallbackKey = `${p.partUri}|${p.cellRef}`
+              if (!firstTblForCell.has(fallbackKey)) firstTblForCell.set(fallbackKey, tblIdx)
+              if (firstTblForCell.get(fallbackKey) === tblIdx) {
+                const flist = cellsByPara.get(fallbackKey) ?? []
+                flist.push(item)
+                cellsByPara.set(fallbackKey, flist)
               }
             }
           }
@@ -161,15 +205,20 @@ function systemChange(
   if (blk?.docxParagraph !== undefined) rec.docxParagraph = blk.docxParagraph
   const dl = locatorMap?.get(loc.blockId)
   if (dl) {
-    // 表格块：块文本是整表拼接（行\n 列\t），需把块内偏移映射到单个单元格的段内偏移（M-8：带 tblIndex 区分多表格）
+    // 表格块：块文本是整表拼接（行\n 列\t），需把块内偏移映射到单个单元格的具体 w:p 段内偏移（M-8 + 多段落单元格）
     if (blk && dl.cells && dl.cells.size > 0) {
       const m = tableOffsetToCell(blk.text, loc.charStart, loc.charEnd)
       const tblIdx = (dl as { tblIndex?: number }).tblIndex ?? 1
-      const cell = m
+      const cellParas = m
         ? (dl.cells.get(`${dl.partUri}|${tblIdx}|${m.cellRef}`) ?? dl.cells.get(`${dl.partUri}|${m.cellRef}`))
         : undefined
-      if (m && cell) {
-        rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, ...(dl.tblIndex !== undefined ? { tblIndex: dl.tblIndex } : {}), charStart: m.localStart, charEnd: m.localEnd }
+      if (m && cellParas && cellParas.length > 0) {
+        const hitPara = mapCellParasOffset(cellParas, m.localStart, m.localEnd)
+        if (hitPara) {
+          rec.docxLocator = { partUri: dl.partUri, paraIndexInPart: hitPara.paraIndexInPart, cellRef: m.cellRef, ...(dl.tblIndex !== undefined ? { tblIndex: dl.tblIndex } : {}), charStart: hitPara.start, charEnd: hitPara.end }
+        } else {
+          rec.docxLocator = { ...dl, cellRef: m.cellRef } // 跨单元格内段落：退回未精确匹配，安全跳过
+        }
       } else {
         rec.docxLocator = { ...dl, cellRef: dl.cellRef } // 跨单元格 / 越界：退回整表首个单元格（不精确处理会跳过）
       }
@@ -388,11 +437,12 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
                 if (blk && dl.cells && dl.cells.size > 0 && typeof charStart === 'number' && typeof charEnd === 'number') {
                   const m = tableOffsetToCell(blk.text, charStart, charEnd)
                   const tblIdx = (dl as { tblIndex?: number }).tblIndex ?? 1
-                  const cell = m
+                  const cellParas = m
                     ? (dl.cells.get(`${dl.partUri}|${tblIdx}|${m.cellRef}`) ?? dl.cells.get(`${dl.partUri}|${m.cellRef}`))
                     : undefined
-                  if (m && cell) {
-                    return { partUri: dl.partUri, paraIndexInPart: cell.paraIndexInPart, cellRef: m.cellRef, charStart: m.localStart, charEnd: m.localEnd }
+                  const hitPara = m && cellParas ? mapCellParasOffset(cellParas, m.localStart, m.localEnd) : undefined
+                  if (m && hitPara) {
+                    return { partUri: dl.partUri, paraIndexInPart: hitPara.paraIndexInPart, cellRef: m.cellRef, charStart: hitPara.start, charEnd: hitPara.end }
                   }
                 }
                 return { partUri: dl.partUri, paraIndexInPart: dl.paraIndexInPart, ...(dl.cellRef ? { cellRef: dl.cellRef } : {}), ...(dl.noteId !== undefined ? { noteId: dl.noteId } : {}) }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -15,7 +15,8 @@ import {
   saveLearnedConfig,
 } from '../src/store/learned.ts'
 import { runMechanical } from '../src/mechanical/index.ts'
-import type { BookMap } from '../src/contracts.ts'
+import { createViewerServer } from '../src/viewer/index.ts'
+import type { BookMap, ReviewDocument } from '../src/contracts.ts'
 
 function mkTmpDir(): string {
   return mkdtempSync(join(tmpdir(), 'br-learned-'))
@@ -131,5 +132,75 @@ test('全自动无感学习：extractMinimalEditPair + maybeAutoLearnPair + 开�
     assert.equal(loadLearnedRules(dir).lexicon.length, 1)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('rev-cli #20 learned 端到端闭环：工作台 /api/edit 自动学习 → GET /api/learned 持久化 → 第二本新书自动检出', async () => {
+  const outDir = mkTmpDir()
+  const learnedDir = mkTmpDir()
+  try {
+    const text1 = '本书严格按步就班推进编校流程。'
+    const bm1 = {
+      schemaVersion: '1.0',
+      bookId: 'e2e-book-1',
+      title: '端到端样书一',
+      sourcePath: join(outDir, 'book1.md'),
+      chapters: [{ chapterId: 'ch01', title: '第一章', blockIds: ['ch01.b001'], charCount: text1.length }],
+      blocks: [{ blockId: 'ch01.b001', chapterId: 'ch01', type: 'paragraph', text: text1, charCount: text1.length }],
+    } as unknown as BookMap
+    const rev1 = {
+      schemaVersion: '1.0',
+      bookId: 'e2e-book-1',
+      bookTitle: '端到端样书一',
+      createdAt: '2026-12-26T00:00:00Z',
+      verdict: { level: '可进入编校', basis: [] },
+      comments: [],
+    } as unknown as ReviewDocument
+    writeFileSync(join(outDir, 'bookmap.json'), JSON.stringify(bm1), 'utf8')
+    writeFileSync(join(outDir, 'review.json'), JSON.stringify(rev1), 'utf8')
+
+    const srv = await createViewerServer({ outDir, learnedDir, port: 0 })
+    try {
+      const s = text1.indexOf('按步就班')
+      const base = srv.url.replace(/\/$/, '')
+      const editRes = await fetch(`${base}/api/edit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          anchor: { blockId: 'ch01.b001', charStart: s, charEnd: s + 4, quoteSelector: { exact: '按步就班' } },
+          before: { blockId: 'ch01.b001', charStart: s, charEnd: s + 4, text: '按步就班' },
+          after: { blockId: 'ch01.b001', charStart: s, charEnd: s + 4, text: '按部就班' },
+        }),
+      })
+      assert.equal(editRes.status, 200)
+      const editJson = await editRes.json() as { ok: boolean; autoLearned?: { wrong: string; right: string; source?: string } }
+      assert.equal(editJson.ok, true)
+      assert.equal(editJson.autoLearned?.wrong, '按步就班')
+      assert.equal(editJson.autoLearned?.right, '按部就班')
+      assert.equal(editJson.autoLearned?.source, 'auto-edit')
+
+      // GET /api/learned 持久化可读
+      const listRes = await fetch(`${base}/api/learned`)
+      const listJson = await listRes.json() as { lexicon: { wrong: string; right: string }[] }
+      assert.ok(listJson.lexicon.some((r) => r.wrong === '按步就班' && r.right === '按部就班'))
+    } finally {
+      await srv.close()
+    }
+
+    // 第二本全新书稿：无需任何人工录入，S3 机械层自动检出「按步就班 → 按部就班」
+    const bm2 = {
+      bookId: 'e2e-book-2',
+      title: '端到端样书二',
+      sourcePath: 'book2.md',
+      chapters: [{ chapterId: 'ch01', title: '序言', blockIds: ['b1'] }],
+      blocks: [{ blockId: 'b1', chapterId: 'ch01', type: 'paragraph', text: '我们在新稿里又误写了按步就班。' }],
+    } as unknown as BookMap
+    const mech = runMechanical(bm2, { learnedStateDir: learnedDir })
+    const hit = mech.findings.find((f) => f.ruleId === 'R-LEARNED-LEXICON' && f.old === '按步就班')
+    assert.ok(hit, '第二本新书稿必须自动命中工作台手改学会的词对')
+    assert.equal(hit.newText, '按部就班')
+  } finally {
+    rmSync(outDir, { recursive: true, force: true })
+    rmSync(learnedDir, { recursive: true, force: true })
   }
 })
