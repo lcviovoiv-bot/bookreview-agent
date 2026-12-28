@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { createViewerServer } from '../src/viewer/server.ts'
 import type { ViewerServer } from '../src/viewer/server.ts'
@@ -26,7 +27,7 @@ import {
   MAX_UPLOAD_BYTES, UPLOAD_EXTS, ReviewJobRunner, countCheckpoints, expectedCheckpoints, phaseOf, saveUpload,
 } from '../src/viewer/upload.ts'
 
-const ROOT = new URL('..', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DOCX = join(ROOT, 'fixtures', 'sample-book.docx')
 
 async function withServer(
@@ -79,7 +80,7 @@ test('未载入时审校类路由 409（NO_REVIEW），不崩服务', async () =
   })
 })
 
-test('上传：落盘 + sha256 + 护栏（坏扩展名 / 空文件 / 目录穿越 / 缺参数）', async () => {
+test('上传：落盘 + sha256 + 护栏（任意扩展名可传 / 空文件 / 目录穿越 / 缺参数）', async () => {
   await withServer({}, async (_srv, dir, post) => {
     const ok = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
     assert.equal(ok.status, 200)
@@ -89,9 +90,14 @@ test('上传：落盘 + sha256 + 护栏（坏扩展名 / 空文件 / 目录穿�
     // 落盘位置：<outDir>/.workspace/uploads/
     assert.ok(existsSync(join(dir, '.workspace', 'uploads', 'sample-book.docx')), '应落盘到 .workspace/uploads/')
 
+    // 任意格式均可上传（不再限制扩展名）
+    for (const name of ['x.exe', 'x', '书稿.doc', 'notes.xyz']) {
+      const r = await post('/api/upload', { fileName: name, contentBase64: b64docx() })
+      assert.equal(r.status, 200, `${name} 应允许上传`)
+      assert.equal(r.json.fileName, name)
+    }
+
     const cases: [Record<string, unknown>, string][] = [
-      [{ fileName: 'x.exe', contentBase64: b64docx() }, 'UPLOAD_BAD_EXT'],
-      [{ fileName: 'x', contentBase64: b64docx() }, 'UPLOAD_BAD_EXT'],
       [{ fileName: 'x.docx', contentBase64: '' }, 'UPLOAD_EMPTY'],
       [{ fileName: '', contentBase64: b64docx() }, 'UPLOAD_BAD_NAME'],
       [{ contentBase64: b64docx() }, 'UPLOAD_BAD_NAME'],
@@ -102,9 +108,12 @@ test('上传：落盘 + sha256 + 护栏（坏扩展名 / 空文件 / 目录穿�
       assert.equal(r.status, 400, `${JSON.stringify(body).slice(0, 40)} → 400`)
       assert.equal(r.json.error.code, code, `${JSON.stringify(body).slice(0, 40)} → ${code}`)
     }
-    // 目录穿越：basename 化后不可能越界，但须显式拒绝「..」
+    // 目录穿越：basename 化后落盘在 uploads/ 内，不会越界
     const trav = await post('/api/upload', { fileName: '../../etc/passwd', contentBase64: b64docx() })
-    assert.equal(trav.status, 400)
+    assert.equal(trav.status, 200)
+    assert.equal(trav.json.fileName, 'passwd', '路径部分应被 basename 剥离')
+    assert.ok(existsSync(join(dir, '.workspace', 'uploads', 'passwd')), '应落在 uploads/ 内')
+    assert.equal(existsSync(join(dir, '.workspace', 'etc')), false, '不得在 uploads 外创建目录')
     // 同名不覆盖
     const again = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
     assert.equal(again.status, 200)
@@ -123,7 +132,10 @@ test('saveUpload：data URL 前缀、文件名清洗、同名不覆盖', () => {
     assert.equal(b.fileName, 'a-2.txt', '同名不覆盖')
     const c = saveUpload(dir, 'sub/dir/b.md', payload)
     assert.equal(c.fileName, 'b.md', 'basename 化')
-    assert.throws(() => saveUpload(dir, 'x.zip', payload), (e: any) => e.code === 'UPLOAD_BAD_EXT')
+    const anyExt = saveUpload(dir, 'x.zip', payload)
+    assert.equal(anyExt.fileName, 'x.zip', '任意扩展名均可上传')
+    const noExt = saveUpload(dir, 'README', payload)
+    assert.equal(noExt.fileName, 'README', '无扩展名也可上传')
     assert.throws(() => saveUpload(dir, '..', payload), (e: any) => e.code === 'UPLOAD_BAD_NAME')
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 })

@@ -1454,7 +1454,7 @@ export function renderPrototypeHtml(): string {
           <p class="home-sub">全量通读 + 机械层核验 + 知识包字面检查。原稿只留在本机，不覆盖原稿。</p>
         </div>
         <div class="home-facts">
-          <span class="home-fact"><b>.docx</b> / .pdf / .epub / .md / .txt / .tex</span>
+          <span class="home-fact"><b>.docx</b> / .doc / .pdf / .epub / .md / .txt / .tex · 任意格式</span>
           <span class="home-fact">本机离线</span>
         </div>
       </div>
@@ -1466,7 +1466,7 @@ export function renderPrototypeHtml(): string {
         <div class="drop-btns">
           <label class="btn btn-primary">
             选择书稿文件
-            <input id="up-file" type="file" accept=".docx,.pdf,.epub,.md,.markdown,.txt,.tex" class="hidden">
+            <input id="up-file" type="file" class="hidden">
           </label>
         </div>
       </div>
