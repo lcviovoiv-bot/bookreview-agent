@@ -223,7 +223,7 @@ function cardHtml(state: ViewerState, c: ReviewComment, index: number, batchCoun
  * 首页 · 书稿与格式规范上传栏（v2.0 §3.5 ①，**默认首屏**）。
  *
  * 三块：
- *  ① 书稿主上传栏（.docx/.pdf/.epub/.md/.txt/.tex，≤32MB）→ 上传后出 Q0 体检摘要；
+ *  ① 书稿主上传栏（任意格式；内置完整解析 .docx/.doc/.pdf/.epub/.md/.txt/.tex）→ 上传后出 Q0 体检摘要；
  *  ② 可选「格式修改规范上传栏」（.md/.txt/.docx/.json → 编译为 §8C 同源格式规则）；
  *  ③ userPrompt「对文稿的额外修改建议」：2,000 字文本框 + 快捷标签（记入 runtime.json，注入 S4/S6）。
  * 下方：历史书稿列表 + 断点续跑入口（由 server 注入 `history`）。
@@ -251,7 +251,7 @@ function homeHtml(history: readonly { bookId: string; title: string; resumable: 
     '<div class="up-head">',
     '<div>',
     '<div class="up-title">上传书稿，全面严格审查整本书</div>',
-    '<div class="up-hint">支持 .docx / .pdf / .epub / .md / .txt / .tex · 固定最高深度，零截断、全书覆盖</div>',
+    '<div class="up-hint">支持任意格式文件（推荐 .docx / .doc / .pdf / .epub / .md / .txt / .tex）· 固定最高深度，零截断、全书覆盖</div>',
     '</div>',
     '<span class="up-badge-ok">● 离线知识包就绪</span>',
     '</div>',
@@ -260,7 +260,7 @@ function homeHtml(history: readonly { bookId: string; title: string; resumable: 
     '<div class="up-drop-title">将书稿文件拖拽到此处，或点击选择本地文件</div>',
     '<div class="up-drop-sub">原稿仅保存在本机，永不上传外网、永不覆盖原稿</div>',
     '<div class="up-drop-actions">',
-    '<label class="up-file up-file-primary"><input type="file" id="up-file" accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"> 选择书稿文件</label>',
+    '<label class="up-file up-file-primary"><input type="file" id="up-file"> 选择书稿文件</label>',
     '<span id="up-name" class="small">未选择文件</span>',
     '</div>',
     '</div>',

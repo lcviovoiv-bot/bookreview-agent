@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { buildBookmap } from '../src/structure/bookmap.ts'
 import type { ParsedDocLike, RawBlockLike } from '../src/structure/bookmap.ts'
@@ -47,9 +48,9 @@ import { LlmClient } from '../src/llm/index.ts'
 import type { ChatMessage } from '../src/llm/index.ts'
 import { BrError } from '../src/util/errors.ts'
 
-const HERE = new URL('.', import.meta.url)
-const FIXTURE_MD = join(HERE.pathname, '..', 'fixtures', 'sample-book.md')
-const PROMPTS_DIR = join(HERE.pathname, '..', 'src', 'agents', 'prompts')
+const HERE = fileURLToPath(new URL('.', import.meta.url))
+const FIXTURE_MD = join(HERE, '..', 'fixtures', 'sample-book.md')
+const PROMPTS_DIR = join(HERE, '..', 'src', 'agents', 'prompts')
 
 // ------------------------------------------------------------ 小工具
 

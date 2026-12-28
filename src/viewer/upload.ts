@@ -12,7 +12,8 @@
  *  2. **apiKey 不落盘**：只透传给 `runReview` → `LlmClient`（内存）；不写任何产物、不回显给前端。
  *  3. **不引网络库**：本模块**不 import `node:http`**（ci-assert 的 `no-network-in-runtime` 只放行
  *     `src/viewer/server.ts`）；HTTP 解析在 server.ts。
- *  4. **只接受已知扩展名**：不靠 `detectFormat` 的魔数兜底——让用户明确知道支持什么格式。
+ *  4. **书稿上传不限扩展名**：任意格式文件都允许落盘；解析阶段由 `detectFormat` 按扩展名 + 魔数识别，
+ *     不支持的二进制在 Q0/审阅前给出明确报错（格式修改规范上传仍保留白名单）。
  *  5. **上传文件不覆盖**：同名加 `-2` / `-3` 后缀（与 format 支线的 outputPath 撞名策略同口径）。
  *
  * ## 作业模型
@@ -32,8 +33,8 @@ import { compileRequest, listRules } from '../format/rules.ts'
 import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 
-/** 允许上传的扩展名（小写，含点）。与 `src/doc/index.ts` 的 `detectFormat` 支持集一致。 */
-export const UPLOAD_EXTS: readonly string[] = ['.docx', '.epub', '.pdf', '.md', '.markdown', '.txt', '.tex']
+/** 推荐 / 内置解析器完整支持的扩展名（小写，含点）。书稿上传本身不限制扩展名，其它格式按内容嗅探。 */
+export const UPLOAD_EXTS: readonly string[] = ['.docx', '.doc', '.epub', '.pdf', '.md', '.markdown', '.txt', '.tex']
 
 /** 格式修改规范上传栏允许的扩展名（v2.0 §3.5 ①：.md / .txt / .docx / .json）。 */
 export const SPEC_UPLOAD_EXTS: readonly string[] = ['.md', '.txt', '.docx', '.json']
@@ -66,13 +67,13 @@ export interface SavedUpload {
 /**
  * 把 base64 上传体落盘到 `<workspaceDir>/uploads/`。
  *
- * - 文件名清洗：只取 basename、去掉路径分隔符与控制字符；扩展名不在白名单 → 400；
+ * - 文件名清洗：只取 basename、去掉路径分隔符与控制字符；**不限制扩展名**（任意格式书稿都可上传）；
  * - 大小护栏：解码后 > `MAX_UPLOAD_BYTES` → 400（前端先自查，服务端再兜一层）；
  * - 同名不覆盖：追加 `-2` / `-3`…；
  * - 目录穿越：`..` / 绝对路径一律拒绝（basename 之后不可能越界，但仍显式拒一次）。
  */
 export function saveUpload(workspaceDir: string, rawName: unknown, base64: unknown): SavedUpload {
-  return saveUploadWithExts(workspaceDir, rawName, base64, UPLOAD_EXTS, 'uploads')
+  return saveUploadWithExts(workspaceDir, rawName, base64, null, 'uploads')
 }
 
 /**
@@ -83,12 +84,12 @@ export function saveSpecUpload(workspaceDir: string, rawName: unknown, base64: u
   return saveUploadWithExts(workspaceDir, rawName, base64, SPEC_UPLOAD_EXTS, 'specs')
 }
 
-/** 通用落盘（目录名与扩展名白名单由调用方给）。 */
+/** 通用落盘（目录名由调用方给；`exts=null` 表示不限扩展名）。 */
 export function saveUploadWithExts(
   workspaceDir: string,
   rawName: unknown,
   base64: unknown,
-  exts: readonly string[],
+  exts: readonly string[] | null,
   subDir: string,
 ): SavedUpload {
   if (typeof rawName !== 'string' || rawName.trim() === '') {
@@ -104,7 +105,7 @@ export function saveUploadWithExts(
     throw new BrError('UPLOAD_BAD_NAME', `文件名不合法：${rawName}`)
   }
   const ext = extname(name).toLowerCase()
-  if (!exts.includes(ext)) {
+  if (exts !== null && !exts.includes(ext)) {
     throw new BrError('UPLOAD_BAD_EXT', `不支持的格式 ${ext || '（无扩展名）'}；支持 ${exts.join(' / ')}`)
   }
   const buf = Buffer.from(payload, 'base64')

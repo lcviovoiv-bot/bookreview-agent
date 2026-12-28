@@ -103,8 +103,10 @@ test('首页默认首屏：书稿上传栏 + 格式规范上传栏 + userPrompt 
   assert.match(html, /<header>[\s\S]*BookReview 编辑审校工作台[\s\S]*<\/header>/, '首页顶栏展示 BookReview 编辑审校工作台')
   assert.match(html, /<div id="tab-new">/, '未载入时默认首屏展示首页上传面板')
   assert.match(html, /<div id="tab-review" hidden>/)
-  // 书稿主上传栏：六种格式
-  for (const ext of UPLOAD_EXTS) assert.ok(html.includes(`accept=".docx,.epub,.pdf,.md,.markdown,.txt,.tex"`), `上传栏应接受 ${ext}`)
+  // 书稿主上传栏：不限制扩展名（任意格式可传），内置完整解析 .docx/.doc/.tex 等
+  assert.ok(html.includes('id="up-file"'), '应有书稿文件选择控件')
+  assert.equal(/<input[^>]*id="up-file"[^>]*accept=/.test(html), false, '书稿上传栏不应限制扩展名')
+  assert.ok(UPLOAD_EXTS.includes('.doc'), '应支持 .doc')
   assert.ok(UPLOAD_EXTS.includes('.tex'), '应支持 .tex')
   assert.ok(!html.includes('32 MB'), '已取消 32MB 单文件大小限制')
   // 格式规范上传栏

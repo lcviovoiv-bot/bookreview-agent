@@ -196,7 +196,7 @@ export interface Chapter { chapterId: string; title: string; blockIds: string[];
 
 export interface BookMap {
   schemaVersion: string
-  source: 'docx' | 'epub' | 'pdf' | 'md' | 'txt' | 'tex'
+  source: 'docx' | 'doc' | 'epub' | 'pdf' | 'md' | 'txt' | 'tex'
   sourcePath: string
   sourceSha256: string
   bookId: string

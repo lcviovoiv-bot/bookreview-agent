@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { startMockDsapi } from '../tools/mock-dsapi.ts'
 import { parseDocument } from '../src/doc/index.ts'
 import { buildBookmap } from '../src/structure/bookmap.ts'
@@ -18,7 +19,7 @@ import {
   renderPrompt, renderPromptSegments, splitPromptSegments, VERIFIER_LENS_TASKS, GLOBAL_CONSTITUTION,
 } from '../src/agents/prompts.ts'
 
-const DOC_PATH = new URL('../fixtures/sample-book.md', import.meta.url).pathname
+const DOC_PATH = fileURLToPath(new URL('../fixtures/sample-book.md', import.meta.url))
 const doc = await parseDocument(DOC_PATH)
 const bm = buildBookmap(doc)
 const win = sliceWindows(bm)[0]!

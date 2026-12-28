@@ -26,6 +26,7 @@ import { BrError } from '../util/errors.ts'
 import { sha256 } from '../util/hash.ts'
 import { assembleChapters } from './assemble.ts'
 import { parseDocx } from './docx.ts'
+import { parseDoc } from './doc.ts'
 import { parseEpub } from './epub.ts'
 import { parseMdText } from './md.ts'
 import { parsePdf } from './pdf.ts'
@@ -39,6 +40,7 @@ export { assembleChapters, flattenChapters, isReferenceHeading } from './assembl
 export { assessQuality, qualityGate, QUALITY_LIMITS } from './quality.ts'
 export type { QualityReport } from './quality.ts'
 export { parseDocx } from './docx.ts'
+export { parseDoc } from './doc.ts'
 export { parseEpub } from './epub.ts'
 export { parseMdText } from './md.ts'
 export { parseTxtText } from './txt.ts'
@@ -87,6 +89,7 @@ export async function parseDocumentTex(path: string): Promise<ParsedDoc & { texR
 function formatFromExt(ext: string): ParsedDoc['source'] | undefined {
   switch (ext.toLowerCase()) {
     case '.docx': return 'docx'
+    case '.doc': case '.dot': return 'doc'
     case '.epub': return 'epub'
     case '.pdf': return 'pdf'
     case '.md': case '.markdown': case '.mdown': case '.mkd': return 'md'
@@ -99,6 +102,8 @@ function formatFromExt(ext: string): ParsedDoc['source'] | undefined {
 /** 按魔数嗅探格式（扩展名缺失或未知时用）。 */
 function sniffFormat(buf: Buffer): ParsedDoc['source'] | undefined {
   if (buf.length >= 4 && buf.toString('latin1', 0, 4) === '%PDF') return 'pdf'
+  // OLE2 复合文档：Word 97-2003 .doc（或其它 OLE 文档，交给 parseDoc 再校验 WordDocument 流）
+  if (buf.length >= 8 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0 && buf[4] === 0xa1 && buf[5] === 0xb1 && buf[6] === 0x1a && buf[7] === 0xe1) return 'doc'
   if (buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b) {
     // zip 包：有 mimetype=application/epub+zip → epub；否则按 docx 试
     const head = buf.toString('latin1', 0, Math.min(buf.length, 2048))
@@ -124,7 +129,7 @@ export function detectFormat(path: string): ParsedDoc['source'] {
       if (sniffed) return sniffed
     }
   } catch { /* fallthrough */ }
-  throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}（支持 .docx / .epub / .pdf / .md / .txt / .tex）`)
+  throw new BrError('DOC_FORMAT_UNKNOWN', `无法识别文档格式：${path}（支持 .docx / .doc / .epub / .pdf / .md / .txt / .tex）`)
 }
 
 function normalizeDiagnostics(p: DocParseResult): DocDiagnostics {
@@ -161,6 +166,7 @@ export async function parseDocument(path: string): Promise<ParsedDoc> {
   let result: DocParseResult
   switch (source) {
     case 'docx': result = parseDocx(buf); break
+    case 'doc': result = parseDoc(buf); break
     case 'epub': result = parseEpub(buf); break
     case 'pdf': result = parsePdf(buf); break
     case 'md': result = parseMdText(buf.toString('utf8')); break
