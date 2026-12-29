@@ -227,3 +227,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 真实 170 页方正 PDF 文本层把独立页码（`１００`/`２００`/`…`）单独成行并紧跟空行，`blocksFromPdfText` 把正文末字与页码拼成「共同包含100」「判断新闻400」「所有这些工作500」等假数字。
 - `extractPdf` 透传含空行的原始行数组，`blocksFromPdfText` 仅剔除「独立 2–4 位数字行 + 紧随空行」这一稳定版式形态（167 处）；正文独立数字（如「全军启动８２６门军事职业教育」）下一行非空，完整保留并归一为 `826`。
 - 真实 PDF 实测：blocks 1402→1352、findings 937→705、`R-SPACE-CJK-LATIN` 472→348；`tests/doc.test.ts` +1（合成 PDF 保留空行占位）；全量 **1224/1224 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（perf 93.5%）。
+
+### 2026-12-29 续：D-090 连接号（一字线）与破折号区分
+
+- 真实 `.doc` / 方正 PDF 的 `R-DASH` 命中中，「先锋—2011」「情况预知—过程评价—效果反馈」是 GB/T 15834 名称/事名连接号（一字线 `—`），现行规则把所有奇数个 `—` 一律建议改 `——`，造成确定性 A 类误报。
+- `src/mechanical/rules/punctuation.ts` 增 `isNameConnector`：仅对单个一字线连接名词性成分（左侧多字词、右侧多字词或数字专名）豁免；解释性破折号「他说—这是对的」、`--`、`———` 仍按原口径纠偏。
+- 真实 `.doc`/PDF `R-DASH` 命中 1/4 → 0/0；`tests/rules.test.ts` +1；全量 **1225/1225 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（perf 93.5%）。

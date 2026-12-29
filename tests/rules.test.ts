@@ -1232,3 +1232,12 @@ test('R-ELLIPSIS / R-DASH：3 个及以上奇数连打归一为标准 2 个（�
   assert.equal(d3.hits[0]!.newText, '——')
   assert.equal(d3.after, '他说——这是错的')
 })
+
+test('D-090 R-DASH：名称/事名连接号（一字线）不报；真破折号 -- / 带空格 — / ——— 仍报', () => {
+  for (const t of ['《“先锋—2011”联训演习引发工', '形成“情况预知—过程评价—效果反馈”的教学闭环', '2020—2026 年', '20—30%']) {
+    assert.deepEqual(scan('R-DASH', t), [], t)
+  }
+  assert.equal(scan('R-DASH', '他说--这是错的')[0]?.newText, '——')
+  assert.equal(scan('R-DASH', '他说—这是对的')[0]?.newText, '——')
+  assert.equal(scan('R-DASH', '他说———这是错的')[0]?.newText, '——')
+})

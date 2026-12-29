@@ -345,6 +345,26 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
     while (r < text.length && (isWhitespace(text[r]) || '年月日'.includes(text[r]!))) r++
     return l >= 0 && r < text.length && isDigit(text[l]) && isDigit(text[r])
   }
+  /**
+   * D-090：名称/事名连接号（一字线 `—`，GB/T 15834）：「先锋—2011」「情况预知—过程评价—效果反馈」。
+   * 仅对**单个** `—` 连接名词性成分（左侧多字词，右侧多字词或数字专名）时豁免；
+   * 解释性破折号（「他说—这是对的」）、`--`、`———` 仍按原口径纠偏，不猜测改写语义。
+   */
+  const isNameConnector = (s: number, e: number): boolean => {
+    if (e - s !== 1) return false
+    const l = text[s - 1]
+    const r = text[e]
+    if (l === undefined || r === undefined) return false
+    const alnum = (ch: string): boolean => isCjk(ch) || isDigit(ch) || isAsciiLetter(ch)
+    if (!alnum(l) || !alnum(r)) return false
+    // 名称/事名连接号连接名词性成分：左侧为多字词，右侧为多字词或数字专名
+    // （「先锋—2011」「情况预知—过程评价—效果反馈」）；
+    // 右侧以判断词「是」起头（「他说—这是对的」）属解释性破折号，不豁免。
+    const wordLeft = s >= 2 && alnum(text[s - 2]!)
+    const wordRight = e + 2 < text.length && alnum(text[e + 1]!) && alnum(text[e + 2]!)
+    const rightExplains = text[e] === '是' || text[e + 1] === '是'
+    return (wordLeft && wordRight && !rightExplains) || (wordLeft && isDigit(r) && e + 1 < text.length && !alnum(text[e + 1]!))
+  }
 
   // ---- 连字符 -- （≥2 个）→ ——
   for (let i = 0; i < text.length; i++) {
@@ -382,7 +402,7 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
     while (j < text.length && text[j] === '—') j++
     const run = j - i
     if (run % 2 === 1 && !inSpans(spans, i)) {
-      if (isNumericRange(i, j)) {
+      if (isNumericRange(i, j) || isNameConnector(i, j)) {
         i = j - 1
         continue
       }
