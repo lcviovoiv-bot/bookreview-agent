@@ -251,3 +251,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 复核 D-089～D-092 后真实 `.doc`/PDF 机械命中：`.doc` 1190→1042、PDF 705→495。
 - 剩余大类：`R-REF-GBT7714` 370 与 `C-REF-FORMAT` 70（`.doc` 参考文献 70 条全角标点→半角，属 GB/T 7714 确定性著录纠偏，非误报）、`R-LEXICON-BANNED` 252/228（hint，禁用/慎用词人工核签，按红线不自动入词库）、`R-SPACE-CJK-LATIN` 226/208（主要为电头/署名/题录行断行残留）、PDF `C-FORMAT-OP` 13（全部为「4＋1」培养模式专名）。
 - D-093 决策：不对「4＋1」等专名加规则特例、不改冻结的 `FORMAT_RULE_IDS`，保留人工复核口径；本轮不再猜测式放宽确定性规则。
+
+### 2026-12-29 续：D-094 绑定 DSH API 与清理已审校稿
+
+- `.env.local` 绑定 DSH 桌面 profile 的 `buddy-switch` 本地限速代理：`http://127.0.0.1:57899/v1`、`wb-cn/auto`，密钥取 `~/.dsh/.credentials.yaml` 的 `BUDDY_SWITCH_API_KEY`（`.env.local` 已 gitignore，不提交）；`doctor` 实测 `probeOk: true`、`contextWindow 256000`、`maxOutputTokens 32000`、`jsonMode true`。
+- 按用户要求清理所有已审校稿产物：`out/`（1339 文件）与 `demo/first-chapter/`、`demo/sample-book/`（20 文件，随 git 删除登记）；保留 `demo/README.md`、`data-cache/` 知识缓存、原稿与测试夹具。
+- 删除后门禁：`tsc` 0、`node --test tests/*.test.ts` **1228/1228 PASS**、`node eval/ci-assert.ts` ok。
