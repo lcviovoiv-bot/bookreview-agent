@@ -257,3 +257,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - `.env.local` 绑定 DSH 桌面 profile 的 `buddy-switch` 本地限速代理：`http://127.0.0.1:57899/v1`、`wb-cn/auto`，密钥取 `~/.dsh/.credentials.yaml` 的 `BUDDY_SWITCH_API_KEY`（`.env.local` 已 gitignore，不提交）；`doctor` 实测 `probeOk: true`、`contextWindow 256000`、`maxOutputTokens 32000`、`jsonMode true`。
 - 按用户要求清理所有已审校稿产物：`out/`（1339 文件）与 `demo/first-chapter/`、`demo/sample-book/`（20 文件，随 git 删除登记）；保留 `demo/README.md`、`data-cache/` 知识缓存、原稿与测试夹具。
 - 删除后门禁：`tsc` 0、`node --test tests/*.test.ts` **1228/1228 PASS**、`node eval/ci-assert.ts` ok。
+
+### 2026-12-29 续：D-095 DSH API 实测与全流程首篇验证
+
+- `.env.local` 调整为 DSH Buddy Switch 统一网关 `http://127.0.0.1:57892/v1`（`wb-cn/auto`，密钥同 `BUDDY_SWITCH_API_KEY`，仍是本地回环，不经限速代理）；审读运行时 `reasoningEffort: null` 避免推理 token 挤占 `max_tokens` 造成 JSON 截断。
+- 以 `编辑培训资料_原稿vs修改稿/原稿汇编/01_出版资格考试_编辑加工题/01_2022中级_基础知识_编辑加工题_原稿.txt` 跑通全流程，结果存于同目录 `审校结果_01/`（56 文件）：`report.md/html`、`review.json`、`review.effective.json`、`audit.json`、`bookmap.json`、四件套导出等；22 calls / 0 retries / 0 reruns / auditOk true / 28 条批注 / 判定「可进入编校」；禁语检查 clean，原稿未改动。
+- 单篇约 13 分钟（上游单次响应约 35s；提高并发 6→16 后耗时不变），后续批量审校需按此速率排期。
