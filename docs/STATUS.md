@@ -239,3 +239,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 真实 111 页 `.doc` / 170 页方正 PDF 的 `R-SPACE-CJK-LATIN` 剩余命中中，超过 2/3 来自「某大学27岁」「建成69门」「55岁的」「此后10多年」「下降50%」「设立30多年」等中文数量短语被逐位切「汉字↔数字」。
 - `src/mechanical/rules/style.ts` 引入 `NUM_SUFFIX`（常见量词/数量后缀）与 `NUM_QUANTIFIER_LEFT`（数量短语左侧搭配词素），按整段数字串统一判定：数字串右侧紧跟量词/数量后缀且左侧为常见搭配词素（或百分比变化短语）时，整段数字串的碎片边界全豁免；单数字/独立数字串（「混排123数字」）、中文-英文混排、编号/日期口径不变。
 - 真实 `.doc` 空格命中 373→227，PDF 348→209；`tests/space-real.test.ts` +2，`eval/scale.ts` 探针补中英混排保持 4 类规则覆盖；全量 **1227/1227 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（perf 93.5%）。
+
+### 2026-12-29 续：D-092 题录年份（期号）与出版年不报千分位
+
+- 真实 170 页方正 PDF 的 `R-NUM-THOUSAND` 101 条中 74 条为 19xx/20xx 年份，其中 31 条是 GB/T 7714 题录「年份（期号）」（`1983（1）`），约 40 条是专著「出版社，1988.」出版年，与 D-087 同源。
+- `src/mechanical/rules/style.ts` 的 `isYearContext` 增两条题录年份语境（题录标点 + `（期号）`、出版机构 + 逗号 + 句点），正文数量（「共 1988 册」）仍报千分位。
+- 真实 PDF `R-NUM-THOUSAND` 101→35，`.doc` 25 不变；`tests/rules.test.ts` +1；全量 **1228/1228 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（perf 93.5%）。

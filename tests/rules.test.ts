@@ -1241,3 +1241,11 @@ test('D-090 R-DASH：名称/事名连接号（一字线）不报；真破折号 
   assert.equal(scan('R-DASH', '他说—这是对的')[0]?.newText, '——')
   assert.equal(scan('R-DASH', '他说———这是错的')[0]?.newText, '——')
 })
+
+test('D-092 R-NUM-THOUSAND：题录年份（期号）与出版社出版年不加千分位', () => {
+  assert.deepEqual(scan('R-NUM-THOUSAND', '新闻战线，1983（1）39'), [])
+  assert.deepEqual(scan('R-NUM-THOUSAND', '新闻与传播研究，2000（4）42'), [])
+  assert.deepEqual(scan('R-NUM-THOUSAND', '范荣康新闻评论学［北京：人民日报出版社，1988.'), [])
+  // 正文数量仍报
+  assert.equal(scan('R-NUM-THOUSAND', '共 1988 册')[0]?.newText, '1,988')
+})

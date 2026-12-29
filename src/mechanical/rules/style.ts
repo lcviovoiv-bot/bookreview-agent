@@ -323,6 +323,17 @@ function isYearRangeSide(text: string, s: number, e: number): boolean {
 function isYearContext(text: string, s: number, e: number): boolean {
   const after = text.slice(e, e + 6)
   if (/^\s*(?:年|年度|年代|届|级)/.test(after)) return true
+  // D-092：GB/T 7714 题录年份（期号 / 出版年）：
+  //  期刊「新闻战线，1983（1）39」/ 专著「北京：人民日报出版社，1988.」——
+  //  数字处于 19xx/20xx 且左邻题录标点、右邻（期号）或句点，均是著录年份，不是数量。
+  if (/^[（(]\d{1,2}[上中下旬]*[）)]/.test(after)) {
+    const before = text.slice(Math.max(0, s - 12), s)
+    if (/[，,：:［\[]|^\s*$/.test(before.slice(-1))) return true
+  }
+  if (/^\s*\./.test(after)) {
+    const before = text.slice(Math.max(0, s - 16), s)
+    if (/[，,]/.test(before) && /(?:出版社|报社|大学|学院|编辑部)/.test(before)) return true
+  }
   if (isYearBracketContext(text, s, e)) return true
   if (isYearRangeSide(text, s, e)) return true
   // 年份语境词前置：但若后接量词（个/名/册…）则不算（「在 1922 个样本中」）
