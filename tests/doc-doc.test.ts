@@ -91,6 +91,8 @@ interface DocFixtureOpts {
   compressed?: boolean
   /** 自定义流名（默认 1Table） */
   tableName?: '0Table' | '1Table'
+  /** D-086：脚注文本段（不含 \x02 引导符） */
+  footnotes?: string[]
 }
 
 /** 构造最小 Word 97 .doc（FIB + 单分片 + STSH(正文/标题 1) + PAPX FKP）。 */
@@ -99,6 +101,7 @@ function buildDoc(opts: DocFixtureOpts): Buffer {
   const tableName = opts.tableName ?? '1Table'
   const useCompressed = opts.compressed === true
   const fcText = 2048
+  const footnotes = opts.footnotes ?? []
 
   // ---- WordDocument ----
   const wd = Buffer.alloc(4096)
@@ -107,13 +110,16 @@ function buildDoc(opts: DocFixtureOpts): Buffer {
   wd.writeUInt16LE(tableName === '1Table' ? 0x0200 : 0x0000, 0x0a) // fWhichTblStm
   wd.writeUInt32LE(text.length, 0x4c) // ccpText
 
+  const ftnText = footnotes.length ? '\x02' + footnotes.join('\r\x02') : ''
+  const total = text + ftnText
+  wd.writeUInt32LE(ftnText.length, 0x50) // ccpFtn
   // 分片文本
   if (useCompressed) {
-    const bytes = Buffer.alloc(text.length)
-    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff
+    const bytes = Buffer.alloc(total.length)
+    for (let i = 0; i < total.length; i++) bytes[i] = total.charCodeAt(i) & 0xff
     bytes.copy(wd, fcText)
   } else {
-    Buffer.from(text, 'utf16le').copy(wd, fcText)
+    Buffer.from(total, 'utf16le').copy(wd, fcText)
   }
 
   // 各段起始 CP：每个 \r 之后的 CP 即下一段起点
@@ -174,7 +180,7 @@ function buildDoc(opts: DocFixtureOpts): Buffer {
   tb.writeUInt32LE(16, fcClx + 1) // lcb = 4*(1+1) + 8
   const plc = fcClx + 5
   tb.writeUInt32LE(0, plc)
-  tb.writeUInt32LE(text.length, plc + 4)
+  tb.writeUInt32LE(total.length, plc + 4)
   const rawFc = useCompressed ? (0x40000000 | (fcText * 2)) >>> 0 : fcText
   tb.writeUInt32LE(rawFc, plc + 8 + 2)
   const lcbClx = 1 + 4 + 16
@@ -182,7 +188,7 @@ function buildDoc(opts: DocFixtureOpts): Buffer {
   // PlcfBtePapx：1 个 FKP 页（page 6）
   const fcPapx = 640
   tb.writeUInt32LE(0, fcPapx)
-  tb.writeUInt32LE(text.length, fcPapx + 4)
+  tb.writeUInt32LE(total.length, fcPapx + 4)
   tb.writeUInt32LE(6, fcPapx + 8)
   const lcbPapx = 12
 
@@ -251,4 +257,26 @@ test('doc: 非 CFB / 缺 WordDocument 流 / 旧版 Word 6 抛 BrError(DOC_INVALI
   const old = buildDoc({ text: '旧版\r' })
   old.writeUInt16LE(0xa5dc, 2 * SECTOR) // WordDocument 流在扇区 1（文件偏移 512+512），覆盖 wIdent
   assert.throws(() => parseDoc(old), (e: unknown) => e instanceof BrError && e.code === 'DOC_INVALID' && /Word 6\/95/.test(e.message))
+})
+
+test('doc: D-086 页下注按 ccpFtn 确定性抽取，正文 \\x02 引用标记不计入正文', () => {
+  const buf = buildDoc({
+    text: '正文引用一\x02，继续。\r正文引用二\x02。\r',
+    footnotes: ['段勃.新闻采访学新论[M].北京：新华出版社，2021：3.', '梁一高.现代新闻采访学教程[M].北京：中国广播电视出版社，2001：132.'],
+  })
+  const r = parseDoc(buf)
+  assert.deepEqual(r.blocks, [
+    { type: 'paragraph', text: '正文引用一，继续。' },
+    { type: 'paragraph', text: '正文引用二。' },
+    { type: 'footnote', text: '段勃.新闻采访学新论[M].北京：新华出版社，2021：3.' },
+    { type: 'footnote', text: '梁一高.现代新闻采访学教程[M].北京：中国广播电视出版社，2001：132.' },
+  ])
+  assert.ok(r.diagnostics?.notes?.includes('docFootnotes=2'))
+})
+
+test('doc: D-086 脚注数与正文引用数不一致时不附加（不猜测）', () => {
+  const buf = buildDoc({ text: '正文无引用。\r', footnotes: ['孤立脚注'] })
+  const r = parseDoc(buf)
+  assert.deepEqual(r.blocks, [{ type: 'paragraph', text: '正文无引用。' }])
+  assert.ok(r.diagnostics?.notes?.includes('docFootnotes=0'))
 })

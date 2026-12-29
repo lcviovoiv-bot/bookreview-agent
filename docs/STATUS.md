@@ -203,3 +203,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 
 - `src/report/labels.ts` 补 `format: '公式排版'`；`src/report/render-md.ts` §8 增 `8.1 公式排版纠偏（确定性建议）`（按 `basis.ruleId` 以 `C-FORMAT-` 前缀精确识别，仅汇总展示，条目仍只在原 §9 编校层出现一次）+ `8.2 图表与数据类条目`。
 - 回归 `tests/report.test.ts` +1；全量 **1217/1217 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
+
+### 2026-12-29 续：D-086 `.doc` 页下注确定性抽取
+
+- `src/doc/doc.ts` 按 FIB `ccpText/ccpFtn` 与 Clx 同分片表解码 `[ccpText, ccpText+ccpFtn)` 脚注文本区，正文 `\x02` 引用标记不再混入文本；仅当解码脚注段数与正文 `\x02` 引用数一致且无控制/乱码字符时附加 `type:'footnote'` 块，否则不附加（不猜测）。
+- 真实 WPS 111 页 `.doc` 实测：**73/73 页下注完整还原**（首条段勃《新闻采访学新论》，末条李晓峰等《让许三多的“热鸡蛋”远离战场》），正文 `\x02` 计数 73。
+- 回归 `tests/doc-doc.test.ts` +2（含不一致拒绝）；全量 **1219/1219 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。

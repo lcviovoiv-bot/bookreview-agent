@@ -5,7 +5,8 @@
  *  - 容器：OLE2 CFB，取 `WordDocument` 流 + `0Table`/`1Table` 流（由 FIB flags 的 fWhichTblStm 决定）。
  *  - FIB：wIdent=0xA5EC、nFib>=0xC1（Word 97+）。Word 6/95（0xA5DC）不支持 → BrError('DOC_INVALID')。
  *  - 正文：Clx → PlcPcd 分片表；压缩分片（fCompressed）按单字节解码（CP1252 / 必要时 GBK），
- *    非压缩分片按 UTF-16LE。只取主文档 [0, ccpText)。
+ *    非压缩分片按 UTF-16LE。只取主文档 [0, ccpText)；D-086：若 ccpFtn>0，按同分片表解码
+ *    [ccpText, ccpText+ccpFtn) 脚注文本区，仅当正文 \x02 引用数与脚注段数一致时输出 footnote 块。
  *  - 域代码：0x13..0x14 的指令文本丢弃，0x14..0x15 的结果保留（嵌套按栈处理，如目录 TOC + HYPERLINK）。
  *  - 段落：0x0D 段落结束；0x07 单元格/行结束 → `table` 块（单元格 `\t`、行 `\n`）；
  *    0x0B 软换行 → `\n`；0x0C 分页 → 段落结束。
@@ -247,6 +248,45 @@ function istdAtFc(ranges: PapxRange[], fc: number): number {
   return 0
 }
 
+/** D-086：解码 [ccpText, ccpText+ccpFtn) 脚注文本区；仅当结构自洽（段数 === 正文 \x02 引用数）才输出。 */
+function decodeFootnotes(wd: Buffer, pieces: Piece[], ccpText: number, ccpFtn: number, refs: number): RawBlock[] {
+  if (ccpFtn <= 0 || refs <= 0) return []
+  const out: RawBlock[] = []
+  let para = ''
+  const flush = (): void => {
+    const t = para.replace(/^\x02/, '').trim()
+    para = ''
+    if (t) out.push({ type: 'footnote', text: t })
+  }
+  const fieldStack: ('instr' | 'result')[] = []
+  const endCp = ccpText + ccpFtn
+  outer: for (const piece of pieces) {
+    if (piece.cpStart >= endCp) break
+    if (piece.cpEnd <= ccpText) continue
+    const text = decodePiece(wd, piece)
+    for (let i = 0; i < text.length; i++) {
+      const cp = piece.cpStart + i
+      if (cp < ccpText) continue
+      if (cp >= endCp) break outer
+      const ch = text.charCodeAt(i)
+      if (ch === 0x13) { fieldStack.push('instr'); continue }
+      if (ch === 0x14) { if (fieldStack.length > 0) fieldStack[fieldStack.length - 1] = 'result'; continue }
+      if (ch === 0x15) { fieldStack.pop(); continue }
+      if (fieldStack.length > 0 && fieldStack[fieldStack.length - 1] === 'instr') continue
+      if (ch === 0x0d) { flush(); continue }
+      if (ch === 0x0b || ch === 0x09) { para += ' '; continue }
+      if (ch < 0x20) continue
+      if (ch === 0xa0) { para += ' '; continue }
+      para += String.fromCharCode(ch)
+    }
+  }
+  flush()
+  // 严格自洽校验：段数必须与正文  引用数相等，且不含控制/替换乱码字符，否则整批不附加。
+  if (out.length !== refs) return []
+  if (out.some(b => /[\x00-\x1f\ufffd]/.test(b.text))) return []
+  return out
+}
+
 function parseDocInner(buf: Buffer): DocParseResult {
   if (!isCfb(buf)) throw new BrError('DOC_INVALID', 'doc 不是有效的 OLE2 复合文档（请确认文件未损坏，或另存为 .docx）')
   const streams = cfbRead(buf)
@@ -264,6 +304,7 @@ function parseDocInner(buf: Buffer): DocParseResult {
   if (!tb) throw new BrError('DOC_INVALID', `doc 中缺少 ${tableName} 流`)
 
   const ccpText = u32(wd, 0x4c)
+  const ccpFtn = u32(wd, 0x50)
   const fcClx = u32(wd, 0x1a2)
   const lcbClx = u32(wd, 0x1a6)
   const fcStshf = u32(wd, 0xa2)
@@ -283,6 +324,7 @@ function parseDocInner(buf: Buffer): DocParseResult {
   let rows: string[] = []
   let justCell = false
   const fieldStack: ('instr' | 'result')[] = []
+  let footnoteRefs = 0
 
   const emitTable = (): void => {
     if (rows.length === 0) return
@@ -329,6 +371,7 @@ function parseDocInner(buf: Buffer): DocParseResult {
       if (fieldStack.length > 0 && fieldStack[fieldStack.length - 1] === 'instr') continue
 
       // ---- 段落 / 表格 / 特殊字符 ----
+      if (ch === 0x02) { footnoteRefs++; continue } // 脚注引用标记（D-086：脚注正文另由 ccpFtn 区抽取）
       if (ch === 0x0d) { endParagraph(); continue }
       if (ch === 0x07) {
         if (justCell && cells.length > 0) {
@@ -357,6 +400,8 @@ function parseDocInner(buf: Buffer): DocParseResult {
     }
   }
   endParagraph()
+  const footnotes = decodeFootnotes(wd, pieces, ccpText, ccpFtn, footnoteRefs)
+  blocks.push(...footnotes)
 
   return {
     blocks,
@@ -364,7 +409,7 @@ function parseDocInner(buf: Buffer): DocParseResult {
       pages: 1,
       scannedPages: 0,
       fontDamage: false,
-      notes: [`source=doc`, `docPieces=${pieces.length}`],
+      notes: [`source=doc`, `docPieces=${pieces.length}`, `docFootnotes=${footnotes.length}`],
     },
   }
 }
