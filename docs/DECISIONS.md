@@ -108,3 +108,4 @@
 - **D-080 补**：`decodePdfBytes()` 与文本层共用 `normalizePdfLayoutText()`——PDF 坐标高亮（`src/doc/pdf-annotate.ts`）此前走同一 CMap 解码但未做版面归一化，会导致文本层已还原半角数字/破折号、bbox sidecar 仍按全角码位匹配而漏标。补回归 `tests/doc.test.ts` 1 条；全量 **1209/1209 PASS**，gate 10 步全 PASS。
 
 - **D-081** | 2026-12-29 | **调用账触顶降级披露写明原因与处置建议**。真实书稿 `ba9074e840` 因 87 个假章（D-080 已消除）触顶后，报告 §12.3 已逐项列「未完成通道/窗口/章级归并」，但提示语只写「调用账触顶或通道失败」，未给阈值与「这不是书稿质量结论」的明确口径。`ReportContext` 增 `hitCap`/`hardCap`（由 `run-review` 传入），`render-md.ts` §12.3 在触顶分支披露硬上限并明确「预算/通道降级，不是书稿质量结论，请减少章节窗口或提高预算后重跑」。纯披露增强，不改调用账与门禁阈值。 | 防止编辑把因调用上限未跑完的通道误读为「已审无问题」，呼应 aty 裁定单 §12.3 连锁失效。 | src/report/types.ts、src/report/render-md.ts、src/agents/run-review.ts
+- **D-081 补**：`tests/doc.test.ts` 加触顶披露回归（§12.3 含硬上限 492 与「这不是书稿质量结论，而是预算/通道降级」），全量 1210/1210、tsc 0。

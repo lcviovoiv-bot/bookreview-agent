@@ -20,6 +20,7 @@ import { assessQuality, qualityGate } from '../src/doc/quality.ts'
 import { assembleChapters } from '../src/doc/assemble.ts'
 import { parseXml, textOf } from '../src/doc/xml.ts'
 import { BrError } from '../src/util/errors.ts'
+import { renderReport } from '../src/report/render-md.ts'
 import type { ParsedDoc } from '../src/doc/index.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'bookreview-doc-test-'))
@@ -1129,4 +1130,18 @@ test('D-080 坐标层解码与文本层共用版面归一化（全角 CMap → �
   const cmap = parseCMaps('/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 3 beginbfchar <0001> <FF12> <0002> <FF10> <0003> <FF12> endbfchar endcmap')
   const bytes = Uint8Array.from([0, 1, 0, 2, 0, 3])
   assert.equal(decodePdfBytes(bytes, cmap), '202')
+})
+
+test('D-081 调用账触顶：§12.3 披露硬上限与预算降级口径', () => {
+  const ctx = {
+    unfinishedChannels: ['C1', 'C2'],
+    unfinishedWindows: ['w1'],
+    unfinishedMergeChapters: ['ch01'],
+    hitCap: true,
+    hardCap: 492,
+  }
+  const c = { comments: [] }
+  const md = renderReport ? renderReport({ comments: [] } as never, ctx as never) : ''
+  assert.ok(md.includes('硬上限 492 次'))
+  assert.ok(md.includes('这不是书稿质量结论，而是预算/通道降级'))
 })
