@@ -39,6 +39,7 @@ import type { RefAuditOptions, RefAuditResult } from './checkers/refs.ts'
 import { checkCrossChapter } from './checkers/crosschapter.ts'
 import { checkAcademicIntegrity } from './checkers/academic.ts'
 import { checkAcademicManuscript } from './checkers/academic-manuscript.ts'
+import { checkFormulaFormat } from './checkers/formula.ts'
 import { runMechanicalCoverage } from './coverage-mech.ts'
 import { loadLearnedRules } from '../store/learned.ts'
 
@@ -131,6 +132,20 @@ function blockOrderMap(bm: BookMap): Map<string, number> {
     if (b && typeof b.blockId === 'string' && !m.has(b.blockId)) m.set(b.blockId, i)
   }
   return m
+}
+
+/** 公式格式纠偏重叠去重：同一块内 `C-FORMAT-DELIM`（整段括注）与 `C-FORMAT-OP`（段内单个运算符）
+ *  会重叠；保留覆盖面最大的定界符建议，避免两处 auto 替换互相打架 / 二次替换错位。纯确定性。 */
+function dedupeFormulaOverlaps(bm: BookMap, findings: MechFinding[]): MechFinding[] {
+  const delim = findings.filter(f => f.checkerId === 'formula' && f.ruleId === 'C-FORMAT-DELIM')
+  if (delim.length === 0) return findings
+  const out: MechFinding[] = []
+  for (const f of findings) {
+    if (f.checkerId === 'formula' && f.ruleId === 'C-FORMAT-OP' &&
+        delim.some(d => d.blockId === f.blockId && d.charStart <= f.charStart && d.charEnd >= f.charEnd)) continue
+    out.push(f)
+  }
+  return out
 }
 
 /** 去重 + 排序（确定性）：按块序 → charStart → charEnd → checkerId → ruleId。 */
@@ -245,11 +260,11 @@ export function runMechanical(bm: BookMap, opts: RunMechanicalOptions = {}): Mec
   findings.push(...safe<MechFinding[]>('crosschapter', () => crossFn(bm) ?? [], []))
 
   // ---- 7) academic：统计/图表/公式/PDF 生产线索 + 跨段数值/排版残留/统计口径（D-078/079）----
-  const academicFn = opts.overrides?.academic ?? ((b: BookMap) => [...checkAcademicIntegrity(b), ...checkAcademicManuscript(b)])
+  const academicFn = opts.overrides?.academic ?? ((b: BookMap) => [...checkAcademicIntegrity(b), ...checkAcademicManuscript(b), ...checkFormulaFormat(b)])
   findings.push(...safe<MechFinding[]>('academic', () => academicFn(bm) ?? [], []))
 
-  // ---- 8) 收尾：去重 + 排序（确定性）----
-  const finalFindings = finalizeFindings(bm, findings)
+  // ---- 8) 收尾：去重 + 排序（确定性；公式格式纠偏与运算符/定界符可能有重叠区间，按来源优先级留唯一建议）----
+  const finalFindings = dedupeFormulaOverlaps(bm, finalizeFindings(bm, findings))
 
   // ---- 9) 覆盖账本（100% 块扫描；有检查器抛错 → failedCheckers 记入，本次标「未完成」）----
   const failedCheckers = [...new Set(errors.map((e) => e.checkerId))]
@@ -292,5 +307,11 @@ export {
   checkMcNemarPowerClaim,
   mcnemarRequiredPairs,
 } from './checkers/academic-manuscript.ts'
+export {
+  checkFormulaFormat,
+  checkScientificNotation,
+  checkFormulaOperators,
+  checkFormulaDelimiters,
+} from './checkers/formula.ts'
 export { mkFinding, scannableBlocks, blockIndexMap, parseCnOrArabicNumber, normalizeNumberToken } from './checkers/common.ts'
 export type { FindingSeed } from './checkers/common.ts'

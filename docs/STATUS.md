@@ -187,3 +187,8 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 
 - `ReportContext` 增 `hitCap`/`hardCap`；§12.3 触顶分支显示具体硬上限并明确「预算/通道降级，不是书稿质量结论，请减少章节窗口或提高预算后重跑」。
 - D-081 补：回归测试 +1 → **1210/1210 PASS**。
+
+### 2026-12-29 续：D-082 公式格式识别与自动纠偏
+
+- 新增 `src/mechanical/checkers/formula.ts` 并接入 `runMechanical`：科学计数法负指数上标、数学上下文全角运算符/关系符、纯数学全角圆括号 → 确定性 `newText` 建议（A 类 auto / `suggestedEdit`），工作台「错误原因 / 修改意见 / 原文→建议」呈现并确认写回；.tex 数学保护块与中文标点语境不误报。
+- 回归 `tests/formula-format.test.ts` 5 条；全量 **1215/1215 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
