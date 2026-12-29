@@ -441,7 +441,10 @@ function looksLikeContentStream(s: string): boolean {
 
 /** 把 PDF 抽到的文本行整理成块：章/节标题 → heading，其余按句末标点/空行分段落。 */
 function blocksFromPdfText(text: string): RawBlock[] {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/\s+$/, ''))
+  // 版面归一化只作用于检测文本；block.text 保原文口径（如康熙部首 U+2F00 不被 NFKC 改写）。
+  const rawLines = text.replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/\s+$/, ''))
+  const lines = rawLines.map(l => normalizePdfLayoutText(l).trim())
+  const normOf = (raw: string): string => normalizePdfLayoutText(raw).trim()
   const blocks: RawBlock[] = []
   let para: string[] = []
   const flush = (): void => {
@@ -449,16 +452,68 @@ function blocksFromPdfText(text: string): RawBlock[] {
     para = []
     if (t) blocks.push({ type: 'paragraph', text: t })
   }
-  for (const raw of lines) {
-    const line = raw.trim()
+  // D-080: 书版 PDF 常见版式伪影——书眉重复、隐藏书签控制符、装饰项目符号。
+  // 只对「同一标题后续重复出现」或「整行控制符」处理，避免误删正文。
+  const seenHeaders = new Set<string>()
+  const flushHeading = (line: string, normLine: string, lvl: number): void => {
+    if (seenHeaders.has(normLine)) return // 同章题重现 → 奇偶页书眉，跳过，避免 7 章切 87 章
+    if (lvl === 1) seenHeaders.add(normLine)
+    flush()
+    blocks.push({ type: 'heading', headingLevel: lvl, text: line })
+  }
+  for (let idx = 0; idx < lines.length; idx++) {
+    let line = lines[idx]!
+    const rawLine = rawLines[idx]!.trim()
     if (!line) { flush(); continue }
+    // 方正书版隐藏书签控制符：整行「书书书」/「书」等（不可能是正文）
+    if (/^书{1,4}$/.test(line)) continue
+    // 奇偶页书眉与正文同行粘连：已知章题 + 顿号/空格/标点 + 长正文 → 剥去书眉前缀
+    for (const h of seenHeaders) {
+      const body = h.replace(/^第\s*[零〇一二三四五六七八九十百千万两0-9０-９]+\s*[章回卷篇部节]\s*/u, '').trim()
+      const candidates = [h]
+      if (body.length >= 4) candidates.push(body)
+      // 章题/书眉主体 + 无分隔符直接接正文（如「军队院校新闻采访1923年，…」）
+      if (body.length >= 4) candidates.push(body + ' ')
+      for (const prefix of candidates) {
+        if (!line.startsWith(prefix)) continue
+        const tail = line.slice(prefix.length)
+        if (tail.length <= 6) continue
+        if (prefix !== body + ' ' && !/^[\s·、，,：:.]/.test(tail)) continue
+        if (!/[。！？；，,：:]/.test(tail)) continue
+        line = tail.trim()
+        break
+      }
+      if (line.length < rawLine.length) break
+    }
+    // 装饰符号被 CMap 错映射为「友」等单字标题行：整行仅一个非句末字且非数字 → 跳过
+    if (/^[^\d，。！？；：、（）《》“”‘’\s]{1,2}$/.test(line) && !/^[一二三四五六七八九十百]+$/.test(line) && txtChapterLevel(line) === undefined) continue
     const lvl = txtChapterLevel(line)
-    if (lvl !== undefined) { flush(); blocks.push({ type: 'heading', headingLevel: lvl, text: line }); continue }
-    para.push(line)
+    if (lvl !== undefined) { flushHeading(rawLine, normOf(rawLine), lvl); continue }
+    // 仅对已明确命中的版面伪影（全角数字/字母、私用区小数点、全角点号、三连破折号）做整行归一，
+    // 其余行完整保留原始文本，避免改变正文标点或康熙部首等原貌。
+    const hasLayoutArtifact = /[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uE000-\uF8FF．／－—]{1}/.test(rawLine)
+    const paraLine = hasLayoutArtifact ? normalizePdfLayoutText(rawLine) : rawLine
+    para.push(paraLine)
     if (/[。！？!?.:：；;]["'”’）)]?$/.test(line)) flush()
   }
   flush()
   return blocks
+}
+
+/** 版面/编码归一化（只用于审读文本，不改原稿字节）：
+ *  - ToUnicode CMap 将书宋半角数字/字母误映到全角（U+FF10..FF19 / U+FF21..FF5A / U+FF41..FF7A）
+ *  - 小数点/序号点被映到私用区（如 U+E010）
+ *  - 印刷破折号用三段「———」拼成占两字位，文本层抽出多余字符
+ *  - 方正隐藏书签控制符「书」只作块间占位
+ */
+export function normalizePdfLayoutText(text: string): string {
+  let out = text
+    .replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/／/g, '/').replace(/．/g, '.').replace(/－/g, '-')
+    .replace(/[\uE000-\uF8FF]/g, '.')
+    .replace(/—{3,}/g, '——')
+    .replace(/^书{1,4}$/gm, '')
+  return out
 }
 
 // ---------------------------------------------------------------- 入口

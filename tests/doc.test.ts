@@ -14,7 +14,7 @@ import { parseDocx } from '../src/doc/docx.ts'
 import { parseMdText } from '../src/doc/md.ts'
 import { parseTxtText } from '../src/doc/txt.ts'
 import { parseEpub } from '../src/doc/epub.ts'
-import { parsePdf, extractTextFromContentStream } from '../src/doc/pdf.ts'
+import { parsePdf, extractTextFromContentStream, normalizePdfLayoutText } from '../src/doc/pdf.ts'
 import { txtChapterLevel } from '../src/doc/txt.ts'
 import { assessQuality, qualityGate } from '../src/doc/quality.ts'
 import { assembleChapters } from '../src/doc/assemble.ts'
@@ -1087,4 +1087,40 @@ test('fixtures: B0-04 合成样书 .docx/.md/.txt 均可被 doc 层解析（≥1
   assert.ok(docxDoc.blocks.every(b => b.docxParagraph !== undefined), 'docx 块应带 docxParagraph')
   const mdDoc = await parseDocument('fixtures/sample-book.md')
   assert.ok(mdDoc.blocks.some(b => b.excluded === 'quote'), 'md 样书应有引用块')
+})
+
+// ------------------------------------------------------------------ D-080 书版 PDF 版式鲁棒性
+
+test('D-080 书版 PDF：全角数字/字母、私用区小数点、三连破折号被归一', () => {
+  const r = normalizePdfLayoutText('２０２６年１０月．１２３　———\uE010结束')
+  assert.equal(r, '2026年10月.123　——.结束')
+})
+
+test('D-080 书版 PDF：奇偶页书眉重复不再把 7 章切成 87 章', () => {
+  const lines: string[] = []
+  for (let i = 1; i <= 7; i++) {
+    const ch = `第${'一二三四五六七'[i - 1]}章`
+    lines.push(ch, `${ch} 军队院校新闻采访正文第${i}段。`, ch, `正文继续第${i}段。`)
+  }
+  const r = parsePdf(pdfWithCmapLines(lines))
+  const heads = r.blocks.filter(b => b.type === 'heading')
+  assert.deepEqual(heads.map(b => b.text), ['第一章', '第二章', '第三章', '第四章', '第五章', '第六章', '第七章'])
+  assert.equal(assembleChapters(r.blocks).length, 7)
+})
+
+test('D-080 书版 PDF：「书书书」书签控制符与单字装饰误识被剥离', () => {
+  const r = parsePdf(pdfWithCmapLines(['书书书', '友', '第一章 绪论', '正文内容。']))
+  assert.deepEqual(r.blocks.map(b => [b.type, b.text]), [['heading', '第一章 绪论'], ['paragraph', '正文内容。']])
+})
+
+test('D-080 书版 PDF：版面归一化不误删正文（首段完整含「报纸工作以采访最为重要」）', () => {
+  const r = parsePdf(pdfWithCmapLines([
+    '第一章',
+    '军队院校新闻采访１９２３年，报人邵飘萍在《实际应用新闻学》中强调，报纸工作以采访最为重要，因为构成一张报纸的最重要原料是新闻，而新闻之取得则在采访。',
+    '第一章',
+    '正文继续———至此。',
+  ]))
+  assert.deepEqual(r.blocks.filter(b => b.type === 'heading').map(b => b.text), ['第一章'])
+  assert.ok(r.blocks.some(b => b.text.includes('报纸工作以采访最为重要，因为构成一张报纸的最重要原料是新闻，而新闻之取得则在采访。')))
+  assert.ok(!r.blocks.some(b => b.text.includes('———')))
 })

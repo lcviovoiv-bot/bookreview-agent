@@ -174,3 +174,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 新增 `src/mechanical/checkers/academic-manuscript.ts`：`C-ACAD-NUM`（同指标跨段冲突 / 引擎数前后不一致 / 有效样本 vs 配对数单位混用）、`C-ACAD-MARKUP`（LaTeX/Markdown 源码残留与负指数上标格式）、`C-ACAD-POWER`（McNemar 样本量标准公式复算）。
 - `C-REF-FORMAT` 补止页待补 `82-` 与期刊缺页码；C3/C5/C6/C7/C9 与三路 verifier 透镜补统计功效/单位/设计规模/代数退化/源码残留线索。
 - 回归测试 +7（`tests/academic.test.ts`）→ **1200/1200 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（eval 100%、adversarial 0.148 条/万字、latechapter 16/16、perf 93.5%）。
+
+### 2026-12-29 续：D-080 方正书版 PDF 清样鲁棒性（全面优化第一步）
+
+- 合并 GitHub PR #1 `59f779d`（`src/util/cfb.ts` + `src/doc/doc.ts`：零依赖 Word 97-2003 `.doc` 解析，书稿上传放开任意扩展名；合并后实测 tsc 0 / 1204 PASS / ci-assert 15/15 / gate 10 步全 PASS）。
+- 新增 `normalizePdfLayoutText()` 保守归一（全角数字/字母、`／．－`、私用区小数点、`———`），不做全量 NFKC、逐行仅对含版面伪影的行应用；`blocksFromPdfText` 加书眉重复 heading 去重与整行控制符/单字装饰剥离；回退「从首段正文猜书眉键」的丢字启发式并补防丢字回归。
+- 真实 170 页方正清样实测：**7 个真章（非 87 个假章）/ 全角 0 / PUA 0 / 三连破折号 0 / 首段正文完整**；`tests/doc.test.ts` +4 → **1208/1208 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（eval 100%、adversarial 0.148 条/万字、latechapter 16/16、perf 93.5%）。
