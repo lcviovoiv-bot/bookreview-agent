@@ -178,9 +178,10 @@ function decodeBytes(bytes: Uint8Array, cmaps: CMap[]): string {
   return cp1252(bytes)
 }
 
-/** v2.0 R2-03：供坐标层复用的同一套字节 → Unicode 解码（CMap 优先 / CP1252 回退）。 */
+/** v2.0 R2-03：供坐标层复用的同一套字节 → Unicode 解码（CMap 优先 / CP1252 回退）。
+ *  D-080：坐标层与文本层共用同一份版面归一化，避免 review.json 报半角而 PDF 高亮锚点仍按全角匹配。 */
 export function decodePdfBytes(bytes: Uint8Array, cmaps: CMap[]): string {
-  return decodeBytes(bytes, cmaps)
+  return normalizePdfLayoutText(decodeBytes(bytes, cmaps))
 }
 
 // ---------------------------------------------------------------- 内容流文本抽取

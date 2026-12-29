@@ -14,7 +14,7 @@ import { parseDocx } from '../src/doc/docx.ts'
 import { parseMdText } from '../src/doc/md.ts'
 import { parseTxtText } from '../src/doc/txt.ts'
 import { parseEpub } from '../src/doc/epub.ts'
-import { parsePdf, extractTextFromContentStream, normalizePdfLayoutText } from '../src/doc/pdf.ts'
+import { parsePdf, extractTextFromContentStream, normalizePdfLayoutText, parseCMaps, decodePdfBytes } from '../src/doc/pdf.ts'
 import { txtChapterLevel } from '../src/doc/txt.ts'
 import { assessQuality, qualityGate } from '../src/doc/quality.ts'
 import { assembleChapters } from '../src/doc/assemble.ts'
@@ -1123,4 +1123,10 @@ test('D-080 书版 PDF：版面归一化不误删正文（首段完整含「报�
   assert.deepEqual(r.blocks.filter(b => b.type === 'heading').map(b => b.text), ['第一章'])
   assert.ok(r.blocks.some(b => b.text.includes('报纸工作以采访最为重要，因为构成一张报纸的最重要原料是新闻，而新闻之取得则在采访。')))
   assert.ok(!r.blocks.some(b => b.text.includes('———')))
+})
+
+test('D-080 坐标层解码与文本层共用版面归一化（全角 CMap → 半角）', () => {
+  const cmap = parseCMaps('/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 3 beginbfchar <0001> <FF12> <0002> <FF10> <0003> <FF12> endbfchar endcmap')
+  const bytes = Uint8Array.from([0, 1, 0, 2, 0, 3])
+  assert.equal(decodePdfBytes(bytes, cmap), '202')
 })
