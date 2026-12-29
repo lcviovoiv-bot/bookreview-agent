@@ -313,6 +313,10 @@ export class LlmClient {
     this.jsonReruns = typeof opts.jsonReruns === 'number' && opts.jsonReruns >= 0 ? Math.floor(opts.jsonReruns) : 2
     // rev-cli #5：doctor 探到 reasoningEffort === null → 整客户端不发 effort（否则每次都会 400 一次再降级）
     if (opts.reasoningEffort === null) this.reasoningEffortSupported = false
+    const envEffort = (process.env.BOOKREVIEW_REASONING_EFFORT ?? '').trim().toLowerCase()
+    if (!process.env.NODE_TEST_CONTEXT && (envEffort === 'null' || envEffort === 'none' || envEffort === 'off' || envEffort === '0')) {
+      this.reasoningEffortSupported = false
+    }
     const f = opts.fetchImpl ?? globalThis.fetch
     if (typeof f !== 'function') throw new BrError('LLM_NO_FETCH', 'LlmClient: 当前运行时不提供 fetch，且未注入 fetchImpl')
     this.fetchImpl = f

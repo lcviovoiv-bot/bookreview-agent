@@ -14,7 +14,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Socket } from 'node:net'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { ActionRecord, BookMap, EffectiveDocument, ReviewComment, ReviewDocument, Severity } from '../contracts.ts'
 import { canOverrideSeverity, computeVerdict, defaultConfirmSeverity } from '../fuse/index.ts'
@@ -25,7 +26,10 @@ import { applyEditToBlock, recomputeOffsets } from '../store/offsets.ts'
 import type { OffsetComment } from '../store/offsets.ts'
 import { OutLayout, runPaths } from '../store/run-dir.ts'
 import { nowIso, today } from '../util/date.ts'
+import { loadDotEnvLocal } from '../util/env.ts'
 import { BrError } from '../util/errors.ts'
+
+const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 import { sha256 } from '../util/hash.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
@@ -423,6 +427,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   }
 
   // ---- 浏览器「上传 → 审阅」入口（方案 §8A 未定义，属新增；见 DECISIONS D-049）----
+  loadDotEnvLocal(REPO_ROOT)
   const workspaceDir = opts.workspaceDir ?? join(opts.outDir, '.workspace')
   const jobs = new ReviewJobRunner()
   const envOr = (name: string, fallback: string): string => {
@@ -432,7 +437,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   const llmBaseUrl = opts.baseUrl ?? envOr('BOOKREVIEW_BASE_URL', 'http://127.0.0.1:8000/v1')
   const llmModel = opts.model ?? envOr('BOOKREVIEW_MODEL', 'dsapi')
   const llmApiKey = opts.apiKey ?? process.env.BOOKREVIEW_API_KEY
-  const packsDir = opts.packsDir ?? 'packs'
+  const packsDir = opts.packsDir ?? envOr('BOOKREVIEW_PACKS_DIR', 'packs')
 
   /** 上传落盘：返回文件元信息（不含路径之外的东西；apiKey 永不出现在响应里）。 */
   const handleUpload = (body: Record<string, unknown>, res: ServerResponse): void => {

@@ -57,7 +57,7 @@ import type { KbFinding } from '../mechanical/kb/types.ts'
 import { blockById, makeBookLocation, resolveQuote, verifyLocation } from '../structure/anchors.ts'
 import { makeCommentId } from '../util/ids.ts'
 import { shortHash } from '../util/hash.ts'
-import { clusterByAnchor } from './cluster.ts'
+import { clusterByAnchor, spansOverlap } from './cluster.ts'
 import {
   authorityItemFromKbFinding,
   bestCiteDiffHit,
@@ -174,7 +174,24 @@ function locateAnchor(bm: BookMap, blockId: string, start: number, end: number):
   }
 }
 
-/** 模型候选锚点：优先用已回定位的 blockId + 偏移（且 slice === quote），否则用 resolveQuote 在块内回定位。 */
+/** 模型候选锚点：优先用已回定位的 blockId + 偏移（且 slice === quote），否则用 resolveQuote 在块内回定位。
+ *  若候选携带局部替换 `suggestedEdit.note` 且 `note` 在锚定切片中唯一出现，则在聚类前即收缩至 `note` 子区间（全局规则 #3），
+ *  防止未收缩的整句宽候选在 `clusterByAnchor` 阶段把同句其他位置的独立问题误聚合并吞并。
+ */
+function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCandidate): AnchorSpan {
+  const se = c.suggestedEdit
+  if (!se || typeof se !== 'object' || se.kind !== 'replace') return span
+  const note = typeof se.note === 'string' ? se.note : ''
+  if (!note) return span
+  const slice = blockText.slice(span.charStart, span.charEnd)
+  if (slice === note) return span
+  const idx = slice.indexOf(note)
+  if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
+    return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
+  }
+  return span
+}
+
 function resolveCandidateAnchor(bm: BookMap, blockMap: Map<string, { text: string }>, c: ModelCandidate): AnchorSpan | null {
   if (!c || typeof c !== 'object') return null
   const blockId = c.blockId
@@ -185,11 +202,15 @@ function resolveCandidateAnchor(bm: BookMap, blockMap: Map<string, { text: strin
   const e = c.charEnd
   if (typeof s === 'number' && typeof e === 'number' && Number.isInteger(s) && Number.isInteger(e) && s >= 0 && e > s && e <= b.text.length) {
     const quote = typeof c.quote === 'string' ? c.quote : ''
-    if (quote.length === 0 || b.text.slice(s, e) === quote) return { blockId, charStart: s, charEnd: e }
+    if (quote.length === 0 || b.text.slice(s, e) === quote) {
+      return narrowAnchorToEditNote(b.text, { blockId, charStart: s, charEnd: e }, c)
+    }
   }
   if (typeof c.quote === 'string' && c.quote.length > 0) {
     const hit = resolveQuote(b.text, c.quote, undefined, undefined, typeof s === 'number' ? s : undefined)
-    if (hit && hit.end > hit.start) return { blockId, charStart: hit.start, charEnd: hit.end }
+    if (hit && hit.end > hit.start) {
+      return narrowAnchorToEditNote(b.text, { blockId, charStart: hit.start, charEnd: hit.end }, c)
+    }
   }
   return null
 }
@@ -791,20 +812,162 @@ interface ModelPlan extends CommentDraft {
   disagreementOutcome?: 'upheld' | 'downgraded' | 'unadjudicated'
 }
 
+/**
+ * 拆分被「整句宽锚点」跨词连坐桥接的簇：
+ * 当同一段落内存在 ≥2 个互不重叠的窄问题（如前半句「胡适」史实有误、后半句「“新青年丛书”」标点有误），
+ * 若另有一条整句级候选同时覆盖二者，`clusterByAnchor` 会把三者传递合并为同一簇，导致其中一个窄问题被吞并。
+ *
+ * 规则（纯确定性）：
+ *  - 若簇内任意两项均两两重叠 → 原样返回 `[cl]`（零行为变更）；
+ *  - 否则找出同时与 ≥2 个互不重叠且更窄项发生重叠的「桥接宽项（bridge）」；
+ *  - 移除桥接宽项后若剩余项可拆为 ≥2 个互不重叠子簇：
+ *      * 非长尾语义宽项（如整句句式杂糅评述）独立保留为句级簇；
+ *      * 其余桥接项（G0/K/risk/长尾）并入与其重叠字符最多的子簇；
+ *    最后按 `(charStart, charEnd)` 稳定排序返回。
+ */
+function overlapChars(a: AnchorSpan, b: AnchorSpan): number {
+  if (a.blockId !== b.blockId) return 0
+  return Math.max(0, Math.min(a.charEnd, b.charEnd) - Math.max(a.charStart, b.charStart))
+}
+
+function splitBridgedCluster(cl: AnchorCluster<Unit>): AnchorCluster<Unit>[] {
+  if (!cl.blockId || cl.items.length <= 2) return [cl]
+  let hasDisjoint = false
+  for (let i = 0; i < cl.items.length && !hasDisjoint; i++) {
+    for (let j = i + 1; j < cl.items.length; j++) {
+      if (!spansOverlap(cl.items[i]!, cl.items[j]!)) { hasDisjoint = true; break }
+    }
+  }
+  if (!hasDisjoint) return [cl]
+
+  const bridges = new Set<Unit>()
+  for (const w of cl.items) {
+    const wLen = w.charEnd - w.charStart
+    const overlapped = cl.items.filter(u => u !== w && (u.charEnd - u.charStart) < wLen && spansOverlap(w, u))
+    let bridgesTwoDisjoint = false
+    for (let i = 0; i < overlapped.length && !bridgesTwoDisjoint; i++) {
+      for (let j = i + 1; j < overlapped.length; j++) {
+        if (!spansOverlap(overlapped[i]!, overlapped[j]!)) { bridgesTwoDisjoint = true; break }
+      }
+    }
+    if (bridgesTwoDisjoint) bridges.add(w)
+  }
+  if (bridges.size === 0) return [cl]
+
+  const core = cl.items.filter(u => !bridges.has(u))
+  const subClusters = clusterByAnchor(core)
+  if (subClusters.length <= 1) return [cl]
+
+  const sentenceSemanticBridges: Unit[] = []
+  for (const w of cl.items) {
+    if (!bridges.has(w)) continue
+    if (w.kind === 'model' && w.model && !isLongtailCandidate(w.model)) {
+      sentenceSemanticBridges.push(w)
+      continue
+    }
+    let best = subClusters[0]!
+    let bestOv = -1
+    for (const sc of subClusters) {
+      const ov = Math.max(...sc.items.map(it => overlapChars(w, it)))
+      if (ov > bestOv) { bestOv = ov; best = sc }
+    }
+    best.items.push(w)
+  }
+  const out: AnchorCluster<Unit>[] = [...subClusters, ...clusterByAnchor(sentenceSemanticBridges)]
+  out.sort((a, b) => (a.charStart - b.charStart) || (a.charEnd - b.charEnd))
+  return out
+}
+
 /** 模型候选簇（同锚点）→ 裁决草稿；辩论 rejected → null（丢弃）。 */
-function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan, bm: BookMap): ModelPlan | null {
+function planModelCluster(
+  models: ModelCandidate[],
+  anchor: AnchorSpan,
+  bm: BookMap,
+  modelUnits?: readonly Unit[],
+): ModelPlan | null {
   if (models.length === 0) return null
 
-  // —— 长尾候选：B 类 confirm（同簇多条取首条为主，合并 evidence）
+  // —— 长尾候选：B 类 confirm（严守全局规则 #3：必须用被选长尾自身的精确锚点，禁止嫁接到他项锚点）
   const longtails = models.filter(c => isLongtailCandidate(c))
   if (longtails.length > 0) {
-    const base = planLongtail(longtails[0]!)
+    const ltUnits = (modelUnits ?? []).filter(u => u.model && isLongtailCandidate(u.model))
+    let chosenModel = longtails[0]!
+    let ownAnchor: AnchorSpan = { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd }
+    if (ltUnits.length > 0) {
+      const ranked = ltUnits.slice().sort((a, b) => {
+        const wa = longtailHitsWordlist(a.model!) ? 1 : 0
+        const wb = longtailHitsWordlist(b.model!) ? 1 : 0
+        if (wa !== wb) return wb - wa
+        const sa = typeof a.model!.score === 'number' ? a.model!.score : 0
+        const sb = typeof b.model!.score === 'number' ? b.model!.score : 0
+        return sb - sa
+      })
+      const pick = ranked[0]!
+      chosenModel = pick.model!
+      ownAnchor = { blockId: pick.blockId, charStart: pick.charStart, charEnd: pick.charEnd }
+    } else if (typeof chosenModel.blockId === 'string' && typeof chosenModel.charStart === 'number' && typeof chosenModel.charEnd === 'number') {
+      ownAnchor = { blockId: chosenModel.blockId, charStart: chosenModel.charStart, charEnd: chosenModel.charEnd }
+    }
+
+    const base = planLongtail(chosenModel)
+    const blk = blockById(bm, ownAnchor.blockId)
+    if (blk && base.suggestedEdit && base.suggestedEdit.kind === 'replace') {
+      const slice = blk.text.slice(ownAnchor.charStart, ownAnchor.charEnd)
+      const note = base.suggestedEdit.note
+      if (typeof note === 'string' && note.length > 0 && note !== slice) {
+        const idx = slice.indexOf(note)
+        if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
+          ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length }
+        } else {
+          base.suggestedEdit = null
+        }
+      }
+    }
+
+    // 吸收同簇多路语义审读的详细解释与同跨度多数派替换词（不丢失四路审读员的具体诊断）
+    const semantics = models.filter(c => !isLongtailCandidate(c) && c.debate !== 'rejected')
+    if (semantics.length > 0) {
+      const bodies = uniq([
+        base.bodyMarkdown,
+        ...semantics.map(c => (typeof c.bodyMarkdown === 'string' ? c.bodyMarkdown.trim() : '')).filter(s => s.length > 0),
+      ])
+      if (bodies.length > 0) base.bodyMarkdown = bodies.join('\n\n')
+      if (/^疑似.{1,8}$/.test(base.summary)) {
+        const informative = semantics
+          .map(c => oneLine(c.summary))
+          .find(s => s.length >= 5 && !/^疑似.{1,8}$/.test(s))
+        if (informative) base.summary = informative
+      }
+      if (blk) {
+        const exactText = blk.text.slice(ownAnchor.charStart, ownAnchor.charEnd)
+        const votes = new Map<string, Set<string>>()
+        for (const s of semantics) {
+          const lbl = pathLabel(s.path)
+          if (isRestatementLabel(lbl)) continue
+          if (s.quote !== exactText) continue
+          const se = validSuggestedEdit(s.suggestedEdit)
+          if (!se || se.kind !== 'replace' || !se.text.trim() || se.text === exactText) continue
+          const set = votes.get(se.text) ?? new Set<string>()
+          set.add(lbl)
+          votes.set(se.text, set)
+        }
+        let bestText = ''
+        let bestCount = 0
+        for (const [txt, set] of votes) {
+          if (set.size > bestCount) { bestCount = set.size; bestText = txt }
+        }
+        if (bestCount >= 2 && bestText) {
+          base.suggestedEdit = { kind: 'replace', text: bestText, note: exactText }
+        }
+      }
+    }
+
     const ev: Evidence[] = []
     for (const c of models) ev.push(...candidateEvidence(c))
     const related = models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : []))
     return {
       ...base,
-      anchor: { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd },
+      anchor: ownAnchor,
       evidence: uniqByEvidence(ev),
       relatedCommentIds: uniq(related),
       kind: 'longtail',
@@ -840,10 +1003,21 @@ function planModelCluster(models: ModelCandidate[], anchor: AnchorSpan, bm: Book
   // 判级只认独立路的声称严重度（merge 的 CRITICAL 不能单独把 MAJOR 抬成 CRITICAL）
   const claimedSevere = judged.some(c => c.suggestedSeverity === 'BLOCKER' || c.suggestedSeverity === 'CRITICAL')
 
+  const quoteSupport = new Map<string, number>()
+  for (const c of judged) {
+    const q = typeof c.quote === 'string' ? c.quote : ''
+    quoteSupport.set(q, (quoteSupport.get(q) ?? 0) + 1)
+  }
   const sorted = judged.slice().sort((a, b) => {
     const sa = severityRank(isSeverityValue(a.suggestedSeverity) ? a.suggestedSeverity : 'MAJOR')
     const sb = severityRank(isSeverityValue(b.suggestedSeverity) ? b.suggestedSeverity : 'MAJOR')
     if (sa !== sb) return sa - sb
+    const qa = typeof a.quote === 'string' ? a.quote : ''
+    const qb = typeof b.quote === 'string' ? b.quote : ''
+    const fa = quoteSupport.get(qa) ?? 0
+    const fb = quoteSupport.get(qb) ?? 0
+    if (fa !== fb) return fb - fa
+    if (qa.length !== qb.length && qa.length > 0 && qb.length > 0) return qa.length - qb.length
     return pathLabel(a.path) < pathLabel(b.path) ? -1 : pathLabel(a.path) > pathLabel(b.path) ? 1 : 0
   })
   const primary = sorted[0]!
@@ -1176,8 +1350,8 @@ export function arbitrate(input: FuseInput): FuseOutput {
   // ---- 5) 聚类（blockId + 区间重叠 或 exact 相同 → 同簇；空锚点 risk 各自成簇）
   const clusterable = units.filter(u => u.blockId.length > 0)
   const floating = units.filter(u => u.blockId.length === 0)
-  // P0-4：严格按区间重叠聚类（不按同字面合并同块内不重叠的 2..N 处命中，避免配对引号/多处错字漏改）
-  const clusters: AnchorCluster<Unit>[] = clusterByAnchor(clusterable)
+  // P0-4：严格按区间重叠聚类，并对被整句宽候选跨词桥接的互不重叠窄锚点做确定性解耦
+  const clusters: AnchorCluster<Unit>[] = clusterByAnchor(clusterable).flatMap(splitBridgedCluster)
   for (const u of floating) clusters.push({ blockId: '', charStart: 0, charEnd: 0, items: [u] })
 
   // ---- 6) 逐簇裁决
@@ -1185,7 +1359,8 @@ export function arbitrate(input: FuseInput): FuseOutput {
     const items = cl.items
     const ks = items.filter(u => u.kind === 'k' && u.k)
     const g0s = items.filter(u => u.kind === 'g0' && u.g0)
-    const models = items.filter(u => u.kind === 'model' && u.model).map(u => u.model!)
+    const modelUnits = items.filter(u => u.kind === 'model' && u.model)
+    const models = modelUnits.map(u => u.model!)
     const risks = items.filter(u => u.kind === 'krisk' || u.kind === 'mrisk' || u.kind === 'cite')
     const clAnchor: AnchorSpan = { blockId: cl.blockId, charStart: cl.charStart, charEnd: cl.charEnd }
     // 空锚点簇（无锚点 risk）→ 传 null 给 risk 草稿（走合法空 location）
@@ -1226,7 +1401,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
       const plan = mergeG0Plans(g0s.map(u => planG0(u.g0!)))
       let bothModelPlan: ModelPlan | null = null
       if (models.length > 0) {
-        const md = planModelCluster(models, clAnchor, bm)
+        const md = planModelCluster(models, clAnchor, bm, modelUnits)
         if (md) {
           // P0-6：窄标点/字词规则（auto）不吞并更高级别的语义 BLOCKER/CRITICAL 候选，保留两者各自出卡
           const isHighSemantic = (md.severity === 'BLOCKER' || md.severity === 'CRITICAL') && plan.actionPolicy === 'auto'
@@ -1267,7 +1442,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
 
     // 6.3 模型候选（长尾 / 语义 / 风格）
     if (models.length > 0) {
-      const md = planModelCluster(models, clAnchor, bm)
+      const md = planModelCluster(models, clAnchor, bm, modelUnits)
       if (md) {
         const b = buildComment(md, bm, ctx.taken)
         if (!b) {

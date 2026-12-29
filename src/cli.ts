@@ -30,7 +30,10 @@ import { fileURLToPath } from 'node:url'
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
 import { BrError, errMsg } from './util/errors.ts'
+import { loadDotEnvLocal } from './util/env.ts'
 import { logger, setLogLevel } from './util/logger.ts'
+
+loadDotEnvLocal(REPO_ROOT)
 
 // ---------------------------------------------------------------- 参数解析
 
@@ -107,7 +110,7 @@ function commonOpts(a: Args) {
     arm: str(a.flags.arm) as 'A' | 'A+' | 'B' | undefined,
     precision: str(a.flags.precision) as 'accurate' | 'recall' | undefined,
     resume: bool(a.flags.resume),
-    packsDir: str(a.flags.packs) ?? 'packs',
+    packsDir: str(a.flags.packs) ?? envOr('BOOKREVIEW_PACKS_DIR', 'packs'),
     bookId: str(a.flags['book-id']),
   }
 }

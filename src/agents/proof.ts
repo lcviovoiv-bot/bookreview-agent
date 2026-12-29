@@ -32,6 +32,7 @@ import { PROFILE } from '../config/constants.ts'
 import type { LlmClient } from '../llm/index.ts'
 import { isAuthError, prefixFirstMessages } from '../llm/index.ts'
 import type { ClaimSuspect } from '../structure/claims.ts'
+import { blockById } from '../structure/anchors.ts'
 import { errMsg } from '../util/errors.ts'
 import type { WindowContextInput } from './context.ts'
 import { renderPromptSegments } from './prompts.ts'
@@ -79,8 +80,47 @@ function proofTypeOf(raw: Record<string, unknown>): string {
 }
 
 /**
- * 单窗 PROOF_BOOK。
+ * 文本替换锚点对齐（全局规则 #3）：
+ * PROOF_BOOK 模型常把整句放入 `quote` 用于定位，而 `wrong` / `right` 只填局部待改词段。
+ * 若直接保留整句 `charStart..charEnd` 并挂上局部 `right`，一方面采纳修改会把整句误删为局部词，
+ * 另一方面过宽的整句区间会在 S7 聚类时把同句其他独立问题（如另一处史实错误）连坐吞并。
+ *
+ * 对齐规则：
+ *  1. `wrong` 非空且是已定位 `cand.quote` 的字面子串 → 将 `quote` 与 `charStart/charEnd` 精确收缩到 `wrong` 区间，
+ *     并同源校验 `block.text.slice(newStart, newEnd) === wrong`；若 `right` 非空且 `right !== wrong`，保留替换建议，否则删除替换建议。
+ *  2. `wrong` 非空但**不在** `cand.quote` 中（锚点与待改词脱节）→ 安全丢弃 `suggestedEdit`（仅保留文本提示，绝不越界替换）。
+ *  3. `wrong` 为空或 `right === wrong` → 不生成 `suggestedEdit`。
  */
+export function alignProofCandidate(bm: BookMap, cand: ModelCandidate, wrong: string, right: string): ModelCandidate {
+  const dropEdit = (c: ModelCandidate): ModelCandidate => {
+    const next = { ...c }
+    delete next.suggestedEdit
+    return next
+  }
+  if (!wrong || !right || wrong === right) return dropEdit(cand)
+  if (typeof cand.blockId !== 'string' || typeof cand.charStart !== 'number' || typeof cand.charEnd !== 'number') {
+    return dropEdit(cand)
+  }
+  const blk = blockById(bm, cand.blockId)
+  if (!blk) return dropEdit(cand)
+  const anchoredSlice = blk.text.slice(cand.charStart, cand.charEnd)
+  if (anchoredSlice === wrong) {
+    return { ...cand, suggestedEdit: { kind: 'replace', text: right, note: wrong } }
+  }
+  const subIdx = anchoredSlice.indexOf(wrong)
+  if (subIdx < 0) return dropEdit(cand)
+  // 若同一 quote 内该 wrong 出现多次且无法唯一消歧，不自动替换，防止误改错位置
+  if (anchoredSlice.indexOf(wrong, subIdx + 1) >= 0) return dropEdit(cand)
+  const newStart = cand.charStart + subIdx
+  const newEnd = newStart + wrong.length
+  if (blk.text.slice(newStart, newEnd) !== wrong) return dropEdit(cand)
+  // 保留 ModelCandidate.quote 原样（满足 runProof 候选契约），由 S7 arbitrate 的 narrowAnchorToEditNote
+  // 在聚类与成稿前将最终 location.book 精确收缩至 note（wrong）子区间。
+  return {
+    ...cand,
+    suggestedEdit: { kind: 'replace', text: right, note: wrong },
+  }
+}
 export async function runProof(
   llm: LlmClient,
   bm: BookMap,
@@ -169,7 +209,7 @@ export async function runProof(
       // PROOF 是单路候选：confidence 恒 single_pass（数值分在 score）
       forceConfidence: 'single_pass',
     })
-    if (r.candidate) candidates.push(r.candidate)
+    if (r.candidate) candidates.push(alignProofCandidate(bm, r.candidate, wrong, right))
     else if (r.unanchored) unanchored.push(r.unanchored)
     if (r.warning) warnings.push(r.warning)
   }

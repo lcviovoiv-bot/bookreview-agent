@@ -291,7 +291,7 @@ export interface ReviewFromBmOptions extends Omit<RunReviewOptions, 'docPath'> {
   quality?: QualityReport | null
 }
 
-// ---------------------------------------------------------------- 小工具
+const S6_VERBATIM_CHAR_THRESHOLD = 32_000
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : ''
@@ -1079,8 +1079,12 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
           const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
           if (hit.hit) return { ch, res: hit.value as ChannelRunResult, hit: true }
           try {
+            const totalBookChars = (bm.blocks ?? []).reduce((acc, b) => acc + (typeof b?.text === 'string' ? b.text.length : 0), 0)
+            const effMaxBookChars = o.maxBookChars !== undefined
+              ? o.maxBookChars
+              : (totalBookChars > 0 && totalBookChars <= S6_VERBATIM_CHAR_THRESHOLD ? S6_VERBATIM_CHAR_THRESHOLD : undefined)
             const res = await runChannelDetailed(ch, llm, bm, channelCtx, {
-              maxBookChars: o.maxBookChars,
+              maxBookChars: effMaxBookChars,
               ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
             })
             cp.save(key, res)
