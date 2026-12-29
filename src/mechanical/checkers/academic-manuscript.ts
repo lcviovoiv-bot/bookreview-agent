@@ -184,15 +184,13 @@ export function checkEffectiveSampleUnit(bm: BookMap): MechFinding[] {
 
 const RAW_LATEX_RE = /\\\\[a-zA-Z]+\{|\$\\text\{|\$\\frac\{|\$\\sum_|\$\\mathbf\{/
 const RAW_MD_CODE_RE = /``[^`\n]{10,}``/
-/** 负指数写法中底数 10 后面的负号未进上标（10⁻¹4 / 10^-14 / 10⁻5） */
-const BAD_SUPERSCRIPT_RE = /10⁻¹4|10⁻5|10\^\{-?\d+\}/
+/** D-082：负指数上标破损已由 C-FORMAT-SCI 给出唯一正确替换（A 类 auto），此处不再重复报 suspected。 */
 
 export function checkMarkupResiduals(bm: BookMap): MechFinding[] {
   const out: MechFinding[] = []
   const patterns: Array<{ re: RegExp; msg: string }> = [
     { re: RAW_LATEX_RE, msg: '正文含未编译的 LaTeX 源码串，须排版为正式数学公式' },
     { re: RAW_MD_CODE_RE, msg: '正文含未清理的 Markdown 行内代码残留，须核对定稿排版' },
-    { re: BAD_SUPERSCRIPT_RE, msg: '科学计数法负指数上标格式不一致，须统一上标排版' },
   ]
   for (const b of scannableBlocks(bm)) {
     for (const p of patterns) {

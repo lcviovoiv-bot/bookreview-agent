@@ -241,17 +241,16 @@ test('D-079 有效样本与所需配对数单位混用', () => {
   assert.match(fs[0]?.message ?? '', /个体观测量纲/)
 })
 
-test('D-079 排版/源码残留：LaTeX 源码、Markdown 行内代码、负指数上标', () => {
+test('D-079 排版/源码残留：LaTeX 源码、Markdown 行内代码（负指数归 D-082 C-FORMAT-SCI）', () => {
   const bm = bmOf([
     '$\\text{Presence}_i=\\frac{1}{K}\\sum_{k}\\mathbf{1}[c_{ik}\\ge 1]$',
     '`` 用户提问 →〔发现：答案层完成〕→〔归属：是否署名〕 ``',
-    'p=7.36×10⁻¹4；p=1.1×10⁻5',
   ])
   const fs = checkMarkupResiduals(bm)
   assertAnchors(bm, fs)
   assert.ok(fs.some((f) => /LaTeX/.test(f.message)))
   assert.ok(fs.some((f) => /Markdown/.test(f.message)))
-  assert.ok(fs.some((f) => /上标/.test(f.message)))
+  assert.equal(checkMarkupResiduals(bmOf(['p=7.36×10⁻¹4；p=1.1×10⁻5'])).length, 0, 'D-082：负指数破损不重复报 suspected')
 })
 
 test('D-079 McNemar 样本量复算：ψ=1.6、π_D=0.35 约需 419 对，不是 107 对', () => {
