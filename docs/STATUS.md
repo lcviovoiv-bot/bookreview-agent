@@ -263,3 +263,8 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - `.env.local` 调整为 DSH Buddy Switch 统一网关 `http://127.0.0.1:57892/v1`（`wb-cn/auto`，密钥同 `BUDDY_SWITCH_API_KEY`，仍是本地回环，不经限速代理）；审读运行时 `reasoningEffort: null` 避免推理 token 挤占 `max_tokens` 造成 JSON 截断。
 - 以 `编辑培训资料_原稿vs修改稿/原稿汇编/01_出版资格考试_编辑加工题/01_2022中级_基础知识_编辑加工题_原稿.txt` 跑通全流程，结果存于同目录 `审校结果_01/`（56 文件）：`report.md/html`、`review.json`、`review.effective.json`、`audit.json`、`bookmap.json`、四件套导出等；22 calls / 0 retries / 0 reruns / auditOk true / 28 条批注 / 判定「可进入编校」；禁语检查 clean，原稿未改动。
 - 单篇约 13 分钟（上游单次响应约 35s；提高并发 6→16 后耗时不变），后续批量审校需按此速率排期。
+
+### 2026-12-29 续：D-097 部署 D-096 并跑通第二篇真题
+
+- 部署最新版本：`origin/main` `fdd1d58`（D-096），零配置 `.env.local` 自动加载 DSH 本地网关 `http://127.0.0.1:57892/v1`、`wb-cn/auto`、`BOOKREVIEW_REASONING_EFFORT=none`；`node src/cli.ts doctor` probeOk true。
+- 第 02 篇《2022年中级·理论与实务·编辑加工题（天气里的民族智慧）》跑通全流程，结果存于 `原稿汇编/01_出版资格考试_编辑加工题/审校结果_02/`（57 文件）：22 calls / 0 retries / 0 reruns / 14 ran / 54 条批注 / 判定「可进入编校」/ 编校差错率 8.6455‱ / `audit-review` 21/21 PASS / 禁语 clean / 原稿未改动；单篇约 15 分钟。
