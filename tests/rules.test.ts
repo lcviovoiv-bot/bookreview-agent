@@ -256,11 +256,11 @@ test('R-PUNCT-WIDTH 反例：小数点 3.14 / 千分位 1,000 / 时间 12:30 / �
 // ------------------------------------------------------------ R-SPACE-CJK-LATIN
 
 test('R-SPACE-CJK-LATIN 正例（默认 on）：中文与英文/数字之间加空格', () => {
-  const { hits, after } = assertConverges('R-SPACE-CJK-LATIN', '中文English混排123数字')
+  const { hits, after } = assertConverges('R-SPACE-CJK-LATIN', '中文English混排12数字')
   assert.ok(hits.length >= 2)
-  assert.equal(after, '中文 English 混排 123 数字')
+  assert.equal(after, '中文 English 混排 12 数字')
   // 已加空格的 0 命中
-  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '中文 English 混排 123 数字'), [])
+  assert.deepEqual(scan('R-SPACE-CJK-LATIN', '中文 English 混排 12 数字'), [])
   assert.deepEqual(scan('R-SPACE-CJK-LATIN', '这是中文'), [])
   assert.deepEqual(scan('R-SPACE-CJK-LATIN', '访问 http://a.b 不报'), [])
   // 编号 / 日期习惯写法不拆空格

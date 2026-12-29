@@ -47,7 +47,7 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     // 相邻边界（如「中A中」）合并为一个 hit，保证一遍应用后幂等。
     // 编号 / 日期习惯写法不拆：第3章、图1-1、2026年、12月、〔注1〕
     // 注意：前缀字（第/图/表/注…）只在「数字在右」方向豁免；后缀字只在「数字在左」方向豁免。
-    const CJK_PREFIX = '第图表格式卷期页章节条款项版次注式'
+    const CJK_PREFIX = '共第图表格式卷期页章节条款项版次注式'
     // 字母编号标签（B2）：第A章、表A.1、图A-1、附录A、式C、注D、卷E、第X节
     const LABEL_PREFIX = CJK_PREFIX + '附录录'
     /**
@@ -80,12 +80,33 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
       if (isAsciiAlnum(a) && CJK_MEASURE.includes(b)) continue
       // 汉字（日期单位）在左、数字在右：年12 / 月18
       if (isCjk(a) && isDigit(b) && CJK_SUFFIX.includes(a)) continue
-      // 数字 + 量词整体不拆：共12章 / 共12个 / 10条 的「共1」「2个」也跳过
-      if (isCjk(a) && isDigit(b)) {
-        let k = i
-        while (k < text.length && isDigit(text[k])) k++
-        const after = text[k]
-        if (after !== undefined && isCjk(after) && CJK_MEASURE.includes(after)) continue
+      // D-088：连续多位数（长度≥2）与紧邻汉字/量词/编号的边界不拆：真实 111 页 .doc
+      // 493 条 / 170 页方正 PDF 525 条 R-SPACE-CJK-LATIN 命中几乎全为「至20世纪」「不到10分钟」
+      // 「826门」这类逐位碎片误报；多位数夹在两独立汉字之间（「混排12数字」）仍按原口径加空格，
+      // 单数字、中文-英文混排口径不放宽。
+      if (isDigit(b) || isDigit(a)) {
+        let ls = i
+        while (ls > 0 && isDigit(text[ls - 1])) ls--
+        let re = i
+        while (re < text.length && isDigit(text[re])) re++
+        const numStart = ls
+        const numEnd = re
+        const multi = numEnd - numStart >= 2
+        // 数字串紧邻量词（含单数字「3种」「1名」）：量词侧不拆，与既有 CJK_MEASURE 口径同源
+        if (re > ls && re < text.length && (CJK_MEASURE + '世纪年代时代周年级舱舰余').includes(text[re])) continue
+        if (multi) {
+          const leftUnit = numStart > 0 && CJK_MEASURE.includes(text[numStart - 1])
+          const rightUnit = numEnd < text.length && CJK_MEASURE.includes(text[numEnd])
+          // 多位数紧邻量词/编号字（10分钟 / 826门 / 2026年）→ 整段数字串的碎片边界全豁免
+          if (leftUnit || rightUnit) continue
+          // 多位数左端为常见「到/至/约/超/近/逾」等介词+数字（「不到10分钟」「至20世纪」）→ 同样豁免
+          if (numStart > 0 && '到至约超近逾达自从小以上下余启动增加减少超过不足共'.includes(text[numStart - 1])) continue
+          // 多位数右端为「世纪/年代/时代/周年/多人/岁」等时段/数量后缀 → 同样豁免
+          if (numEnd < text.length && (CJK_MEASURE + '世纪年代时代周年').includes(text[numEnd])) continue
+          // 多位数夹在两独立汉字短语之间：仅保留数字串两端边界（「混排123数字」→「混排 123 数字」）
+          const insideNum = isDigit(a) && isDigit(b)
+          if (insideNum) continue
+        }
       }
       if (rangeTouchesSpans(spans, i - 1, i + 1)) continue
       boundaries.push(i)
