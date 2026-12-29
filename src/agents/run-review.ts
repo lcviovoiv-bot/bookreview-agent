@@ -1422,6 +1422,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     reviewedWindows: windows.length - unfinishedWindows.length,
     totalWindows: windows.length,
     authAborted,
+    hitCap,
+    hardCap,
     chapterCards: cards ? cards.chapterCards : null,
     bookCard: cards ? cards.bookCard : null,
     asOf: doc.asOf,

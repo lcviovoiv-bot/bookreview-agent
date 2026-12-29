@@ -869,8 +869,12 @@ function section12(c: Ctx): string {
       out.push('> **凭证失效中止**：LLM 端点返回 401 / 403（凭证无效或已过期），本次在上述「未完成」项之前停止新增调用。' +
         '这些窗口 / 通道**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。' +
         '已完成的阶段产物已落盘——**修复凭证后用 `--resume` 续跑**即可补齐（被中断的窗口不会落检查点）。')
-    } else if (unfinishedWins.length > 0 || unfinished.length > 0) {
-      out.push('> 调用账触顶或通道失败：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。')
+    } else if (ctx.hitCap === true || unfinishedWins.length > 0 || unfinished.length > 0) {
+      const cap = typeof ctx.hardCap === 'number' ? `（硬上限 ${ctx.hardCap} 次）` : ''
+      out.push(`> **调用账触顶${cap}或通道失败**：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。` +
+        (unfinishedMerges.length > 0 || unfinishedWins.length > 0 || unfinished.length > 0
+          ? '这不是书稿质量结论，而是预算/通道降级；请减少章节窗口或提高调用预算后重跑，切勿按「无问题」处理。'
+          : ''))
     }
   }
   if (rejected !== dismissed) out.push(`> 其中按编辑状态统计被判「不修改」的条目：${dismissed} 条。`)

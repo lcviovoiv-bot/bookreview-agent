@@ -182,3 +182,7 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 真实 170 页方正清样实测：**7 个真章（非 87 个假章）/ 全角 0 / PUA 0 / 三连破折号 0 / 首段正文完整**；`tests/doc.test.ts` +4 → **1208/1208 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**（eval 100%、adversarial 0.148 条/万字、latechapter 16/16、perf 93.5%）。
 
 - D-080 补：`decodePdfBytes()` 与文本层共用 `normalizePdfLayoutText()`，让 PDF 坐标高亮与审读文本同口径；回归 **1209/1209 PASS**，gate 10 步全 PASS。
+
+### 2026-12-29 续：D-081 调用账触顶降级披露
+
+- `ReportContext` 增 `hitCap`/`hardCap`；§12.3 触顶分支显示具体硬上限并明确「预算/通道降级，不是书稿质量结论，请减少章节窗口或提高预算后重跑」。

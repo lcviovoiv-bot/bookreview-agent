@@ -84,6 +84,10 @@ export interface ReportContext {
   totalWindows?: number
   /** true = 因 LLM 端点凭证失效（401 / 403）提前中止；§12.3 须写明原因与续跑办法 */
   authAborted?: boolean
+  /** true = 调用账触达硬上限（CALL_BUDGET.hardCap）；§12.3 须写明原因与降额/重跑建议 */
+  hitCap?: boolean
+  /** 本次调用账硬上限（供 §12.3 披露具体阈值） */
+  hardCap?: number
   /** 章卡（章节结构摘要 / 章标题） */
   chapterCards?: Record<string, ChapterCard> | null
   /** 书卡（总体评估可选的摘要 / 主旨） */
