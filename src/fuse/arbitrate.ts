@@ -873,9 +873,120 @@ function splitBridgedCluster(cl: AnchorCluster<Unit>): AnchorCluster<Unit>[] {
     }
     best.items.push(w)
   }
-  const out: AnchorCluster<Unit>[] = [...subClusters, ...clusterByAnchor(sentenceSemanticBridges)]
+  // D-098：语义宽桥接簇按「与已有子簇的最大重叠」归属回最相关工作子簇；
+  // 仅当完全无重叠时才独立保留，避免同锚点 verifier#1 / debate / C2 分裂重复出卡。
+  const bridgeClusters = clusterByAnchor(sentenceSemanticBridges)
+  const attached: AnchorCluster<Unit>[] = []
+  for (const bc of bridgeClusters) {
+    let best = subClusters[0]!
+    let bestOv = -1
+    for (const sc of subClusters) {
+      const ov = Math.max(...bc.items.map(it => Math.max(...sc.items.map(sit => overlapChars(it, sit)))))
+      if (ov > bestOv) { bestOv = ov; best = sc }
+    }
+    if (bestOv > 0) best.items.push(...bc.items)
+    else attached.push(bc)
+  }
+  const out: AnchorCluster<Unit>[] = [...subClusters, ...attached]
   out.sort((a, b) => (a.charStart - b.charStart) || (a.charEnd - b.charEnd))
   return out
+}
+
+/** D-098：判定同锚点两条已裁决评论是否属近重复（同议题、不误并不同问题）。 */
+/** D-098：判定同锚点两条已裁决评论是否属近重复（同议题、不误并不同问题）。 */
+function isPunctuationLongtail(c: ModelCandidate): boolean {
+  return (c.candidateType ?? '') === 'punct_ctx' || (c.category ?? '') === 'punctuation'
+}
+
+function isNearDuplicateComment(a: ReviewComment, b: ReviewComment): boolean {
+  // 确定性机械/规则的独立单点命中不参与近重复合并（如公式逐符号 C-FORMAT 纠偏）
+  if ((a.origin === 'rule' || a.origin === 'mechanical') && (b.origin === 'rule' || b.origin === 'mechanical')) return false
+  const la = a.location.book
+  const lb = b.location.book
+  if (!la || !lb || la.blockId !== lb.blockId) return false
+  if (a.origin !== b.origin || a.lane !== b.lane || a.triage !== b.triage || a.severity !== b.severity) return false
+  if (a.actionPolicy !== b.actionPolicy) return false
+  // 同一议题的近似严重度（如 MAJOR 与 SUGGESTION 篇名标点）也算重复；只放行跨类正式/待核不同动作
+  const similarSeverity = Math.abs(severityRank(a.severity) - severityRank(b.severity)) <= 1
+  // 同一议题的近似严重度（同簇内 advice，如 MAJOR 与 SUGGESTION 篇名标点）也算重复
+  if (!similarSeverity && a.actionPolicy === 'advice' && a.category === b.category) return false
+  const qa = la.quoteSelector?.exact ?? ''
+  const qb = lb.quoteSelector?.exact ?? ''
+  if (qa === qb && qa.length > 0) return true
+  const s = Math.max(la.charStart, lb.charStart)
+  const e = Math.min(la.charEnd, lb.charEnd)
+  const ov = Math.max(0, e - s)
+  if (ov < 2) return false
+  const minLen = Math.min(Math.max(1, la.charEnd - la.charStart), Math.max(1, lb.charEnd - lb.charStart))
+  if (ov / minLen < 0.8 || !(qa.length > 0 && qb.length > 0 && (qa.includes(qb) || qb.includes(qa)))) return false
+  // 不同维度（如 logic vs coherence）即使锚点相同也是独立议题，不得误并
+  if (a.category !== b.category) {
+    const bodyOverlap = uniq([a.bodyMarkdown.trim(), b.bodyMarkdown.trim()].filter(s => s.length > 0)).length === 1
+    if (!bodyOverlap) return false
+  }
+  return true
+}
+
+/** D-098：合并同锚点近重复评论，聚合来源/证据/说明，不丢失四路诊断留痕。 */
+function mergeNearDuplicateComments(built: BuiltComment[]): BuiltComment[] {
+  const out: BuiltComment[] = []
+  for (const cur of built) {
+    if (cur.unanchoredRisk) { out.push(cur); continue }
+    const dupIdx = out.findIndex(prev => !prev.unanchoredRisk && (
+      isNearDuplicateComment(prev.comment, cur.comment) || isAdviceRestatement(prev.comment, cur.comment)
+    ))
+    if (dupIdx < 0) { out.push(cur); continue }
+    const prev = out[dupIdx]!
+    const p = prev.comment
+    const c = cur.comment
+    const pBody = p.bodyMarkdown.trim()
+    const cBody = c.bodyMarkdown.trim()
+    const bodyParts = uniq([pBody, cBody].filter(s => s.length > 0))
+    // 保留更具体的诊断摘要（信息量更高者）
+    const summary = c.summary.length > p.summary.length ? c.summary : p.summary
+    const channels = uniq([p.source?.channel, c.source?.channel].filter((v): v is string => typeof v === 'string' && v.length > 0))
+    const channel = channels.length === 0 ? undefined : channels.length === 1 ? channels[0] : channels.join('+')
+    const merged: ReviewComment = {
+      ...p,
+      summary,
+      bodyMarkdown: bodyParts.join('\n\n') || p.bodyMarkdown,
+      evidence: uniqByEvidence([...p.evidence, ...c.evidence]),
+      relatedCommentIds: uniq([...(p.relatedCommentIds ?? []), ...(c.relatedCommentIds ?? [])]),
+      source: {
+        ...p.source,
+        passes: Math.max(p.source?.passes ?? 0, c.source?.passes ?? 0),
+        agreed: Math.max(p.source?.agreed ?? 0, c.source?.agreed ?? 0),
+        ...(p.source?.debate || c.source?.debate ? { debate: p.source?.debate ?? c.source?.debate } : {}),
+        ...(channel ? { channel } : {}),
+      },
+      authorNote: buildAuthorNote({
+        severity: mergedSeverity(p.severity, c.severity),
+        summary,
+        suggestedEdit: p.suggestedEdit,
+        advice: p.advice,
+        authorNote: null,
+      }) ?? p.authorNote,
+    }
+    out[dupIdx] = { comment: merged, unanchoredRisk: false }
+  }
+  return out
+}
+
+function mergedSeverity(a: Severity, b: Severity): Severity {
+  return severityRank(a) >= severityRank(b) ? a : b
+}
+
+/** D-098：同锚点 advice 路径的轻微摘要变体（如「篇名/题名标点体例不当」）不单独出卡。 */
+function isAdviceRestatement(a: ReviewComment, b: ReviewComment): boolean {
+  if (a.origin !== 'model' || b.origin !== 'model') return false
+  if (a.actionPolicy !== 'advice' || b.actionPolicy !== 'advice') return false
+  const la = a.location.book
+  const lb = b.location.book
+  if (la.blockId !== lb.blockId || la.charStart !== lb.charStart || la.charEnd !== lb.charEnd) return false
+  if (a.category !== b.category) return false
+  const sa = a.summary.replace(/篇名|题名|标点|体例|不当/g, '')
+  const sb = b.summary.replace(/篇名|题名|标点|体例|不当/g, '')
+  return sa.length > 0 && sa === sb
 }
 
 /** 模型候选簇（同锚点）→ 裁决草稿；辩论 rejected → null（丢弃）。 */
@@ -1222,11 +1333,16 @@ function buildRiskDrafts(
   _anchor: AnchorSpan | null,
   blockMap: Map<string, { text: string }>,
   citeAuthorities: readonly AuthorityItem[],
+  suppressAnchor?: AnchorSpan,
 ): CommentDraft[] {
   const drafts: CommentDraft[] = []
   // 每条 risk 用自身精确 anchor（第一章 252 字案例：合同法 risk 不再借用簇首「国家数据局」坐标）。
   // 无锚点 kbRisk（blockId=''）也独立出条，保持 §7.2 行 12 契约。
   for (const u of risks) {
+    // D-098：同锚点已有规则/主评论时，抑制同源 mrisk 及窄标点长尾 confirm 重复出卡
+    if (suppressAnchor && u.blockId === suppressAnchor.blockId &&
+        u.charStart >= suppressAnchor.charStart && u.charEnd <= suppressAnchor.charEnd &&
+        (u.kind === 'mrisk' || (u.kind === 'model' && u.model && isLongtailCandidate(u.model) && isPunctuationLongtail(u.model)))) continue
     const ownAnchor: AnchorSpan | null = u.blockId.length > 0
       ? { blockId: u.blockId, charStart: u.charStart, charEnd: u.charEnd }
       : null
@@ -1397,6 +1513,13 @@ export function arbitrate(input: FuseInput): FuseOutput {
     }
 
     // 6.2 G0 机械 / 规则直判（可与模型合并 origin both）
+    const buildSuppressedRisks = (b: BuiltComment | null) => {
+      const sup = b ? { blockId: b.comment.location.book.blockId, charStart: b.comment.location.book.charStart, charEnd: b.comment.location.book.charEnd } : undefined
+      for (const d of buildRiskDrafts(risks, clRiskAnchor, blockMap, citeAuthorityPool, sup)) {
+        const rb = buildComment(d, bm, ctx.taken)
+        if (rb) built.push(rb)
+      }
+    }
     if (g0s.length > 0) {
       const plan = mergeG0Plans(g0s.map(u => planG0(u.g0!)))
       let bothModelPlan: ModelPlan | null = null
@@ -1433,18 +1556,16 @@ export function arbitrate(input: FuseInput): FuseOutput {
         built.push(b)
         if (bothModelPlan) pushDisagreement(bothModelPlan, cl, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
       }
-      for (const d of buildRiskDrafts(risks, clRiskAnchor, blockMap, citeAuthorityPool)) {
-        const rb = buildComment(d, bm, ctx.taken)
-        if (rb) built.push(rb)
-      }
+      buildSuppressedRisks(b)
       continue
     }
 
     // 6.3 模型候选（长尾 / 语义 / 风格）
     if (models.length > 0) {
       const md = planModelCluster(models, clAnchor, bm, modelUnits)
+      let b: BuiltComment | null = null
       if (md) {
-        const b = buildComment(md, bm, ctx.taken)
+        b = buildComment(md, bm, ctx.taken)
         if (!b) {
           for (const c of models) unanchored.push(c)
         } else {
@@ -1452,10 +1573,7 @@ export function arbitrate(input: FuseInput): FuseOutput {
           built.push(b)
         }
       }
-      for (const d of buildRiskDrafts(risks, clRiskAnchor, blockMap, citeAuthorityPool)) {
-        const rb = buildComment(d, bm, ctx.taken)
-        if (rb) built.push(rb)
-      }
+      buildSuppressedRisks(b)
       continue
     }
 
@@ -1468,17 +1586,19 @@ export function arbitrate(input: FuseInput): FuseOutput {
     }
   }
 
-  // ---- 7) relatedCommentIds 过滤（只保留真实存在的 commentId，去重、保序）
-  const allIds = new Set(built.map(b => b.comment.commentId))
-  for (const b of built) {
+  // ---- 7) D-098：同锚点近重复合并（保留证据/来源/说明，避免桥接拆分导致同源重复出卡）
+  const deduped = mergeNearDuplicateComments(built)
+  // ---- 8) relatedCommentIds 过滤（只保留真实存在的 commentId，去重、保序）
+  const allIds = new Set(deduped.map(b => b.comment.commentId))
+  for (const b of deduped) {
     b.comment.relatedCommentIds = uniq(
       (b.comment.relatedCommentIds ?? []).filter(id => typeof id === 'string' && allIds.has(id) && id !== b.comment.commentId),
     )
   }
 
-  // ---- 8) 排序（确定性：块序 → 块内起止 → origin → commentId）；无锚点 risk 排最后
+  // ---- 9) 排序（确定性：块序 → 块内起止 → origin → commentId）；无锚点 risk 排最后
   const maxIdx = blocks.length + 1
-  built.sort((x, y) => {
+  deduped.sort((x, y) => {
     const ix = blockIndex.get(x.comment.location.book.blockId) ?? maxIdx
     const iy = blockIndex.get(y.comment.location.book.blockId) ?? maxIdx
     if (ix !== iy) return ix - iy
@@ -1490,9 +1610,9 @@ export function arbitrate(input: FuseInput): FuseOutput {
     if (ro !== 0) return ro
     return x.comment.commentId < y.comment.commentId ? -1 : x.comment.commentId > y.comment.commentId ? 1 : 0
   })
-  const comments = built.map(b => b.comment)
+  const comments = deduped.map(b => b.comment)
 
-  // ---- 9) 文档（review.json 快照）
+  // ---- 10) 文档（review.json 快照）
   const doc: ReviewDocument = {
     schemaVersion: SCHEMA_VERSION,
     bookId: typeof input.bookId === 'string' && input.bookId.length > 0 ? input.bookId : (bm?.bookId ?? ''),

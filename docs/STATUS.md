@@ -268,3 +268,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 
 - 部署最新版本：`origin/main` `fdd1d58`（D-096），零配置 `.env.local` 自动加载 DSH 本地网关 `http://127.0.0.1:57892/v1`、`wb-cn/auto`、`BOOKREVIEW_REASONING_EFFORT=none`；`node src/cli.ts doctor` probeOk true。
 - 第 02 篇《2022年中级·理论与实务·编辑加工题（天气里的民族智慧）》跑通全流程，结果存于 `原稿汇编/01_出版资格考试_编辑加工题/审校结果_02/`（57 文件）：22 calls / 0 retries / 0 reruns / 14 ran / 54 条批注 / 判定「可进入编校」/ 编校差错率 8.6455‱ / `audit-review` 21/21 PASS / 禁语 clean / 原稿未改动；单篇约 15 分钟。
+
+### 2026-12-29 续：D-098 真题驱动引擎升级与全量门禁
+
+- 根因：第二篇 3 组重复批注（`606..613` / `818..831` / `972..979`）源于 `splitBridgedCluster` 将语义宽桥接单独成簇，致 `verifier#1`、`debate`、`C2` 等同锚点候选分裂；`commentId` seed 含 summary，近重复摘要无法由 `taken` 去重。
+- 落地：桥接簇归属最相关工作子簇 + 出卡层确定性同锚点近重复合并 + 同源 mrisk/窄标点长尾 suppress；补段落顺序倒置、近义动词施受对象、并列范畴对称提示；增 3 条人工确认高置信词库硬错；修复并绑定 `packs-prod` 真库（4 包验签通过，清除 M-K2N 噪声）。
+- 验证：`tsc --noEmit` PASS；`node --test tests/*.test.ts` 1236/1236 PASS；`node eval/ci-assert.ts` PASS；`node eval/gate.ts` 10 步全 PASS；第二篇 DSH 本地 API 重跑（22 calls / 0 retries / 0 reruns / `audit-review` 21/21 PASS / 禁语 clean / 原稿未改动），重复锚点收敛（真实回放 0 重复、unanchored 0）；官方 16 处核分待最终闭环复跑确认。

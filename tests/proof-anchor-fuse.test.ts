@@ -227,6 +227,112 @@ test('arbitrate：同跨度 ≥2 路独立审读员一致替换词优先于单�
   assert.ok(c.summary.includes('编辑活动'), `summary 应升级为具体诊断，实际：${c.summary}`)
 })
 
+test('D-098 arbitrate：同锚点 verifier#1 / debate / C2 分裂重复出卡合并为一条，保留 source/evidence 并防止同跨度双出', () => {
+  const text = '《淮南子·天文训》《史记·太史公自序》的“论六家要旨”中也提到二十四节气等概念，提醒人们提防气象灾害，诗性传承，人们耳熟能详。'
+  const bm = singleBlockBm(text)
+  const q1 = '“论六家要旨”'
+  const q2 = '诗性传承，人们'
+  const s1 = text.indexOf(q1)
+  const s2 = text.indexOf(q2)
+  const mk = (path: string, quote: string, start: number, extra: Partial<ModelCandidate> = {}): ModelCandidate => ({
+    path,
+    blockId: 'ch01.b001',
+    quote,
+    charStart: start,
+    charEnd: start + quote.length,
+    summary: extra.summary ?? '篇名误用引号，应使用书名号。',
+    bodyMarkdown: extra.bodyMarkdown ?? '篇名应用书名号。',
+    category: extra.category ?? 'punctuation',
+    suggestedTriage: 'suspected',
+    suggestedSeverity: 'MAJOR',
+    confidence: 'single_pass',
+    evidence: extra.evidence ?? [{ claim: '依据', support: quote }],
+    ...(extra.debate ? { debate: extra.debate } : {}),
+    ...(extra.channel ? { channel: extra.channel } : {}),
+  })
+
+  const out = arbitrate({
+    bm,
+    mechanical: [],
+    kb: [],
+    kbRisk: [],
+    asOf: '2026-12-29',
+    candidates: [
+      mk('window:ch01-w01:verifier#1', q1, s1, { debate: 'upheld', evidence: [{ claim: '依据一', support: q1 }] }),
+      mk('window:ch01-w01:debate', q1, s1, { debate: 'upheld', evidence: [{ claim: '依据二', support: q1 }] }),
+      mk('window:ch01-w01:verifier#1', q2, s2, {
+        summary: '同一句内主语暗换，分句衔接不当。',
+        bodyMarkdown: '前后主语不一致。',
+        category: 'structure',
+        debate: 'upheld',
+      }),
+      mk('window:ch01-w01:debate', q2, s2, {
+        summary: '同一句内主语暗换，分句衔接不当。',
+        bodyMarkdown: '前后主语不一致。',
+        category: 'structure',
+        debate: 'upheld',
+      }),
+    ],
+  })
+  assert.equal(out.doc.comments.length, 2, '同锚点重复应合并，且两个不同问题各自保留')
+  const byQuote = new Map(out.doc.comments.map(c => [c.location.book.quoteSelector.exact, c]))
+  const c1 = byQuote.get(q1)
+  assert.ok(c1)
+  assert.equal(c1.source?.debate, 'upheld')
+  assert.equal(c1.source?.channel, 'debate')
+  assert.ok((c1.evidence?.length ?? 0) >= 2, '合并后证据不丢失')
+  const c2 = byQuote.get(q2)
+  assert.ok(c2)
+  assert.equal(c2.category, 'structure')
+  assert.equal(c2.source?.debate, 'upheld')
+})
+
+test('D-098 arbitrate：同锚点已有正式评论时抑制同源 mrisk 降级重复出卡', () => {
+  const text = '“处暑好晴天，家家摘新棉”，提醒人们在生产和生活中提防气象灾害。'
+  const bm = singleBlockBm(text)
+  const q = '处暑好晴天，家家摘新棉'
+  const s = text.indexOf(q)
+  const e = s + q.length
+  const out = arbitrate({
+    bm,
+    mechanical: [],
+    kb: [],
+    kbRisk: [],
+    asOf: '2026-12-29',
+    candidates: [
+      { path: 'window:ch01-w01:verifier#1', blockId: 'ch01.b001', quote: q, charStart: s, charEnd: e,
+        summary: '该谚语与概括不合', bodyMarkdown: '晴好天气利于采摘，并非灾害预警', category: 'logic',
+        suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass', evidence: [], debate: 'upheld' },
+      { path: 'window:ch01-w01:verifier#2', blockId: 'ch01.b001', quote: q, charStart: s, charEnd: e,
+        summary: '该谚语与概括不合', bodyMarkdown: '该例更偏农事收成语境', category: 'logic',
+        suggestedTriage: 'risk', suggestedSeverity: 'MAJOR', confidence: 'multi_pass', evidence: [] },
+    ],
+  })
+  assert.equal(out.doc.comments.length, 1)
+  assert.equal(out.doc.comments[0]!.triage, 'suspected')
+})
+
+test('D-098 arbitrate：同锚点近义摘要变体（篇名/题名标点体例不当）合并为一条', () => {
+  const text = '《史记·太史公自序》的“论六家要旨”中也提到二十四节气等概念。'
+  const bm = singleBlockBm(text)
+  const q = '“论六家要旨”'
+  const s = text.indexOf(q)
+  const e = s + q.length
+  const out = arbitrate({
+    bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-29',
+    candidates: [
+      { path: 'window:ch01-w01:verifier#4', blockId: 'ch01.b001', quote: q, charStart: s, charEnd: e,
+        summary: '篇名标点体例不当。', bodyMarkdown: '篇题宜用书名号', category: 'punctuation',
+        suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'single_pass', evidence: [], debate: 'upheld' },
+      { path: 'window:ch01-w01:verifier#2', blockId: 'ch01.b001', quote: q, charStart: s, charEnd: e,
+        summary: '题名标点体例不当。', bodyMarkdown: '题名标点体例不一致', category: 'punctuation',
+        suggestedTriage: 'hint', suggestedSeverity: 'MINOR', confidence: 'single_pass', evidence: [], debate: 'upheld' },
+    ],
+  })
+  assert.equal(out.doc.comments.length, 1)
+  assert.equal(out.doc.comments[0]!.triage, 'suspected')
+})
+
 test('parseDotEnv：支持注释、引号与 export 前缀', () => {
   const parsed = parseDotEnv('# comment\nBOOKREVIEW_BASE_URL=http://127.0.0.1:57892/v1\nexport BOOKREVIEW_MODEL="wb-cn/auto"\n')
   assert.deepEqual(parsed, {
