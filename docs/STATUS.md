@@ -193,3 +193,8 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 新增 `src/mechanical/checkers/formula.ts` 并接入 `runMechanical`：科学计数法负指数上标、数学上下文全角运算符/关系符、纯数学全角圆括号 → 确定性 `newText` 建议（A 类 auto / `suggestedEdit`），工作台「错误原因 / 修改意见 / 原文→建议」呈现并确认写回；.tex 数学保护块与中文标点语境不误报。
 - 回归 `tests/formula-format.test.ts` 5 条；全量 **1215/1215 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
 - D-082 补：`C-ACAD-MARKUP` 与 `C-FORMAT-SCI` 去重（负指数上标不再双报）；全量 **1215/1215 PASS**，gate 10 步全 PASS。
+
+### 2026-12-29 续：D-083 公式端到端夹具
+
+- 新增 `tests/formula-e2e.test.ts`：真实 `fixtures/docx-multipart.docx` OMML 提取 → `buildSymbolFormulaLedger`，正文 `C-FORMAT-*` → `arbitrate` A 类 auto → `exportFromActions` 落盘 `changes.jsonl`（原稿字节不变），`.tex` 数学环境只读保护（`excluded:'code'` + `math-protected`）三者同场并行不冲突。
+- 回归 `tests/formula-e2e.test.ts` 1 条；全量 **1216/1216 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
