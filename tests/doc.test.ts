@@ -499,7 +499,7 @@ test('MAJOR-1 txt: 无空格章题放宽不再误判正文行（「第一章介�
 })
 
 // 用 ToUnicode CMap 的 PDF 助手：任意中文行 → 文本层（pdfTextStream 只支持 latin1）
-function pdfWithCmapLines(lines: string[]): Buffer {
+function pdfWithCmapLines(lines: string[], keepBlankLines = false): Buffer {
   const charset: string[] = []
   const codeOf = new Map<string, number>()
   for (const l of lines) for (const ch of l) if (!codeOf.has(ch)) { codeOf.set(ch, 0x0001 + codeOf.size); charset.push(ch) }
@@ -509,7 +509,12 @@ function pdfWithCmapLines(lines: string[]): Buffer {
   let y = 700
   for (const l of lines) {
     const hex = [...l].map(ch => codeOf.get(ch)!.toString(16).padStart(4, '0')).join('')
-    content += `BT /F1 12 Tf 72 ${y} Td <${hex}> Tj ET\n`
+    if (keepBlankLines && !l) {
+      // 模拟方正书版页码行后的空行占位：BT/ET 间发空白 Tj，使文本层保留空行
+      content += `BT /F1 12 Tf 72 ${y} Td ( ) Tj ET\n`
+    } else {
+      content += `BT /F1 12 Tf 72 ${y} Td <${hex}> Tj ET\n`
+    }
     y -= 14
   }
   const parts = ['%PDF-1.4\n']
@@ -1144,4 +1149,22 @@ test('D-081 调用账触顶：§12.3 披露硬上限与预算降级口径', () =
   const md = renderReport ? renderReport({ comments: [] } as never, ctx as never) : ''
   assert.ok(md.includes('硬上限 492 次'))
   assert.ok(md.includes('这不是书稿质量结论，而是预算/通道降级'))
+})
+
+test('D-089 书版 PDF：独立页码行（数字 + 紧随空行）剔除，正文独立数字保留', () => {
+  const r = parsePdf(pdfWithCmapLines([
+    '第一章',
+    '这些说法尽管侧重点不同，但都共同包含',
+    '１００',
+    '',
+    '“了解和获得新闻事实”，这是新闻采访的直接目的。',
+    '全军启动',
+    '８２６',
+    '门军事职业教育重点课程建设任务。',
+  ], true))
+  const texts = r.blocks.map(b => b.text)
+  assert.ok(texts.some(t => t.includes('但都共同包含')), '页码 １００ 被剔除')
+  assert.ok(texts.some(t => t.includes('“了解和获得新闻事实”，这是新闻采访的直接目的。')), '下一段正文完整')
+  assert.ok(texts.some(t => t.includes('全军启动826门军事职业教育重点课程建设任务')), '正文独立数字 ８２６ 保留并归一')
+  assert.ok(!texts.some(t => /共同包含100/.test(t)), '不应出现页码拼接假数字')
 })

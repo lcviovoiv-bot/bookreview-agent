@@ -441,9 +441,9 @@ function looksLikeContentStream(s: string): boolean {
 }
 
 /** 把 PDF 抽到的文本行整理成块：章/节标题 → heading，其余按句末标点/空行分段落。 */
-function blocksFromPdfText(text: string): RawBlock[] {
+function blocksFromPdfText(text: string, rawLinesIn?: string[]): RawBlock[] {
   // 版面归一化只作用于检测文本；block.text 保原文口径（如康熙部首 U+2F00 不被 NFKC 改写）。
-  const rawLines = text.replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/\s+$/, ''))
+  const rawLines = (rawLinesIn && rawLinesIn.length ? rawLinesIn.join('\n') : text).replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/\s+$/, ''))
   const lines = rawLines.map(l => normalizePdfLayoutText(l).trim())
   const normOf = (raw: string): string => normalizePdfLayoutText(raw).trim()
   const blocks: RawBlock[] = []
@@ -466,6 +466,10 @@ function blocksFromPdfText(text: string): RawBlock[] {
     let line = lines[idx]!
     const rawLine = rawLines[idx]!.trim()
     if (!line) { flush(); continue }
+    // D-089：方正书版正文流把每页页码单独成行并紧跟一个空行（如「共同包含」/「１００」/空行/
+    // 「“了解和获得新闻事实”…」）。仅剔除「独立 2–4 位数字 + 紧随空行」这一稳定版式形态；
+    // 正文数字（如「启动」/「８２６」/「门军事职业教育」）下一行非空，不受影响。
+    if (/^[0-9０-９]{2,4}$/.test(line) && rawLines[idx + 1] !== undefined && !rawLines[idx + 1]!.trim()) continue
     // 方正书版隐藏书签控制符：整行「书书书」/「书」等（不可能是正文）
     if (/^书{1,4}$/.test(line)) continue
     // 奇偶页书眉与正文同行粘连：已知章题 + 顿号/空格/标点 + 长正文 → 剥去书眉前缀
@@ -521,6 +525,8 @@ export function normalizePdfLayoutText(text: string): string {
 
 export interface PdfExtract {
   text: string
+  /** 原始行数组（含空行），供版面噪声判定；无内容流时为 [] */
+  lines: string[]
   cmaps: CMap[]
   /** 包内 stream 总数（含图片 / 字体等非内容流） */
   streams: number
@@ -545,6 +551,7 @@ export function extractPdf(buf: Buffer): PdfExtract {
     if (d.includes('beginbfchar') || d.includes('beginbfrange')) cmaps.push(...parseCMaps(d))
   }
   const parts: string[] = []
+  const lines: string[] = []
   let textStreams = 0
   const textObjs = new Set<number>()
   for (const d of decoded) {
@@ -553,12 +560,13 @@ export function extractPdf(buf: Buffer): PdfExtract {
     if (t.trim().length > 0) {
       textStreams++
       parts.push(t)
+      lines.push(...t.split('\n'))
       if (d.objNum !== null) textObjs.add(d.objNum)
     }
   }
   const decodedByObj = new Map<number, string>()
   for (const d of decoded) if (d.objNum !== null) decodedByObj.set(d.objNum, d.text)
-  return { text: parts.join('\n'), cmaps, streams: streams.length, textStreams, textObjs, decodedByObj }
+  return { text: lines.join('\n'), lines, cmaps, streams: streams.length, textStreams, textObjs, decodedByObj }
 }
 
 // ---------------------------------------------------------------- 页 → 内容流 映射（scannedPages 用）
@@ -724,7 +732,7 @@ export function parsePdf(buf: Buffer): DocParseResult {
   const encrypted = /\/Encrypt\b/.test(raw)
   if (encrypted) notes.push('PDF 已加密（/Encrypt）：无法抽取文本层，按扫描件处理')
 
-  const emptyExtract = (): PdfExtract => ({ text: '', cmaps: [], streams: 0, textStreams: 0, textObjs: new Set<number>(), decodedByObj: new Map<number, string>() })
+  const emptyExtract = (): PdfExtract => ({ text: '', lines: [], cmaps: [], streams: 0, textStreams: 0, textObjs: new Set<number>(), decodedByObj: new Map<number, string>() })
   let extracted: PdfExtract = emptyExtract()
   if (!encrypted) {
     try { extracted = extractPdf(buf) } catch { extracted = emptyExtract() }
@@ -743,7 +751,7 @@ export function parsePdf(buf: Buffer): DocParseResult {
     }
   }
 
-  const blocks = blocksFromPdfText(text)
+  const blocks = blocksFromPdfText(text, extracted.lines)
   const fontDamage = text.includes('\uFFFD')
   // scannedPages = 页数 − 「有文本层的页数」。页 → 文本流 必须按 /Contents 引用映射：
   // 共享同一内容流的多页各算 1 页有文本（不能用「有文本的内容流数」直接当页数）；
