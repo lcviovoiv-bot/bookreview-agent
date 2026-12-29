@@ -120,3 +120,13 @@ test('D-082 受保护数学块（.tex texProtected / excluded=code）不进公�
   assert.deepEqual(checkFormulaFormat(bm), [])
   assert.deepEqual(runMechanical(bm).findings.filter(f => f.checkerId === 'formula'), [])
 })
+
+test('D-087 误报护栏：题录年份（期号）与中文附括注不进公式定界符纠偏', () => {
+  const bm = bmOf([
+    '李晓峰. 让许三多的“热鸡蛋”远离战场[N].解放军报，2012（8）.',
+    '新闻与传播研究，2000（4）42',
+    '当 x＝y＋1 时，f(x)＝（x＋1）÷2。',
+  ])
+  const delims = checkFormulaDelimiters(bm).map(f => f.old)
+  assert.deepEqual(delims, ['（', '）'], '仅公式为半角括号，年份（期号）不报')
+})

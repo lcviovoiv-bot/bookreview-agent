@@ -209,3 +209,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - `src/doc/doc.ts` 按 FIB `ccpText/ccpFtn` 与 Clx 同分片表解码 `[ccpText, ccpText+ccpFtn)` 脚注文本区，正文 `\x02` 引用标记不再混入文本；仅当解码脚注段数与正文 `\x02` 引用数一致且无控制/乱码字符时附加 `type:'footnote'` 块，否则不附加（不猜测）。
 - 真实 WPS 111 页 `.doc` 实测：**73/73 页下注完整还原**（首条段勃《新闻采访学新论》，末条李晓峰等《让许三多的“热鸡蛋”远离战场》），正文 `\x02` 计数 73。
 - 回归 `tests/doc-doc.test.ts` +2（含不一致拒绝）；全量 **1219/1219 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
+
+### 2026-12-29 续：D-087 真实材料复核 → 题录年份（期号）误报修复
+
+- 用真实 `.doc`（111 页）+ 方正 `.pdf`（170 页）跑全链机械扫描，发现 D-082 `C-FORMAT-DELIM` 把 GB/T 7714 题录「年份（期号）」（`1983（1）` 等）误判为数学全角括号：`.doc` 78/78、`.pdf` 56/56 全为该类误报。
+- `src/mechanical/checkers/formula.ts` 增加年份前缀（`\d{4}$` 紧邻左括号）豁免，`tests/formula-format.test.ts` +1；复测真实 `.doc`/`.pdf` 该类命中降为 0，公式括号纠偏不受影响。
+- 全量 **1220/1220 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。

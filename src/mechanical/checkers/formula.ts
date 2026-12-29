@@ -179,6 +179,9 @@ export function checkFormulaDelimiters(bm: BookMap): MechFinding[] {
       // 内含中文 → 中文括注，不判
       if (/[\u4e00-\u9fff]/.test(inner)) continue
       const i = m.index
+      // D-087：题录「年份（期号）」（如 1983（1））是 GB/T 7714 中文期号体例，不是数学括号；
+      // 仅在整对括号前紧邻年份数字时豁免（含负号/小数点等数学运算符的表达式不受影响）。
+      if (i >= 4 && /\d{4}$/.test(b.text.slice(0, i))) continue
       const left = i > 0 ? b.text.slice(0, i).slice(-1) : ''
       const right = b.text.slice(i + m[0].length).charAt(0)
       // 两侧：中文标点/空白/行首行尾、数学运算符或数学原子（避免把中文正文括注误判）
