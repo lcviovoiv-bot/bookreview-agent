@@ -64,6 +64,12 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
     // 量词：数字 + 量词整体不拆（共12章 / 10个 / 3条）
     const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名'
+    // D-091：中文量词/词素续接（「公里/分钟/小时/多年/的/博士生」等），
+    // 数字与这些常见名词性后缀在中文书稿中习惯连写，不按「中文↔数字加空格」拆分。
+    const NUM_SUFFIX = CJK_MEASURE + '世纪年代时代周年级舱舰门余公理钟里分秒博班堂智荷件事岁句多'
+    // 数量短语左侧常见词素（「建成」「某大学」「此后」「公司」「总数」…）：仅在数字串右侧
+    // 紧跟 NUM_SUFFIX 时用于豁免串左端，不放宽独立数字串（「混排123数字」）口径。
+    const NUM_QUANTIFIER_LEFT = '成学后司数建课报天宫航师员团队伍名个件项场教指战车舰艇连营排班予短降立'
     const boundaries: number[] = []
     for (let i = 1; i < text.length; i++) {
       const a = text[i - 1]!
@@ -76,8 +82,8 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
       // 标签字母两侧（表A→A与）都豁免，保证「表A与表B」对称、一遍收敛；「第3章A」的 A 不是标签字母 → 照报 章A。
       if (isCjk(a) && isAsciiLetter(b) && isLabelLetter(i)) continue
       if (isAsciiLetter(a) && isCjk(b) && isLabelLetter(i - 1)) continue
-      // 数字在左、CJK 在右：2026年 / 12月 / 第3章 / 10个
-      if (isAsciiAlnum(a) && CJK_MEASURE.includes(b)) continue
+      // 数字在左、CJK 在右：2026年 / 12月 / 第3章 / 10个 / 55岁的
+      if (isAsciiAlnum(a) && (NUM_SUFFIX + '的').includes(b)) continue
       // 汉字（日期单位）在左、数字在右：年12 / 月18
       if (isCjk(a) && isDigit(b) && CJK_SUFFIX.includes(a)) continue
       // D-088：连续多位数（长度≥2）与紧邻汉字/量词/编号的边界不拆：真实 111 页 .doc
@@ -85,6 +91,21 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
       // 「826门」这类逐位碎片误报；多位数夹在两独立汉字之间（「混排12数字」）仍按原口径加空格，
       // 单数字、中文-英文混排口径不放宽。
       if (isDigit(b) || isDigit(a)) {
+        // 同一数字串的所有「汉字↔数字」边界统一判定：只要串端紧邻中文量词/数量后缀
+        // （「27岁」「69门」「2000余人」「20公里」），整段数字串（含逐位碎片边界）不拆；
+        // 但「混排123数字」两侧不是量词 → 串端照常加空格。
+        let ns = i
+        while (ns > 0 && isDigit(text[ns - 1])) ns--
+        let ne = i
+        while (ne < text.length && isDigit(text[ne])) ne++
+        const leftUnit = ns > 0 && NUM_SUFFIX.includes(text[ns - 1]) && ne - ns >= 2
+        const rightUnit = ne < text.length && NUM_SUFFIX.includes(text[ne]) && ne - ns >= 2
+        if (leftUnit || rightUnit) continue
+        // 同一数量短语：「某大学27岁」「建成69门」「此后10多年」「公司253航班」——数字串右侧
+        // 已是量词/数量后缀，左侧为常见搭配词素 → 串左端也不拆（避免「学 2」「成 6」碎片）
+        if (ne - ns >= 2 && ne < text.length && NUM_SUFFIX.includes(text[ne]) && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1])) continue
+        // 百分比/千分比：「下降50%」「增长12.5％」——数字串右边是 % / ％，左侧为常见变化/占比词素 → 不拆
+        if (ne < text.length && (text[ne] === '%' || text[ne] === '％') && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1])) continue
         let ls = i
         while (ls > 0 && isDigit(text[ls - 1])) ls--
         let re = i
@@ -93,16 +114,18 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
         const numEnd = re
         const multi = numEnd - numStart >= 2
         // 数字串紧邻量词（含单数字「3种」「1名」）：量词侧不拆，与既有 CJK_MEASURE 口径同源
-        if (re > ls && re < text.length && (CJK_MEASURE + '世纪年代时代周年级舱舰余').includes(text[re])) continue
+        if (re > ls && re < text.length && (NUM_SUFFIX + '的').includes(text[re])) continue
         if (multi) {
-          const leftUnit = numStart > 0 && CJK_MEASURE.includes(text[numStart - 1])
-          const rightUnit = numEnd < text.length && CJK_MEASURE.includes(text[numEnd])
-          // 多位数紧邻量词/编号字（10分钟 / 826门 / 2026年）→ 整段数字串的碎片边界全豁免
+          const leftUnit = numStart > 0 && NUM_SUFFIX.includes(text[numStart - 1])
+          const rightUnit = numEnd < text.length && NUM_SUFFIX.includes(text[numEnd])
+          // 多位数紧邻量词/编号字（10分钟 / 826门 / 27岁 / 2026年）→ 整段数字串的碎片边界全豁免
           if (leftUnit || rightUnit) continue
           // 多位数左端为常见「到/至/约/超/近/逾」等介词+数字（「不到10分钟」「至20世纪」）→ 同样豁免
           if (numStart > 0 && '到至约超近逾达自从小以上下余启动增加减少超过不足共'.includes(text[numStart - 1])) continue
+          // 多位数左端为「某大学27岁」「210公里」等年龄/编号固定搭配，右侧紧跟量词/单位 → 同一数量短语不拆
+          if (numStart > 0 && numEnd < text.length && NUM_SUFFIX.includes(text[numEnd])) continue
           // 多位数右端为「世纪/年代/时代/周年/多人/岁」等时段/数量后缀 → 同样豁免
-          if (numEnd < text.length && (CJK_MEASURE + '世纪年代时代周年').includes(text[numEnd])) continue
+          if (numEnd < text.length && NUM_SUFFIX.includes(text[numEnd])) continue
           // 多位数夹在两独立汉字短语之间：仅保留数字串两端边界（「混排123数字」→「混排 123 数字」）
           const insideNum = isDigit(a) && isDigit(b)
           if (insideNum) continue

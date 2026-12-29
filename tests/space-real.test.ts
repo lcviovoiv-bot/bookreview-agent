@@ -31,3 +31,24 @@ test('D-088 单数字/中文英文混排仍按原口径加空格（不放宽）'
   assert.deepEqual(scan('2026年10月'), [])
   assert.deepEqual(scan('共12章'), [])
 })
+
+test('D-091 数量短语的数字串不切碎片空格（年龄/课程/多年/百分比/的字结构）', () => {
+  for (const t of [
+    '某大学27岁博士生汤俊获国际大奖',
+    '建成69门智慧教学课程',
+    '55岁的卡拉斯当时正驾车',
+    '此后10多年间，刘忠率领团队',
+    '这是该奖项设立30多年来',
+    '论文比例较上一年下降50%',
+    '短短5句话、178个字',
+  ]) {
+    assert.deepEqual(scan(t), [], t)
+  }
+})
+
+test('D-091 单数字/独立数字串与中英混排仍按原口径加空格', () => {
+  assert.ok(scan('中文English混排123数字').includes('排1'))
+  assert.ok(scan('中文ABC混排').includes('文A'))
+  assert.deepEqual(scan('2026年10月'), [])
+  assert.deepEqual(scan('共12章'), [])
+})
