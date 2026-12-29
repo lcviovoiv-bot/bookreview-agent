@@ -607,8 +607,31 @@ function section7(c: Ctx): string {
 // ---------------------------------------------------------------- §8
 
 function section8(c: Ctx): string {
-  return catSection(c, '8', '图表、公式与数据（C9）', ['data'], ['C9'],
-    '图表编号、公式与数据类条目；表内数字语义的修改交编辑人工判断。')
+  const out: string[] = []
+  out.push(heading('8', '图表、公式与数据（C9）'))
+  out.push('')
+  out.push('图表编号、公式与数据类条目；表内数字语义的修改交编辑人工判断。')
+  out.push('')
+  // D-084：确定性公式排版纠偏条目（C-FORMAT-*）按 basis.ruleId 精确识别，集中列表示；
+  // 正文条目仍按原类别只在 §9 出现一次，避免重复计数。
+  const formulaList = c.comments
+    .filter(x => !isRiskComment(x) && typeof x.basis?.ruleId === 'string' && x.basis.ruleId.startsWith('C-FORMAT-'))
+    .sort(cmpPosSev)
+  out.push('### 8.1 公式排版纠偏（确定性建议）')
+  out.push('')
+  out.push(`共 ${formulaList.length} 条；均为确定性排版格式建议，经编辑确认后按改稿通道写回，不涉及公式语义。`)
+  out.push('')
+  out.push(commentTable(c, formulaList, { withOrigin: true }))
+  out.push('')
+  const list = c.comments
+    .filter(x => !isRiskComment(x))
+    .filter(x => x.category === 'data' || (x.source?.channel != null && ['C9'].includes(x.source.channel)))
+    .sort(cmpPosSev)
+  out.push('### 8.2 图表与数据类条目')
+  out.push('')
+  out.push(commentTable(c, list, { withOrigin: true }))
+  out.push('')
+  return out.join('\n')
 }
 
 // ---------------------------------------------------------------- §9

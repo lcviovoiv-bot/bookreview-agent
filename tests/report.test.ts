@@ -829,3 +829,28 @@ test('export：review_letter 与 renderReviewLetter 一致；作者版报告与 
   assert.equal(exportReport(doc, 'review_letter', ctx), renderReviewLetter(doc, ctx))
   assert.equal(exportReport(doc, 'author_report', ctx), renderAuthorReport(doc, ctx))
 })
+
+test('D-084：§8.1 汇总 C-FORMAT-* 公式排版纠偏条目，且 §8 不重复 §9 条目', () => {
+  const doc = buildMainDoc()
+  const formula = mk({
+    commentId: 'c-001-formula',
+    category: 'format',
+    summary: '科学计数法负指数上标排版破损，应统一为上标',
+    basis: { ruleId: 'C-FORMAT-SCI' },
+    exact: '10⁻¹4',
+  })
+  const out = {
+    ...doc,
+    comments: [...doc.comments, formula],
+  }
+  const md = renderReport(out, ctxOf(out))
+  const sec8 = md.slice(md.indexOf('## §8 '), md.indexOf('## §9 '))
+  assert.ok(sec8.includes('### 8.1 公式排版纠偏（确定性建议）'))
+  assert.ok(sec8.includes('共 1 条'))
+  assert.equal(sec8.split('`c-001-formula`').length - 1, 1, '§8 只列一次')
+  assert.ok(sec8.includes('### 8.2 图表与数据类条目'))
+  const sec9 = md.slice(md.indexOf('## §9 '), md.indexOf('## §10 '))
+  assert.ok(sec9.includes('其他编校项') || sec9.includes('公式排版'), '§9 编校层汇总包含「其他编校项」或「公式排版」')
+  assert.equal(/C-FORMAT-SCI/.test(sec8), false, '报告 §8 正文不得出现英文内部规则枚举')
+  assert.equal(renderReport(out, ctxOf(out)), md, '确定性渲染')
+})

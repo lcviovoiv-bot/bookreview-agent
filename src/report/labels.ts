@@ -98,6 +98,7 @@ export const CATEGORY_LABEL: Readonly<Record<string, string>> = {
   coherence: '连贯性',
   style: '写作与体例',
   data: '数据与图表',
+  format: '公式排版',
   compliance: '合规与规范',
 }
 

@@ -198,3 +198,8 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 
 - 新增 `tests/formula-e2e.test.ts`：真实 `fixtures/docx-multipart.docx` OMML 提取 → `buildSymbolFormulaLedger`，正文 `C-FORMAT-*` → `arbitrate` A 类 auto → `exportFromActions` 落盘 `changes.jsonl`（原稿字节不变），`.tex` 数学环境只读保护（`excluded:'code'` + `math-protected`）三者同场并行不冲突。
 - 回归 `tests/formula-e2e.test.ts` 1 条；全量 **1216/1216 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
+
+### 2026-12-29 续：D-084 报告 §8 公式排版纠偏汇总
+
+- `src/report/labels.ts` 补 `format: '公式排版'`；`src/report/render-md.ts` §8 增 `8.1 公式排版纠偏（确定性建议）`（按 `basis.ruleId` 以 `C-FORMAT-` 前缀精确识别，仅汇总展示，条目仍只在原 §9 编校层出现一次）+ `8.2 图表与数据类条目`。
+- 回归 `tests/report.test.ts` +1；全量 **1217/1217 PASS**；`tsc` 0；`ci-assert` 15/15；`eval/gate.ts` **10 步全 PASS exit 0**。
