@@ -720,7 +720,7 @@ test('cli: node tools/mock-dsapi.ts 可独立运行，stdout 第一行是 baseUr
   const child = spawn(
     process.execPath,
     [join(TOOLS, 'mock-dsapi.ts'), '--port', '0', '--scenario', scenarioFile, '--quiet', '--model', 'mock-cli'],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    { stdio: [process.platform === 'win32' ? 'pipe' : 'ignore', 'pipe', 'pipe'] },
   )
   let stdout = ''
   let stderr = ''
@@ -756,7 +756,9 @@ test('cli: node tools/mock-dsapi.ts 可独立运行，stdout 第一行是 baseUr
     const j = (await r.json()) as any
     assert.equal(JSON.parse(j.choices[0].message.content).candidates.length, 2)
 
-    child.kill('SIGTERM')
+    // Windows 下 SIGTERM 无法递送子进程信号处理器，改用 CLI 的 stdin SIGTERM 指令优雅关闭
+    if (process.platform === 'win32') child.stdin!.write('SIGTERM\n')
+    else child.kill('SIGTERM')
     const code = await Promise.race([exited, new Promise<number | null>((res) => setTimeout(() => res(12345), 5000))])
     assert.notEqual(code, 12345, 'CLI 应在 SIGTERM 后退出')
     assert.equal(code, 0, `CLI 退出码应为 0，实际 ${code}，stderr=${stderr}`)

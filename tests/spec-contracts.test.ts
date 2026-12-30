@@ -322,7 +322,7 @@ test('workflow-fsm：recheck 必须在 export 之后且可重复；增量复核�
 test('waivers：账本结构合法且无到期豁免', () => {
   const ledger = loadWaiverLedger()
   assert.equal(ledger.schema, WAIVER_SCHEMA)
-  assert.ok(WAIVERS_FILE.endsWith('spec/waivers.json'))
+  assert.ok(WAIVERS_FILE.replace(/\\/g, '/').endsWith('spec/waivers.json'))
   assert.ok(ledger.waivers.length > 0)
   for (const w of ledger.waivers) {
     assert.match(w.decision, /^D-\d{3}$/)

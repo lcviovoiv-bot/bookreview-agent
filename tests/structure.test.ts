@@ -239,8 +239,16 @@ test('bookIdFromPath: sha1(realpath).slice(0,10)；同路径稳定、相对/绝�
     const f2 = join(dir, 'b.docx')
     writeFileSync(f1, 'x')
     writeFileSync(f2, 'y')
-    const link = join(dir, 'link-a.docx')
-    symlinkSync(f1, link)
+    // Windows 普通权限创建文件符号链接会 EPERM；改用指向同目录的 junction（无需提权，realpathSync 同样解析到 f1）
+    let link: string
+    if (process.platform === 'win32') {
+      const junction = join(dir, 'link-dir')
+      symlinkSync(dir, junction, 'junction')
+      link = join(junction, 'a.docx')
+    } else {
+      link = join(dir, 'link-a.docx')
+      symlinkSync(f1, link)
+    }
 
     const expected = createHash('sha1').update(realpathSync(f1), 'utf8').digest('hex').slice(0, 10)
     const id1 = bookIdFromPath(f1)

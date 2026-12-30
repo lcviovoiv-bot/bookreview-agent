@@ -158,7 +158,7 @@ test('tracked：只应用已勾选 2 条；dedupOf / conflicts / 未勾选不写
   assert.equal(r.applied, 2)
   assert.equal(r.skipped, 3)
   assert.ok(r.outputFile && existsSync(r.outputFile))
-  assert.match(r.outputFile!, /format\/格式调整_\d{8}-\d{6}\.docx$/)
+  assert.match(r.outputFile!.replace(/\\/g, '/'), /format\/格式调整_\d{8}-\d{6}\.docx$/)
 
   const changes = changesOf(outDir)
   assert.deepEqual(changes.map((c) => c.fmtId).sort(), ['fmt-a1', 'fmt-b1'])
