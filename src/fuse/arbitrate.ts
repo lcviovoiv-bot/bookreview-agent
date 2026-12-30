@@ -174,20 +174,88 @@ function locateAnchor(bm: BookMap, blockId: string, start: number, end: number):
   }
 }
 
+const HALF_TO_FULL_WIDTH_MAP: Readonly<Record<string, string>> = {
+  '(': '（', ')': '）', ',': '，', '.': '。', ';': '；', ':': '：', '!': '！', '?': '？',
+}
+
+/**
+ * D-104：若长尾候选跨度 ≥3 字，其 replace 相对于原文切片仅把半角标点/括号改为对应全角符号，
+ * 且每个变更位均已被 G0（R-PUNCT-WIDTH / R-BRACKET-HALF2FULL）单字符确定性命中覆盖，
+ * 则该宽幅长尾属冗余桥接（重复出卡并跨句吞没窄词校对），直接跳过。
+ */
+function isRedundantG0WidthLongtail(
+  blockText: string,
+  anchor: AnchorSpan,
+  c: ModelCandidate,
+  existingUnits: readonly Unit[],
+): boolean {
+  if (!isLongtailCandidate(c)) return false
+  const spanLen = anchor.charEnd - anchor.charStart
+  if (spanLen < 3) return false
+  const se = validSuggestedEdit(c.suggestedEdit)
+  if (!se || se.kind !== 'replace') return false
+  const orig = blockText.slice(anchor.charStart, anchor.charEnd)
+  if (orig.length !== se.text.length) return false
+  let diffCount = 0
+  for (let k = 0; k < orig.length; k++) {
+    const oc = orig[k]!
+    const nc = se.text[k]!
+    if (oc === nc) continue
+    if (HALF_TO_FULL_WIDTH_MAP[oc] !== nc) return false
+    const pos = anchor.charStart + k
+    const coveredByG0 = existingUnits.some(
+      u => u.kind === 'g0' && u.blockId === anchor.blockId && u.charStart === pos && u.charEnd === pos + 1 && u.g0?.newText === nc,
+    )
+    if (!coveredByG0) return false
+    diffCount++
+  }
+  return diffCount >= 1
+}
+
 /** 模型候选锚点：优先用已回定位的 blockId + 偏移（且 slice === quote），否则用 resolveQuote 在块内回定位。
  *  若候选携带局部替换 `suggestedEdit.note` 且 `note` 在锚定切片中唯一出现，则在聚类前即收缩至 `note` 子区间（全局规则 #3），
  *  防止未收缩的整句宽候选在 `clusterByAnchor` 阶段把同句其他位置的独立问题误聚合并吞并。
  */
+/**
+ * D-104：长尾候选的 suggestedEdit 相对原文切片仅增删空白字符（如「应为 “重写”」→「应为“重写”」）。
+ */
+function isWhitespaceOnlyLongtailUnit(u: Unit, blockText: string): boolean {
+  const c = u.model
+  if (!c || !isLongtailCandidate(c)) return false
+  const se = validSuggestedEdit(c.suggestedEdit)
+  if (!se || se.kind !== 'replace') return false
+  const orig = typeof se.note === 'string' && se.note.length > 0 ? se.note : blockText.slice(u.charStart, u.charEnd)
+  return orig.length > 0 && orig.replace(/\s+/g, '') === se.text.replace(/\s+/g, '')
+}
+
+
 function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCandidate): AnchorSpan {
   const se = c.suggestedEdit
   if (!se || typeof se !== 'object' || se.kind !== 'replace') return span
-  const note = typeof se.note === 'string' ? se.note : ''
-  if (!note) return span
   const slice = blockText.slice(span.charStart, span.charEnd)
-  if (slice === note) return span
-  const idx = slice.indexOf(note)
-  if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
-    return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
+  const note = typeof se.note === 'string' ? se.note : ''
+  if (note) {
+    if (slice === note) return span
+    const idx = slice.indexOf(note)
+    if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
+      return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
+    }
+    return span
+  }
+  // D-104：非长尾候选（如 VERIFIER / DEBATE）引用了较长分句（≥6 字）但 replace 实际只改了其中 1..6 字时，
+  // 按最长公共前后缀把聚类锚点收缩至真实差异子区间，防止宽引文跨词桥接同句无关规则或串味升 CRITICAL。
+  if (!isLongtailCandidate(c) && typeof se.text === 'string' && se.text.length > 0 && se.text !== slice && slice.length >= 6) {
+    let pfx = 0
+    const maxPfx = Math.min(slice.length, se.text.length)
+    while (pfx < maxPfx && slice[pfx] === se.text[pfx]) pfx++
+    let sfx = 0
+    const maxSfx = Math.min(slice.length - pfx, se.text.length - pfx)
+    while (sfx < maxSfx && slice[slice.length - 1 - sfx] === se.text[se.text.length - 1 - sfx]) sfx++
+    const diffOldLen = slice.length - pfx - sfx
+    const diffNewLen = se.text.length - pfx - sfx
+    if (pfx + sfx >= 4 && diffOldLen >= 1 && diffOldLen <= 6 && diffNewLen <= 8) {
+      return { blockId: span.blockId, charStart: span.charStart + pfx, charEnd: span.charEnd - sfx }
+    }
   }
   return span
 }
@@ -861,7 +929,7 @@ function splitBridgedCluster(cl: AnchorCluster<Unit>): AnchorCluster<Unit>[] {
   const sentenceSemanticBridges: Unit[] = []
   for (const w of cl.items) {
     if (!bridges.has(w)) continue
-    if (w.kind === 'model' && w.model && !isLongtailCandidate(w.model)) {
+    if (w.kind === 'model' && w.model && (!isLongtailCandidate(w.model) || (w.charEnd - w.charStart) > 16)) {
       sentenceSemanticBridges.push(w)
       continue
     }
@@ -1034,9 +1102,14 @@ function planModelCluster(
         const wa = longtailHitsWordlist(a.model!) ? 1 : 0
         const wb = longtailHitsWordlist(b.model!) ? 1 : 0
         if (wa !== wb) return wb - wa
+        const lenA = a.charEnd - a.charStart
+        const lenB = b.charEnd - b.charStart
+        if (lenA * 3 <= lenB) return -1
+        if (lenB * 3 <= lenA) return 1
         const sa = typeof a.model!.score === 'number' ? a.model!.score : 0
         const sb = typeof b.model!.score === 'number' ? b.model!.score : 0
-        return sb - sa
+        if (Math.abs(sa - sb) > 1e-6) return sb - sa
+        return lenA - lenB
       })
       const pick = ranked[0]!
       chosenModel = pick.model!
@@ -1068,10 +1141,11 @@ function planModelCluster(
         ...semantics.map(c => (typeof c.bodyMarkdown === 'string' ? c.bodyMarkdown.trim() : '')).filter(s => s.length > 0),
       ])
       if (bodies.length > 0) base.bodyMarkdown = bodies.join('\n\n')
-      if (/^疑似.{1,8}$/.test(base.summary)) {
+      const GENERIC_LT_SUMMARY_RE = /^(?:疑似.{1,8}|错别字|同音词误用|异体字|程序语序|专业术语误用)$/
+      if (GENERIC_LT_SUMMARY_RE.test(base.summary)) {
         const informative = semantics
           .map(c => oneLine(c.summary))
-          .find(s => s.length >= 5 && !/^疑似.{1,8}$/.test(s))
+          .find(s => s.length >= 5 && !GENERIC_LT_SUMMARY_RE.test(s))
         if (informative) base.summary = informative
       }
       if (blk) {
@@ -1174,6 +1248,14 @@ function planModelCluster(
     debate: unadjudicated ? 'unadjudicated' : 'upheld',
     ...(ch ? { channel: ch } : {}),
   }
+  // 单候选或同锚点全部候选给出的精确局部替换：保守保留至 ModelPlan，
+  // 供 Step 6.2 与词表 hint 合并时吸收语境消歧结果（严禁跨锚点嫁接）
+  const pSe = validSuggestedEdit(primary.suggestedEdit)
+  const pSlice = blockById(bm, anchor.blockId)?.text.slice(anchor.charStart, anchor.charEnd)
+  const carriedEdit = pSe && pSe.kind === 'replace' && pSlice && (
+    (typeof pSe.note === 'string' && pSe.note.length > 0 ? pSe.note : pSlice) === pSlice
+  ) ? pSe : null
+
   const base = {
     anchor: { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd },
     origin: 'model' as Origin,
@@ -1183,7 +1265,7 @@ function planModelCluster(
     bodyMarkdown,
     evidence,
     basis: primary.basis && typeof primary.basis === 'object' ? { ...primary.basis } : {},
-    suggestedEdit: null,
+    suggestedEdit: carriedEdit,
     advice: adviceText,
     relatedCommentIds: uniq(related),
     source,
@@ -1470,6 +1552,8 @@ export function arbitrate(input: FuseInput): FuseOutput {
       unanchored.push(c)
       continue
     }
+    const blk = blockMap.get(anchor.blockId)
+    if (blk && isRedundantG0WidthLongtail(blk.text, anchor, c, units)) continue
     const kind: UnitKind = c.candidateType === 'cite_suspect' ? 'cite' : c.suggestedTriage === 'risk' ? 'mrisk' : 'model'
     units.push({ kind, ...anchor, model: c })
   }
@@ -1612,6 +1696,25 @@ function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
           plan.source = md.source
           plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
           if (!plan.advice && md.advice) plan.advice = md.advice
+          // 同锚点合并时以模型的语境确认替换文本为准（仅 advice 且无替换文本的提示行不覆盖）
+          if (!plan.suggestedEdit && md.suggestedEdit && plan.ruleTag !== 'banned_word_legit_quote') {
+            plan.suggestedEdit = md.suggestedEdit
+          }
+          // D-104：词表 2 字 hint（单独命中为 advice / 无 suggestedEdit）一旦获得同锚点模型语境确认给出替换文本，
+          // 合并后升为 B 类 confirm 并保留替换建议，避免「词表+模型双命中反而丢失替换词」（禁用词提示行除外）
+          if (
+            plan.actionPolicy === 'advice' &&
+            plan.triage === 'hint' &&
+            plan.ruleTag !== 'banned_word_legit_quote' &&
+            plan.suggestedEdit !== null &&
+            md.suggestedEdit !== null &&
+            plan.suggestedEdit.text === md.suggestedEdit.text
+          ) {
+            plan.actionPolicy = 'confirm'
+            plan.confirmState = 'pending'
+            plan.triage = 'suspected'
+            plan.advice = null
+          }
         }
         const b = buildComment(plan, bm, ctx.taken)
         if (b) {
@@ -1626,6 +1729,50 @@ function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
 
     // 6.3 模型候选（长尾 / 语义 / 风格）
     if (models.length > 0) {
+      const blkText = blockMap.get(cl.blockId)?.text ?? ''
+      const ltInCluster = modelUnits.filter(u => u.model && isLongtailCandidate(u.model))
+      const allLtWhitespaceOnly = ltInCluster.length > 0 && ltInCluster.every(u => isWhitespaceOnlyLongtailUnit(u, blkText))
+      const orthogonalSemUnits = allLtWhitespaceOnly
+        ? modelUnits.filter(u => u.model && (
+          !isLongtailCandidate(u.model) ||
+          !isWhitespaceOnlyLongtailUnit(u, blkText)
+        ) && u.model.category !== 'style' && u.model.category !== 'punctuation')
+        : []
+      // D-104：非空白宽幅长尾（跨度 ≥ 窄候选 3 倍且 ≥16 字）不得跨类吞没同簇窄词实质校对/空白长尾
+      const wideLongtailUnits = modelUnits.filter(u =>
+        u.model && isLongtailCandidate(u.model) && (u.charEnd - u.charStart) >= 16 &&
+        modelUnits.some(v => v !== u && v.model && (u.charEnd - u.charStart) >= 3 * (v.charEnd - v.charStart) && v.model.category !== 'style'),
+      )
+      const narrowNonWideUnits = wideLongtailUnits.length > 0
+        ? modelUnits.filter(u => !wideLongtailUnits.includes(u))
+        : []
+
+      // D-104：纯空白长尾 + 实质语义候选 → 两组分别独立出卡，防「应为 “重写” → 应为“重写”」吞没「退稿」意见
+      const allowWsSplit = !wideLongtailUnits.some(u =>
+        u.model && !isWhitespaceOnlyLongtailUnit(u, blkText) && u.model.category !== 'punctuation' && u.model.category !== 'style',
+      )
+      if (allowWsSplit && allLtWhitespaceOnly && orthogonalSemUnits.length > 0) {
+        for (const grpUnits of [modelUnits.filter(u => !orthogonalSemUnits.includes(u)), orthogonalSemUnits]) {
+          const grpAnchor: AnchorSpan = {
+            blockId: cl.blockId,
+            charStart: Math.min(...grpUnits.map(u => u.charStart)),
+            charEnd: Math.max(...grpUnits.map(u => u.charEnd)),
+          }
+          const grpModels = grpUnits.map(u => u.model!)
+          const md = planModelCluster(grpModels, grpAnchor, bm, grpUnits)
+          if (!md) continue
+          const b = buildComment(md, bm, ctx.taken)
+          if (!b) {
+            for (const c of grpModels) unanchored.push(c)
+          } else {
+            pushDisagreement(md, grpAnchor, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
+            built.push(b)
+          }
+        }
+        buildSuppressedRisks(null)
+        continue
+      }
+
       const md = planModelCluster(models, clAnchor, bm, modelUnits)
       let b: BuiltComment | null = null
       if (md) {
@@ -1649,6 +1796,37 @@ function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
       }
     }
   }
+
+/**
+ * D-104：同一精确锚点、同一替换目标已由 A 类确定性规则（auto）出卡时，
+ * 模型 B 类 confirm 的重复建议只作证据吸收，不重复出卡（保证同块重复锚点 0）。
+ */
+function absorbAutoDuplicateConfirm(list: BuiltComment[]): BuiltComment[] {
+  const absorbed = new Set<number>()
+  const out = list.map(item => ({ ...item, comment: { ...item.comment } }))
+  for (let mi = 0; mi < out.length; mi++) {
+    const m = out[mi]!.comment
+    if (out[mi]!.unanchoredRisk || (m.actionPolicy !== 'confirm' && m.actionPolicy !== 'advice') || !m.suggestedEdit) continue
+    const ml = m.location.book
+    const ai = out.findIndex((cand, i) => {
+      if (i === mi || absorbed.has(i) || cand.unanchoredRisk) return false
+      const a = cand.comment
+      if (!a.suggestedEdit || a.suggestedEdit.text !== m.suggestedEdit!.text) return false
+      const al = a.location.book
+      if (al.blockId !== ml.blockId || al.charStart !== ml.charStart || al.charEnd !== ml.charEnd) return false
+      if (a.actionPolicy === 'auto') return a.origin === 'rule' || a.origin === 'mechanical'
+      // 同锚点同替换文本的 B 类 confirm：保留更高质量的一条，另一条吸收说明与证据
+      return a.actionPolicy === 'confirm' && mi > i
+    })
+    if (ai < 0) continue
+    absorbed.add(mi)
+    const a = out[ai]!.comment
+    a.bodyMarkdown = uniq([a.bodyMarkdown.trim(), m.bodyMarkdown.trim()].filter(Boolean)).join('\n\n')
+    a.evidence = uniqByEvidence([...a.evidence, ...m.evidence])
+    a.relatedCommentIds = uniq([...(a.relatedCommentIds ?? []), ...(m.relatedCommentIds ?? [])])
+  }
+  return out.filter((_, i) => !absorbed.has(i))
+}
 
 /**
  * D-102：同块已有精确落点的窄替换卡 N（confirm/auto，带 replace）时，
@@ -1686,6 +1864,15 @@ function absorbRedundantWideAdvice(list: BuiltComment[]): BuiltComment[] {
       if (contains && strippedOld.length >= 2 && newTok.length >= 2 && wText.includes(strippedOld) && wText.includes(newTok)) return true
       if (adjacentLeft && oldTok.length >= 2 && wText.includes(oldTok)) return true
       if (contains && wl.charEnd === nl.charEnd && w.category === 'punctuation' && /[？?。！!；;]/.test(newTok)) return true
+      const nRuleId = n.basis?.ruleId ?? ''
+      if (
+        contains &&
+        w.category === 'punctuation' &&
+        (nRuleId === 'R-PUNCT-WIDTH' || nRuleId === 'R-BRACKET-HALF2FULL') &&
+        !/移|括号外|括号后|主谓|割裂/.test(wText)
+      ) {
+        return true
+      }
       return false
     })
 
@@ -1710,7 +1897,7 @@ function absorbRedundantWideAdvice(list: BuiltComment[]): BuiltComment[] {
 }
 
   // ---- 7) D-098：同锚点近重复合并（保留证据/来源/说明，避免桥接拆分导致同源重复出卡）
-  const deduped = absorbRedundantWideAdvice(mergeNearDuplicateComments(built))
+  const deduped = absorbAutoDuplicateConfirm(absorbRedundantWideAdvice(mergeNearDuplicateComments(built)))
   // ---- 8) relatedCommentIds 过滤（只保留真实存在的 commentId，去重、保序）
   const allIds = new Set(deduped.map(b => b.comment.commentId))
   for (const b of deduped) {

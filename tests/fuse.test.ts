@@ -1777,3 +1777,151 @@ test('D-102 arbitrate：同块宽句 advice 被窄词 confirm 吸收，收敛为
   assert.equal(hits[0]!.actionPolicy, 'confirm')
   assert.ok(hits[0]!.evidence.length >= 1)
 })
+
+function d104Bm(text: string): BookMap {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    source: 'txt',
+    sourcePath: '/synthetic/d104.txt',
+    sourceSha256: '0'.repeat(64),
+    bookId: 'book-fuse-test',
+    title: 'D-104 回归测试',
+    chapters: [{ chapterId: 'ch01', title: '正文', blockIds: ['ch01.b001'], charCount: text.length }],
+    blocks: [{ blockId: 'ch01.b001', chapterId: 'ch01', type: 'paragraph', text, bookStart: 0, bookEnd: text.length }],
+    notes: [],
+  }
+}
+
+test('D-104 测试 A：G0 已覆盖宽幅半角分号长尾过滤，保护「二名多译→一名多译」独立 confirm', () => {
+  const text = '具体包括：体例已确定;人名已经统一，没有“二名多译”现象;数字使用规范。'
+  const bm = d104Bm(text)
+  const mkPunct = (pos: number): MechFinding => mech({
+    blockId: 'ch01.b001', charStart: pos, charEnd: pos + 1, old: ';',
+    ruleId: 'R-PUNCT-WIDTH', message: '中文句内标点「;」应使用全角「；」',
+    category: 'punctuation', triage: 'error', severity: 'MINOR', confidence: 'certain', newText: '；',
+  })
+  const wide = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: text,
+    charStart: 0, charEnd: text.length, summary: '中文列举分句间使用半角分号',
+    bodyMarkdown: '半角分号应改全角。', category: 'punctuation',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    candidateType: 'punct_ctx', score: 1,
+    suggestedEdit: { kind: 'replace', text: text.replaceAll(';', '；'), note: ';' },
+  })
+  const concept = cand({
+    path: 'window:ch01-w01:verifier#1', blockId: 'ch01.b001', quote: '没有“二名多译”现象',
+    charStart: 18, charEnd: 28,
+    summary: '译名统一术语误用', bodyMarkdown: '应作「一名多译」。',
+    category: 'typo', suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR',
+    confidence: 'multi_pass', evidence: [{ claim: '术语误用', support: '二名多译' }],
+    candidateType: 'concept', score: 10,
+    suggestedEdit: { kind: 'replace', text: '一名多译', note: '二名多译' },
+  })
+  const out = arbitrate(fuseInput({
+    bm,
+    mechanical: [mkPunct(text.indexOf(';')), mkPunct(text.lastIndexOf(';'))],
+    candidates: [wide, concept],
+  }))
+  assert.equal(out.doc.comments.some(c => c.summary.includes('半角分号') && (c.location.book.charEnd - c.location.book.charStart) > 20), false)
+  const hit = out.doc.comments.find(c => c.suggestedEdit?.text === '一名多译')
+  assert.ok(hit, '二名多译→一名多译 应独立出卡')
+  assert.equal(hit!.actionPolicy, 'confirm')
+})
+
+test('D-104 测试 B：非长尾局部 replace 前后缀收缩防串味升 CRITICAL，verdict 回归可进入编校', () => {
+  const text = '审稿结论应为“退修”，既把稿件退还给作者进行修改。'
+  const bm = d104Bm(text)
+  const q = '既把稿件退还给作者进行修改'
+  const r = q.replace('既把', '即把')
+  const vs = [1, 2, 3].map(i => cand({
+    path: `window:ch01-w01:verifier#${i}`, blockId: 'ch01.b001', quote: q,
+    charStart: text.indexOf(q), charEnd: text.indexOf(q) + q.length,
+    summary: i === 1 ? '单字同音错字' : '「既」应作「即」',
+    bodyMarkdown: '引出对“退修”的解释，应作「即把」。',
+    category: 'typo', suggestedTriage: 'error', suggestedSeverity: i === 1 ? 'CRITICAL' : 'MINOR',
+    confidence: 'single_pass', evidence: [{ claim: '既/即误用', support: '既把稿件退还' }],
+    suggestedEdit: { kind: 'replace', text: r },
+  }))
+  const banned = mech({
+    blockId: 'ch01.b001', charStart: text.indexOf('进行'), charEnd: text.indexOf('进行') + 2, old: '进行',
+    ruleId: 'R-LEXICON-BANNED', message: '规范词表命中（慎用）', category: 'style',
+    triage: 'hint', severity: 'MINOR', confidence: 'certain',
+  })
+  const c2 = cand({
+    path: 'window:ch01-w01:C2#1', blockId: 'ch01.b001', quote: text,
+    charStart: 0, charEnd: text.length,
+    summary: '审稿流程表述', bodyMarkdown: '整段核对。', category: 'consistency',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    basis: { ruleId: 'C2', secondAnchor: { blockId: 'ch01.b001', exact: '审稿结论' } },
+  })
+  const proof = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: '既把',
+    charStart: 11, charEnd: 13,
+    summary: '错别字', bodyMarkdown: '应作即把。', category: 'typo',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    suggestedEdit: { kind: 'replace', text: '即把', note: '既把' },
+  })
+  const out = arbitrate(fuseInput({ bm, mechanical: [banned], candidates: [...vs, c2, proof] }))
+  assert.equal(out.doc.comments.filter(c => c.severity === 'CRITICAL').length, 0)
+  assert.equal(computeVerdict(out.doc).level, '可进入编校')
+})
+
+test('D-104 测试 C：纯空白长尾不吞没同位置实质概念候选（重写→退稿）', () => {
+  const text = '第一，不符合出版要求的稿件，审稿结论应为 “重写”。'
+  const bm = d104Bm(text)
+  const wsPos = text.indexOf('应为 “重写”')
+  const semPos = text.indexOf('审稿结论应为 “重写”')
+  const f = mech({
+    blockId: 'ch01.b001', charStart: wsPos + 2, charEnd: wsPos + 3, old: ' ',
+    ruleId: 'R-SPACE-REDUNDANT', message: '空格赘余', category: 'style',
+    triage: 'error', severity: 'MINOR', confidence: 'certain', newText: '',
+  })
+  const ws = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: '应为 “重写”',
+    charStart: wsPos, charEnd: wsPos + 7,
+    summary: '引号前空格', bodyMarkdown: '去掉空格。', category: 'punctuation',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    candidateType: 'punct_ctx', score: 0.1,
+    suggestedEdit: { kind: 'replace', text: '应为“重写”', note: '应为 “重写”' },
+  })
+  const semantic = cand({
+    path: 'window:ch01-w01:completeness#1', blockId: 'ch01.b001', quote: '审稿结论应为 “重写”',
+    charStart: semPos, charEnd: semPos + 11,
+    summary: '不符合出版要求的审稿结论应为“退稿”，不宜作“重写”',
+    bodyMarkdown: '初审结论仅分采用/退修/退稿三类。', category: 'logic',
+    suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'single_pass',
+    evidence: [{ claim: '审稿制度', support: '不符合出版要求应退稿' }],
+    candidateType: 'concept', score: 0.9,
+    suggestedEdit: { kind: 'replace', text: '审稿结论应为“退稿”', note: '审稿结论应为 “重写”' },
+  })
+  const out = arbitrate(fuseInput({ bm, mechanical: [f], candidates: [ws, semantic] }))
+  assert.ok(out.doc.comments.some(c => c.bodyMarkdown.includes('空格赘余') || c.summary.includes('空格赘余')), '空白错改应独立出卡')
+  assert.ok(out.doc.comments.some(c => c.bodyMarkdown.includes('退稿') || c.summary.includes('退稿') || c.suggestedEdit?.text?.includes('退稿')), '实质概念意见不得被空白长尾吞没')
+})
+
+test('D-104 测试 D：2 字词表 hint 与同锚点模型替换合并 origin=both 时保留 suggestedEdit', () => {
+  const text = '楼宇座落在此处，便于查阅。'
+  const bm = d104Bm(text)
+  const pos = text.indexOf('座落')
+  // cand() 默认在共享 BM 中定位，显式给出本文块偏移
+  const cPos = pos
+  const f = mech({
+    blockId: 'ch01.b001', charStart: pos, charEnd: pos + 2, old: '座落',
+    ruleId: 'R-TYPO-PAIR', message: '规范词表命中（慎用）', category: 'typo',
+    triage: 'hint', severity: 'MINOR', confidence: 'certain', newText: '坐落',
+  })
+  const m = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: '座落',
+    charStart: cPos, charEnd: cPos + 2,
+    summary: '错别字', bodyMarkdown: '应作坐落。', category: 'typo',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    evidence: [{ claim: '固定搭配', support: '座落→坐落' }],
+    suggestedEdit: { kind: 'replace', text: '坐落', note: '座落' },
+  })
+  const out = arbitrate(fuseInput({ bm, mechanical: [f], candidates: [m] }))
+  const c = out.doc.comments.find(x => x.location.book.quoteSelector?.exact === '座落')
+  assert.ok(c)
+  assert.equal(c!.origin, 'both')
+  assert.equal(c!.actionPolicy, 'confirm')
+  assert.equal(c!.suggestedEdit?.text, '坐落')
+})

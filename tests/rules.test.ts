@@ -1263,3 +1263,15 @@ test('D-100 R-DASH：解释性单破折号检出，代号数字与对称名词�
   assert.deepEqual(scan('R-DASH', '“先锋—2011”演习'), [])
   assert.deepEqual(scan('R-DASH', '情况预知—过程评价—效果反馈'), [])
 })
+
+test('D-104 R-TYPO-PAIR：沟画/藩离/返哺/二名多译四词全命中且为 error', () => {
+  const text = '沟画清楚，打破部门藩离，实现数据返哺，避免二名多译'
+  const hits = scan('R-TYPO-PAIR', text)
+  assertHitInvariants(text, hits, 'R-TYPO-PAIR')
+  assert.deepEqual(hits.map(h => [h.old, h.newText, h.triage]), [
+    ['沟画', '勾画', 'error'],
+    ['藩离', '藩篱', 'error'],
+    ['返哺', '反哺', 'error'],
+    ['二名多译', '一名多译', 'error'],
+  ])
+})
