@@ -79,9 +79,25 @@ export function txtChapterLevel(line: string): number | undefined {
   return looksLikeNoSpaceTitle(tail) ? level : undefined
 }
 
-/** 解析 txt 文本 → 扁平块序（headingLevel 1 = 章边界）。 */
-/** D-100：判定无空行 .txt 是否为「一行一自然段」（排除像第 03 篇那样在逗号/词中硬折行的文本）。 */
-/** D-100/D-101：判定无空行的一组行是否为「一行一自然段」（排除逗号/词中硬折行）。 */
+const PARA_TERMINAL_RE = /[。！？…”’）)》】.!?:："'\/0-9]$/
+const STANDALONE_SHORT_HEADING_RE = /^(?:[一二三四五六七八九十百千万]+、|[（(][一二三四五六七八九十0-9]+[)）]|【[^】]+】|\d+[.．、])/
+
+/**
+ * D-102 通用「句中/词中 PDF 硬折行」判定（零特定词硬编码）：
+ * 当前行不以句末终止标点结尾、非独立编号小标题，且含句内停顿标点或长度 ≥ 18；
+ * 同时下一行开头是 1..3 个汉字紧接标点（如 `…为核\n心。`、`…技术创\n新，`），即判定当前行与下一行同段续接。
+ */
+function isMidClauseHardWrap(cur: string, next: string | undefined): boolean {
+  if (!cur || !next) return false
+  if (txtChapterLevel(cur) !== undefined || txtChapterLevel(next) !== undefined) return false
+  if (PARA_TERMINAL_RE.test(cur)) return false
+  if (STANDALONE_SHORT_HEADING_RE.test(cur) || STANDALONE_SHORT_HEADING_RE.test(next)) return false
+  const looksLikeBrokenProse = /[，,、；;]/.test(cur) || cur.length >= 18
+  if (!looksLikeBrokenProse) return false
+  return /^[\u4e00-\u9fff]{1,3}[，,。；;：:！？!?、]/.test(next)
+}
+
+/** D-100/D-102：判定无空行的一组行是否为「一行一自然段」（排除逗号/引号内普遍硬折行的文本）。 */
 function isSingleNewlineParagraphTxt(lines: readonly string[]): boolean {
   const trimmed = lines.map(l => l.trim())
   const nonEmptyIndices: number[] = []
@@ -89,33 +105,30 @@ function isSingleNewlineParagraphTxt(lines: readonly string[]): boolean {
     if (trimmed[i]!.length > 0) nonEmptyIndices.push(i)
   }
   if (nonEmptyIndices.length < 3) return false
-  for (const idx of nonEmptyIndices) {
+  for (let k = 0; k < nonEmptyIndices.length; k++) {
+    const idx = nonEmptyIndices[k]!
     const line = trimmed[idx]!
+    const nextLine = k + 1 < nonEmptyIndices.length ? trimmed[nonEmptyIndices[k + 1]!] : undefined
     if (txtChapterLevel(line) !== undefined) continue
-    // 硬折行特征：行末停在顿号/逗号/分号/冒号，或行内中文弯双引号开闭数量不等
-    if (/[，,、；;：:]$/.test(line)) return false
+    // 硬折行特征：行末停在句中停顿点号（顿号/逗号/分号；冒号 `：/:` 可为合法领起段结尾）
+    if (/[，,、；;]$/.test(line)) return false
     const opens = (line.match(/“/g) ?? []).length
     const closes = (line.match(/”/g) ?? []).length
     if (opens !== closes) return false
-    const endsSentence = /[。！？…”）)》】.!?]$/.test(line)
-    const isShortTitle = line.length <= 35
-    const isMidWordBreak = /[核心]$/.test(line) &&
-      idx + 1 < trimmed.length && /^心[，,。；;：:！？!?]/.test(trimmed[idx + 1]!)
-    if (!endsSentence && !isShortTitle && !isMidWordBreak) return false
+    const endsSentence = PARA_TERMINAL_RE.test(line)
+    const isMidWrap = isMidClauseHardWrap(line, nextLine)
+    const isShortTitle = line.length <= 35 && !isMidWrap
+    if (!endsSentence && !isShortTitle && !isMidWrap) return false
   }
   return true
 }
 
-/** D-101：找出「词中硬折行」（「……为核\n心。」）的续行下标，使其与前一行合为同段。 */
+/** D-102：找出单换行节内局部词中硬折行的行下标（与下一行合为同一自然段，零字词硬编码）。 */
 function midWordBreakContinuations(lines: readonly string[]): Set<number> {
   const trimmed = lines.map(l => l.trim())
   const out = new Set<number>()
   for (let k = 0; k + 1 < trimmed.length; k++) {
-    const cur = trimmed[k]!
-    const next = trimmed[k + 1]!
-    if (!cur || !next) continue
-    if (/[核心]$/.test(cur) && /^心[，,。；;：:！？!?]/.test(next)) { out.add(k); continue }
-    if (/[。！？…”）)》】.!?]$/.test(cur)) continue
+    if (isMidClauseHardWrap(trimmed[k]!, trimmed[k + 1])) out.add(k)
   }
   return out
 }
@@ -166,7 +179,7 @@ export function parseTxtText(src: string): DocParseResult {
         continue
       }
       para.push(line)
-      if (singleLineMode && (!continuations.has(li) || continuations.has(li + 1))) flush()
+      if (singleLineMode && !continuations.has(li)) flush()
     }
     flush()
   }

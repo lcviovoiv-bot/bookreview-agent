@@ -60,3 +60,12 @@ test('D-100 R-SPACE-CJK-LATIN：代际/装帧/折扣/时段后缀豁免，独立
   assert.ok(scan('混排123数字').includes('排1'))
   assert.ok(scan('中文A英文').some(h => h.includes('A')))
 })
+
+test('D-102 R-SPACE-CJK-LATIN：汉字数词位（十百千万亿）与概数前缀不拆「近 3 十」', () => {
+  for (const t of ['近3十年来，我们经历了一场创新革命', '约5万人', '产值超3亿元', '达2千万元']) {
+    assert.deepEqual(scan(t), [], t)
+  }
+  assert.ok(scan('中文English混排12数字').includes('排1'))
+  assert.ok(scan('混排123数字').includes('排1'))
+  assert.ok(scan('避免CE那样').some(h => h.includes('免C')))
+})

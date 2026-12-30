@@ -1539,6 +1539,34 @@ export function arbitrate(input: FuseInput): FuseOutput {
       continue
     }
 
+// D-102：结构化空格/宽度类 G0 与模型校对候选正交性判定（严禁正则猜中文文案）
+const SPACE_ONLY_G0_RULES = new Set(['R-SPACE-CJK-LATIN', 'R-SPACE-REDUNDANT'])
+const WIDTH_ONLY_G0_RULES = new Set(['R-PUNCT-WIDTH', 'R-BRACKET-HALF2FULL', 'R-HALF-FULL-ALNUM'])
+
+function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
+  if ((md.severity === 'BLOCKER' || md.severity === 'CRITICAL') && plan.actionPolicy === 'auto') return true
+  const ruleId = plan.primaryFinding.ruleId ?? ''
+  const pa = plan.anchor
+  const ma = md.anchor
+  const sameSpan = Boolean(pa && ma && pa.blockId === ma.blockId && pa.charStart === ma.charStart && pa.charEnd === ma.charEnd)
+  if (SPACE_ONLY_G0_RULES.has(ruleId)) {
+    if (md.suggestedEdit && md.suggestedEdit.kind === 'replace') {
+      const oldNoWs = (md.suggestedEdit.note ?? '').replace(/\s+/g, '')
+      const newNoWs = md.suggestedEdit.text.replace(/\s+/g, '')
+      if (oldNoWs !== newNoWs) return true
+    }
+    if (md.category !== 'style') return true
+    if (!sameSpan) return true
+  }
+  if (WIDTH_ONLY_G0_RULES.has(ruleId)) {
+    if (!sameSpan && md.category !== 'punctuation') return true
+  }
+  if (!sameSpan && plan.suggestedEdit?.kind === 'replace' && md.suggestedEdit?.kind === 'replace') {
+    if (plan.suggestedEdit.text.replace(/\s+/g, '') !== md.suggestedEdit.text.replace(/\s+/g, '')) return true
+  }
+  return false
+}
+
     // 6.2 G0 机械 / 规则直判（可与模型合并 origin both）
     const buildSuppressedRisks = (b: BuiltComment | null) => {
       const sup = b ? { blockId: b.comment.location.book.blockId, charStart: b.comment.location.book.charStart, charEnd: b.comment.location.book.charEnd } : undefined
@@ -1548,42 +1576,51 @@ export function arbitrate(input: FuseInput): FuseOutput {
       }
     }
     if (g0s.length > 0) {
-      const plan = mergeG0Plans(g0s.map(u => planG0(u.g0!)))
-      let bothModelPlan: ModelPlan | null = null
-      if (models.length > 0) {
-        const md = planModelCluster(models, clAnchor, bm, modelUnits)
-        if (md) {
-          // P0-6：窄标点/字词规则（auto）不吞并更高级别的语义 BLOCKER/CRITICAL 候选，保留两者各自出卡
-          const isHighSemantic = (md.severity === 'BLOCKER' || md.severity === 'CRITICAL') && plan.actionPolicy === 'auto'
-          if (isHighSemantic) {
-            const mb = buildComment(md, bm, ctx.taken)
-            if (mb) built.push(mb)
-          } else {
-            bothModelPlan = md
-            plan.origin = 'both'
-            const isPendingConfirm = plan.actionPolicy === 'confirm' && plan.confirmState === 'pending'
-            const nextSev = strongerSeverity(plan.severity, md.severity)
-            // 红线#3 与 DECISION_MATRIX：未确认 B 类与 rule_auto 严禁升超 MAJOR，未确认 B 类严禁进 error
-            plan.severity = (isPendingConfirm || plan.actionPolicy === 'auto') && (nextSev === 'BLOCKER' || nextSev === 'CRITICAL')
-              ? 'MAJOR'
-              : nextSev
-            if (!isPendingConfirm && plan.triage !== 'error' && md.triage === 'error') {
-              plan.triage = 'error'
-              plan.confidence = md.confidence
-            }
-            plan.evidence = uniqByEvidence([...plan.evidence, ...md.evidence])
-            plan.source = md.source
-            plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
-            if (!plan.advice && md.advice) plan.advice = md.advice
-          }
+      const g0SubClusters = clusterByAnchor(g0s)
+      const g0Plans = g0SubClusters.map(sc => mergeG0Plans(sc.items.map(u => planG0(u.g0!))))
+      const md = models.length > 0 ? planModelCluster(models, clAnchor, bm, modelUnits) : null
+
+      let mergedTargetIdx = -1
+      if (md) mergedTargetIdx = g0Plans.findIndex(gp => !isOrthogonalModelToG0(gp, md))
+
+      let independentModelBuilt: BuiltComment | null = null
+      if (md && mergedTargetIdx < 0) {
+        independentModelBuilt = buildComment(md, bm, ctx.taken)
+        if (independentModelBuilt) {
+          pushDisagreement(md, cl, ctx.at, ctx.dgTaken, ctx.disagreement, independentModelBuilt.comment.commentId)
+          built.push(independentModelBuilt)
         }
       }
-      const b = buildComment(plan, bm, ctx.taken)
-      if (b) {
-        built.push(b)
-        if (bothModelPlan) pushDisagreement(bothModelPlan, cl, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
+
+      let primaryBuilt: BuiltComment | null = independentModelBuilt
+      for (let gi = 0; gi < g0Plans.length; gi++) {
+        const plan = g0Plans[gi]!
+        let bothModelPlan: ModelPlan | null = null
+        if (md && gi === mergedTargetIdx) {
+          bothModelPlan = md
+          plan.origin = 'both'
+          const isPendingConfirm = plan.actionPolicy === 'confirm' && plan.confirmState === 'pending'
+          const nextSev = strongerSeverity(plan.severity, md.severity)
+          plan.severity = (isPendingConfirm || plan.actionPolicy === 'auto') && (nextSev === 'BLOCKER' || nextSev === 'CRITICAL')
+            ? 'MAJOR'
+            : nextSev
+          if (!isPendingConfirm && plan.triage !== 'error' && md.triage === 'error') {
+            plan.triage = 'error'
+            plan.confidence = md.confidence
+          }
+          plan.evidence = uniqByEvidence([...plan.evidence, ...md.evidence])
+          plan.source = md.source
+          plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
+          if (!plan.advice && md.advice) plan.advice = md.advice
+        }
+        const b = buildComment(plan, bm, ctx.taken)
+        if (b) {
+          built.push(b)
+          if (!primaryBuilt) primaryBuilt = b
+          if (bothModelPlan) pushDisagreement(bothModelPlan, cl, ctx.at, ctx.dgTaken, ctx.disagreement, b.comment.commentId)
+        }
       }
-      buildSuppressedRisks(b)
+      buildSuppressedRisks(primaryBuilt)
       continue
     }
 
@@ -1613,8 +1650,67 @@ export function arbitrate(input: FuseInput): FuseOutput {
     }
   }
 
+/**
+ * D-102：同块已有精确落点的窄替换卡 N（confirm/auto，带 replace）时，
+ * 若另有一条模型宽句非正式 advice 卡 W（suggestedEdit === null && triage !== 'error'），
+ * 且 W 包含/左邻 N 区间并点名 N 的原词与目标词，则 W 属 N 的宽泛复述：吸收说明与证据，不重复出卡。
+ */
+function absorbRedundantWideAdvice(list: BuiltComment[]): BuiltComment[] {
+  const absorbed = new Set<number>()
+  const out = list.map(item => ({ ...item, comment: { ...item.comment } }))
+
+  for (let wi = 0; wi < out.length; wi++) {
+    const w = out[wi]!.comment
+    if (out[wi]!.unanchoredRisk) continue
+    if (w.origin !== 'model' || w.actionPolicy !== 'advice' || w.suggestedEdit !== null) continue
+    if (w.triage === 'error') continue
+    const wl = w.location.book
+    if (!wl.blockId) continue
+
+    const targetIdx = out.findIndex((cand, ni) => {
+      if (ni === wi || absorbed.has(ni) || cand.unanchoredRisk) return false
+      const n = cand.comment
+      if (n.actionPolicy !== 'confirm' && n.actionPolicy !== 'auto') return false
+      if (!n.suggestedEdit || n.suggestedEdit.kind !== 'replace') return false
+      const nl = n.location.book
+      if (nl.blockId !== wl.blockId) return false
+      const contains = wl.charStart <= nl.charStart && wl.charEnd >= nl.charEnd && (wl.charEnd - wl.charStart) > (nl.charEnd - nl.charStart)
+      const adjacentLeft = wl.charEnd === nl.charStart
+      if (!contains && !adjacentLeft) return false
+
+      const oldTok = (nl.quoteSelector?.exact ?? '').trim()
+      const newTok = n.suggestedEdit.text.trim()
+      const wText = `${w.summary}\n${w.bodyMarkdown}`
+
+      const strippedOld = oldTok.replace(/^[“"《（(]|[”"》）)]$/g, '')
+      if (contains && strippedOld.length >= 2 && newTok.length >= 2 && wText.includes(strippedOld) && wText.includes(newTok)) return true
+      if (adjacentLeft && oldTok.length >= 2 && wText.includes(oldTok)) return true
+      if (contains && wl.charEnd === nl.charEnd && w.category === 'punctuation' && /[？?。！!；;]/.test(newTok)) return true
+      return false
+    })
+
+    if (targetIdx >= 0) {
+      absorbed.add(wi)
+      const n = out[targetIdx]!.comment
+      const bodyParts = uniq([n.bodyMarkdown.trim(), w.bodyMarkdown.trim()].filter(s => s.length > 0))
+      const richerSummary = n.summary.length < 8 && w.summary.length >= 6 ? w.summary : n.summary
+      out[targetIdx] = {
+        comment: {
+          ...n,
+          summary: richerSummary,
+          bodyMarkdown: bodyParts.join('\n\n') || n.bodyMarkdown,
+          evidence: uniqByEvidence([...n.evidence, ...w.evidence]),
+          relatedCommentIds: uniq([...(n.relatedCommentIds ?? []), ...(w.relatedCommentIds ?? [])]),
+        },
+        unanchoredRisk: false,
+      }
+    }
+  }
+  return out.filter((_, idx) => !absorbed.has(idx))
+}
+
   // ---- 7) D-098：同锚点近重复合并（保留证据/来源/说明，避免桥接拆分导致同源重复出卡）
-  const deduped = mergeNearDuplicateComments(built)
+  const deduped = absorbRedundantWideAdvice(mergeNearDuplicateComments(built))
   // ---- 8) relatedCommentIds 过滤（只保留真实存在的 commentId，去重、保序）
   const allIds = new Set(deduped.map(b => b.comment.commentId))
   for (const b of deduped) {

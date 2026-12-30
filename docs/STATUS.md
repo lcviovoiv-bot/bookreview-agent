@@ -298,3 +298,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 落地：`src/doc/txt.ts` 按空行分节、每节独立判断单换行分段，仅局部合并「核心」词中硬折行；`tests/doc.test.ts` 增 1 条防回归单测。第 01/02/03/05/06 篇块数 7/8/1/1/5 不变，第 04 篇 2→11 块。
 - 门禁：`typecheck` PASS；`1243/1243` 单测 PASS；`ci-assert` PASS；`gate` 10 步全 PASS（adversarial 0.148 条/万字、perf 压降 93.5%）。
 - DSH 本地 API 复跑：`审校结果_04/`（57 文件），22 calls / 0 retries / 1 rerun / 42 条批注（error 8、suspected 29、hint 5、risk 0）/ 判定「小修」/ 差错率 39.9061‱ / `audit-review` 21/21 PASS / 同块重复锚点 0 / `unanchored` 0 / 禁语 clean。
+
+### 2026-12-30：D-102 第四篇 14 处考点闭环与仲裁正交分离
+
+- 基线 `379db15`（D-101）→ D-102：移除 `txt.ts` `/[核心]$/` 过拟合与行末冒号误判，改通用 `isMidClauseHardWrap` + 空行分节；`style.ts` 豁免汉字数词位 `十百千万亿`；`arbitrate.ts` 新增 `isOrthogonalModelToG0`（救回 `CE→GE`）与 `absorbRedundantWideAdvice`（宽句 advice 吸收）；增补 6 条词库与 GB/T 15834/15835 提示词细则、5 条防回归单测。
+- 门禁：`typecheck` PASS；`1247/1247` 单测 PASS；`ci-assert` PASS；`gate` 10 步全 PASS（adversarial 0.148 条/万字、perf 压降 93.5%）。
+- DSH 本地 API 复跑第四篇（`审校结果_04/`，57 文件）：22 calls / 0 retries / 0 reruns / 42 条批注 / 判定「可进入编校」/ 差错率 39.9061‱ / `audit-review` 21/21 PASS / 禁语 clean / 原稿未改动。官方 14 处考点全中，`CE→GE` 独立出卡，`近3十年来→近30年来` 替代假错改 `近 3 十`，同块宽窄重复卡收敛，`unanchored` 1 条（宽句虚构引文，已隔离）；第 05 篇分段 1→12 块。

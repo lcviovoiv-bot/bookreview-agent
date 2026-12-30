@@ -1199,3 +1199,15 @@ test('D-101 parseTxtText：空行分节 + 词中硬折行局部合并（「…�
   assert.equal(blocks[4]!.text, '总之，需要以解决业务问题为核\n心，需要上至管理层，下至普通员工。')
   assert.equal(blocks[5]!.text, '最后，还需要重构业务运营体系和组织体系。')
 })
+
+test('D-102 parseTxtText：通用词中硬折行（非「核心」）与行末冒号领起段均正确成段', () => {
+  const generic = '第一，持续推进产业技术创\n新。数字经济已成为核心引擎。\n第二，完善配套制度与流程。\n第三，强化人才队伍建设。'
+  const gb = parseTxtText(generic).blocks
+  assert.equal(gb.length, 3)
+  assert.equal(gb[0]!.text, '第一，持续推进产业技术创\n新。数字经济已成为核心引擎。')
+
+  const colon = '初审意见须作出审稿结论。审稿结论一般有下列几种：\n第一，重写。\n第二，退修。\n第三，接受出版。'
+  const cb = parseTxtText(colon).blocks
+  assert.equal(cb.length, 4)
+  assert.equal(cb[0]!.text, '初审意见须作出审稿结论。审稿结论一般有下列几种：')
+})

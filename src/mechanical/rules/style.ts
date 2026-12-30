@@ -62,14 +62,14 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
       return true
     }
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
-    // 量词：数字 + 量词整体不拆（共12章 / 10个 / 3条）
-    const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名开折成'
+    // D-102 量词与汉字数词位：数字 + 数词位/量词整体不拆（5万 / 3亿 / 近3十年 / 共12章 / 10个 / 3条）
+    const CJK_MEASURE = CJK_SUFFIX + '十百千万亿个份种类篇本部位家只台套组批块张佛像次层页册卷项条名开折成'
     // D-091：中文量词/词素续接（「公里/分钟/小时/多年/的/博士生」等），
     // 数字与这些常见名词性后缀在中文书稿中习惯连写，不按「中文↔数字加空格」拆分。
     const NUM_SUFFIX = CJK_MEASURE + '世纪年代时代周年级舱舰门余公理钟里分秒博班堂智荷件事岁句多后前初中末度'
     // 数量短语左侧常见词素（「建成」「某大学」「此后」「公司」「总数」…）：仅在数字串右侧
     // 紧跟 NUM_SUFFIX 时用于豁免串左端，不放宽独立数字串（「混排123数字」）口径。
-    const NUM_QUANTIFIER_LEFT = '成学后司数建课报天宫航师员团队伍名个件项场教指战车舰艇连营排班予短降立'
+    const NUM_QUANTIFIER_LEFT = '近约超逾达至到自共成学后司数建课报天宫航师员团队伍名个件项场教指战车舰艇连营排班予短降立'
     const boundaries: number[] = []
     for (let i = 1; i < text.length; i++) {
       const a = text[i - 1]!
@@ -104,6 +104,8 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
         // 同一数量短语：「某大学27岁」「建成69门」「此后10多年」「公司253航班」——数字串右侧
         // 已是量词/数量后缀，左侧为常见搭配词素 → 串左端也不拆（避免「学 2」「成 6」碎片）
         if (ne - ns >= 2 && ne < text.length && NUM_SUFFIX.includes(text[ne]) && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1])) continue
+        // D-102：单数字右接汉字数词位（「近3十年」「约5万」「超3亿」「达2千」）属同一中文数量短语，不拆「近 3 十」
+        if (ne - ns === 1 && ne < text.length && '十百千万亿'.includes(text[ne]!) && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1]!)) continue
         // 百分比/千分比：「下降50%」「增长12.5％」——数字串右边是 % / ％，左侧为常见变化/占比词素 → 不拆
         if (ne < text.length && (text[ne] === '%' || text[ne] === '％') && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1])) continue
         let ls = i

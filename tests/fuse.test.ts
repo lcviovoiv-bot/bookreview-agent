@@ -1705,3 +1705,75 @@ test('D-076：同簇不同位置 risk 各用自身精确 anchor（第一章案�
     else assert.equal(actual, q1)
   }
 })
+
+test('D-102 arbitrate：空格 G0 正交于模型 CE→GE 替换，不吞没独立出卡', () => {
+  const text = '那么对于汽车企业来说，如何避免CE那样的命运？'
+  const bm: BookMap = {
+    schemaVersion: SCHEMA_VERSION,
+    source: 'txt',
+    sourcePath: '/synthetic/d102.txt',
+    sourceSha256: '0'.repeat(64),
+    bookId: 'book-fuse-test',
+    title: 'D-102 正交测试',
+    chapters: [{ chapterId: 'ch01', title: '正文', blockIds: ['ch01.b001'], charCount: text.length }],
+    blocks: [{ blockId: 'ch01.b001', chapterId: 'ch01', type: 'paragraph', text, bookStart: 0, bookEnd: text.length }],
+    notes: [],
+  }
+  const f = (s: number, e: number, old: string, newText: string) => mech({
+    blockId: 'ch01.b001', charStart: s, charEnd: e, old,
+    ruleId: 'R-SPACE-CJK-LATIN', message: '中文与英文 / 数字之间应加一个空格',
+    category: 'style', triage: 'error', severity: 'MINOR', confidence: 'certain', newText,
+  })
+  const s1 = text.indexOf('免C')
+  const ce = text.indexOf('CE')
+  const s2 = text.indexOf('E那')
+  const m = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: 'CE',
+    charStart: ce, charEnd: ce + 2, summary: '形近字母误排：GE 误作 CE',
+    bodyMarkdown: '前文已给出「通用电气（GE）」，此处应按同一简称改作 GE。',
+    category: 'typo', suggestedTriage: 'suspected', suggestedSeverity: 'MINOR',
+    confidence: 'single_pass', evidence: [], candidateType: 'typo',
+    suggestedEdit: { kind: 'replace', text: 'GE', note: 'CE' },
+  })
+  const out = arbitrate(fuseInput({ bm, mechanical: [f(s1, s1 + 2, '免C', '免 C'), f(s2, s2 + 2, 'E那', 'E 那')], candidates: [m] }))
+  const ceCard = out.doc.comments.find(c => c.suggestedEdit?.text === 'GE')
+  assert.ok(ceCard, 'CE→GE 未被空格规则吞没')
+  assert.equal(ceCard!.location.book.charStart, ce)
+  assert.equal(ceCard!.location.book.charEnd, ce + 2)
+})
+
+test('D-102 arbitrate：同块宽句 advice 被窄词 confirm 吸收，收敛为单卡', () => {
+  const text = '两个方面。列举用户洞察、用户体验、用户运营，数量应作三个方面。'
+  const bm: BookMap = {
+    schemaVersion: SCHEMA_VERSION,
+    source: 'txt',
+    sourcePath: '/synthetic/d102-advice.txt',
+    sourceSha256: '0'.repeat(64),
+    bookId: 'book-fuse-test',
+    title: 'D-102 宽窄收敛测试',
+    chapters: [{ chapterId: 'ch01', title: '正文', blockIds: ['ch01.b001'], charCount: text.length }],
+    blocks: [{ blockId: 'ch01.b001', chapterId: 'ch01', type: 'paragraph', text, bookStart: 0, bookEnd: text.length }],
+    notes: [],
+  }
+  const nar = text.indexOf('两个方面')
+  const wide = cand({
+    path: 'window:ch01-w01:verifier#1', blockId: 'ch01.b001', quote: '两个方面。列举用户洞察、用户体验、用户运营，数量应作三个方面',
+    charStart: nar, charEnd: text.length - 1, summary: '三项并列却写作两个方面，应为三个方面',
+    bodyMarkdown: '列举三项，概括却作两个方面，数量不一致。',
+    category: 'style', suggestedTriage: 'suspected', suggestedSeverity: 'MINOR',
+    confidence: 'single_pass', evidence: [{ claim: '数量不一致', support: '用户洞察/用户体验/用户运营' }],
+  })
+  const narrow = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: '两个方面',
+    charStart: nar, charEnd: nar + 4, summary: '并列数量不一致',
+    bodyMarkdown: '应作「三个方面」。',
+    category: 'consistency', suggestedTriage: 'suspected', suggestedSeverity: 'MINOR',
+    confidence: 'single_pass', evidence: [], candidateType: 'typo',
+    suggestedEdit: { kind: 'replace', text: '三个方面', note: '两个方面' },
+  })
+  const out = arbitrate(fuseInput({ bm, candidates: [wide, narrow] }))
+  const hits = out.doc.comments.filter(c => c.suggestedEdit?.text === '三个方面' || c.summary.includes('三个方面'))
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]!.actionPolicy, 'confirm')
+  assert.ok(hits[0]!.evidence.length >= 1)
+})
