@@ -274,3 +274,10 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 根因：第二篇 3 组重复批注（`606..613` / `818..831` / `972..979`）源于 `splitBridgedCluster` 将语义宽桥接单独成簇，致 `verifier#1`、`debate`、`C2` 等同锚点候选分裂；`commentId` seed 含 summary，近重复摘要无法由 `taken` 去重。
 - 落地：桥接簇归属最相关工作子簇 + 出卡层确定性同锚点近重复合并 + 同源 mrisk/窄标点长尾 suppress；补段落顺序倒置、近义动词施受对象、并列范畴对称提示；增 3 条人工确认高置信词库硬错；修复并绑定 `packs-prod` 真库（4 包验签通过，清除 M-K2N 噪声）。
 - 验证：`tsc --noEmit` PASS；`node --test tests/*.test.ts` 1236/1236 PASS；`node eval/ci-assert.ts` PASS；`node eval/gate.ts` 10 步全 PASS；第二篇 DSH 本地 API 重跑（22 calls / 0 retries / 0 reruns / `audit-review` 21/21 PASS / 禁语 clean / 原稿未改动），重复锚点收敛（真实回放 0 重复、unanchored 0）；官方 16 处核分待最终闭环复跑确认。
+
+### 2026-12-30：D-099 第三篇真题全流程审校
+
+- 原稿：`03_2022初级_理论与实务_编辑加工题_原稿.txt`（2902 字节，未改动）；代码基线 `4a99c77`（D-098），`.env.local` 绑定 DSH 本地网关与 `packs-prod`。
+- 结果：`原稿汇编/01_出版资格考试_编辑加工题/审校结果_03/`（57 文件，含 report.md/html、review.json、review.effective.json、audit.json、audit-review.json、runtime.json、四件套导出）。
+- 指标：22 calls / 0 retries / 0 reruns / 14 ran / 51 条批注 / 判定「小修」/ 编校差错率 34.5168‱ / `audit-review` 21/21 PASS / 重复锚点 0 / 禁语 clean。
+- 官方 12 处核分：12/12 命中（11 精准 + 1 同段擦边）；`unanchored.json` 3 条（引号/空格逐字回定位失败候选，不进正文）。
