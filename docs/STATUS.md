@@ -281,3 +281,12 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 结果：`原稿汇编/01_出版资格考试_编辑加工题/审校结果_03/`（57 文件，含 report.md/html、review.json、review.effective.json、audit.json、audit-review.json、runtime.json、四件套导出）。
 - 指标：22 calls / 0 retries / 0 reruns / 14 ran / 51 条批注 / 判定「小修」/ 编校差错率 34.5168‱ / `audit-review` 21/21 PASS / 重复锚点 0 / 禁语 clean。
 - 官方 12 处核分：12/12 命中（11 精准 + 1 同段擦边）；`unanchored.json` 3 条（引号/空格逐字回定位失败候选，不进正文）。
+
+### 2026-12-30：D-100 全面优化与第 02/03 篇真题闭环复跑
+
+- 基线 `debe3d2`（D-099）→ D-100：修复 `arbitrate.ts` 跨句宽桥接串味与贪心分裂、恢复 `R-DASH` 单破折号检出、豁免 `80后/16开/8折` 等代际装帧词、补 `R-SPACE-REDUNDANT` 全角标点后空格、支持无空行中文 `.txt` 单换行分段、新增跨硬换行空白折叠锚点回定位、升级 `proof.md` 四类精确替换考点并增 5 条国标硬错词库。
+- 验证：`node tools/typecheck.ts` PASS；`node --test tests/*.test.ts` 1242/1242 PASS（新增 7 条防回归单测）；`node eval/ci-assert.ts` PASS；`node eval/gate.ts` 10 步全 PASS（adversarial 0.148 条/万字、perf 压降 93.5%）。
+- DSH 本地 API 复跑（`--precision recall`，22 calls / 0 retries / 0 reruns，原稿未改动，禁语 clean）：
+  - `审校结果_02/`：bookmap 1→8 块；50 条批注；官方 (5) 删「知识」、(13) 提防→预防、(16) b007 段落顺序倒置均检出；`audit-review` 21/21 PASS、同块重复锚点 0。
+  - `审校结果_03/`：75 条批注（error 12、0 CRITICAL）；判定由「小修」纠偏为「可进入编校」（差错率 55.2268‱）；`80后` 零误报；`R-DASH` 确定性检出「—」；「都是来自」独立出卡；`audit-review` 21/21 PASS、同块重复锚点 0、官方 12/12 命中。
+- 卫生：已清理 `审校结果_02_D098`、`审校结果_02_D098_V2`、`审校结果_02_D098_FINAL` 三个临时目录，仅保留标准 `审校结果_01/02/03/`。

@@ -333,6 +333,54 @@ test('D-098 arbitrate：同锚点近义摘要变体（篇名/题名标点体例�
   assert.equal(out.doc.comments[0]!.triage, 'suspected')
 })
 
+test('D-100 arbitrate：跨句宽桥接摘要不得串味污染窄词「制 作」，后句不得被前句凑路数升 CRITICAL', () => {
+  const narrow = '制 作'
+  const wide = '她制 作的青铜菊花笔头毛笔，得到道光皇后的赞赏，并用 作硃批御笔。'
+  const later = '果然，老板见 笔大喜。正是这对胎毛笔，让张虹霓的毛笔制作工艺 走进了大众视野。'
+  const text = narrow + wide + later
+  const bm = singleBlockBm(text)
+  const span = (q: string) => ({ s: text.indexOf(q), e: text.indexOf(q) + q.length })
+  const a = span(narrow)
+  const b = span(wide)
+  const c = span(later)
+  const out = arbitrate({
+    bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-30',
+    candidates: [
+      { path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: narrow, charStart: a.s, charEnd: a.e,
+        summary: '词内夹有半角空格，应删除', bodyMarkdown: '“制作”中间不应插入空格', category: 'style',
+        suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass', evidence: [] },
+      { path: 'window:ch01-w01:verifier#1', blockId: 'ch01.b001', quote: wide, charStart: b.s, charEnd: b.e,
+        summary: '传家宝毛笔的皇帝/皇后主体与御用/硃批用途链条不一致', bodyMarkdown: '核对道光皇帝与道光皇后主体', category: 'logic',
+        suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass', evidence: [], debate: 'upheld' },
+      { path: 'window:ch01-w01:debate', blockId: 'ch01.b001', quote: wide, charStart: b.s, charEnd: b.e,
+        summary: '传家宝毛笔的皇帝/皇后主体与御用/硃批用途链条不一致', bodyMarkdown: '核对道光皇帝与道光皇后主体', category: 'logic',
+        suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass', evidence: [], debate: 'upheld' },
+      { path: 'window:ch01-w01:proof#2', blockId: 'ch01.b001', quote: later, charStart: c.s, charEnd: c.e,
+        summary: '“见 笔”“工艺 走进”词内误插空格', bodyMarkdown: '删除词内空格', category: 'style',
+        suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass', evidence: [] },
+      { path: 'window:ch01-w01:verifier#2', blockId: 'ch01.b001', quote: '胎儿毛笔?', charStart: text.indexOf('胎儿毛笔?'), charEnd: text.indexOf('胎儿毛笔?') + 5,
+        summary: '“胎儿毛笔”术语误用及半角问号', bodyMarkdown: '应作“胎毛笔”并用全角问号', category: 'style',
+        suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass', evidence: [] },
+    ],
+  })
+  const narrowCard = out.doc.comments.find(x => x.location.book.charStart === a.s && x.location.book.charEnd === a.e)
+  assert.ok(narrowCard, '窄词卡应独立存在')
+  assert.ok(!/皇帝|皇后|硃批/.test(narrowCard!.summary), `窄词摘要被跨句宽候选串味：${narrowCard!.summary}`)
+  const laterCard = out.doc.comments.find(x => x.location.book.charStart === c.s)
+  assert.ok(laterCard, '后句卡应独立存在')
+  assert.ok(!/胎儿毛笔/.test(laterCard!.summary), `后句摘要被前句串味：${laterCard!.summary}`)
+  assert.notEqual(laterCard!.severity, 'CRITICAL')
+  assert.notEqual(laterCard!.triage, 'error')
+})
+
+test('D-100 resolveQuote：跨硬换行空白折叠精确回定位；漏字不得放水', async () => {
+  const { resolveQuote } = await import('../src/structure/anchors.ts')
+  const hit = resolveQuote('并用 \n作硃批', '用 作')
+  assert.ok(hit)
+  assert.equal('并用 \n作硃批'.slice(hit!.start, hit!.end), '用 \n作')
+  assert.equal(resolveQuote('母亲张翁氏则涉猎各类毛笔', '母亲张翁氏涉猎各类毛笔'), null)
+})
+
 test('parseDotEnv：支持注释、引号与 export 前缀', () => {
   const parsed = parseDotEnv('# comment\nBOOKREVIEW_BASE_URL=http://127.0.0.1:57892/v1\nexport BOOKREVIEW_MODEL="wb-cn/auto"\n')
   assert.deepEqual(parsed, {

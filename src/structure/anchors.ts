@@ -26,6 +26,31 @@ export interface QuoteHit {
  * 多命中且有 prefix/suffix 时按上下文得分取最优；raw 无命中则 NFKC 规范化后查找并映射回原偏移。
  * 无命中（含 exact 为空串）返回 null。
  */
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** D-100：仅折叠空白差异（[ \t\r\n]+ ↔ [ \t\r\n]+），严禁增删改任何非空白字符。 */
+function locateWhitespaceFolded(blockText: string, exact: string, hintStart: number): QuoteHit | null {
+  const tokens = exact.trim().split(/[ \t\r\n]+/).filter(Boolean)
+  if (tokens.length < 2) return null
+  if (tokens.join('').length < 2) return null
+  const pattern = tokens.map(escapeRe).join('[ \\t\\r\\n]+')
+  const re = new RegExp(pattern, 'g')
+  const hits: QuoteHit[] = []
+  let m: RegExpExecArray | null
+  while ((m = re.exec(blockText)) !== null) {
+    hits.push({ start: m.index, end: m.index + m[0].length })
+  }
+  if (hits.length === 0) return null
+  if (hits.length === 1) return hits[0]!
+  if (hintStart >= 0) {
+    hits.sort((a, b) => Math.abs(a.start - hintStart) - Math.abs(b.start - hintStart))
+    return hits[0]!
+  }
+  return null
+}
+
 export function resolveQuote(
   blockText: string,
   exact: string,
@@ -35,13 +60,14 @@ export function resolveQuote(
 ): QuoteHit | null {
   if (typeof blockText !== 'string' || typeof exact !== 'string' || exact.length === 0) return null
   const hint = typeof hintStart === 'number' && Number.isFinite(hintStart) ? hintStart : -1
-  const hit = locateQuote(blockText, exact, prefix ?? '', suffix ?? '', hint)
+  let hit = locateQuote(blockText, exact, prefix ?? '', suffix ?? '', hint)
+  if (!hit && /[ \t\r\n]/.test(exact)) hit = locateWhitespaceFolded(blockText, exact, hint)
   if (!hit) return null
   // 防御：locateQuote 的结果必须落在块内且非空
   if (hit.start < 0 || hit.end > blockText.length || hit.end <= hit.start) return null
-  // NFKC 回定位的命中必须整码位对齐：原文 slice 等于 exact，或二者 NFKC 后相等
+  // NFKC / 空白折叠回定位的命中必须整码位对齐：原文 slice 等于 exact，或二者 NFKC 后相等
   const got = blockText.slice(hit.start, hit.end)
-  if (got !== exact && nfkc(got) !== nfkc(exact)) return null
+  if (got !== exact && nfkc(got) !== nfkc(exact) && got.replace(/[ \t\r\n]+/g, ' ') !== exact.replace(/[ \t\r\n]+/g, ' ')) return null
   return { start: hit.start, end: hit.end }
 }
 

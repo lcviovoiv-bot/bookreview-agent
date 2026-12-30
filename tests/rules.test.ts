@@ -1249,3 +1249,17 @@ test('D-092 R-NUM-THOUSAND：题录年份（期号）与出版社出版年不加
   // 正文数量仍报
   assert.equal(scan('R-NUM-THOUSAND', '共 1988 册')[0]?.newText, '1,988')
 })
+
+test('D-100 R-SPACE-REDUNDANT：中文全角标点后单个半角空格确定性清理', () => {
+  const r = assertConverges('R-SPACE-REDUNDANT', '土瓜湾， 一条小街。 （本题22分）')
+  assert.equal(r.hits.length, 2)
+  assert.equal(r.after, '土瓜湾，一条小街。（本题22分）')
+})
+
+test('D-100 R-DASH：解释性单破折号检出，代号数字与对称名词链零误报', () => {
+  const r = assertConverges('R-DASH', '极具现代气息—一支支三维打印机打印出来的笔杆')
+  assert.equal(r.hits[0]?.old, '—')
+  assert.equal(r.hits[0]?.newText, '——')
+  assert.deepEqual(scan('R-DASH', '“先锋—2011”演习'), [])
+  assert.deepEqual(scan('R-DASH', '情况预知—过程评价—效果反馈'), [])
+})

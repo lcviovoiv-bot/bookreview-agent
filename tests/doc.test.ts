@@ -1168,3 +1168,22 @@ test('D-089 书版 PDF：独立页码行（数字 + 紧随空行）剔除，正�
   assert.ok(texts.some(t => t.includes('全军启动826门军事职业教育重点课程建设任务')), '正文独立数字 ８２６ 保留并归一')
   assert.ok(!texts.some(t => /共同包含100/.test(t)), '不应出现页码拼接假数字')
 })
+
+test('D-100 parseTxtText：无空行单换行中文自然段逐行成块；空行分段与硬折行合并不变', () => {
+  const six = [
+    '第一段，介绍香港九龙土瓜湾的毛笔博物馆。',
+    '第二段，推开玻璃门可见各式毛笔与制笔工具。',
+    '第三段，张虹霓取出紫檀木盒中的传家宝。',
+    '第四段，张家制笔素有家学，曾太祖母入选宫中。',
+    '第五段，祖母与母亲均涉猎各类毛笔。',
+    '第六段，张虹霓打破传男不传女的传统。',
+  ].join('\n')
+  assert.deepEqual(parseTxtText(six).blocks.map(b => b.text), six.split('\n'))
+
+  const blank = '第一段。\n继续。\n\n第二段。'
+  assert.deepEqual(parseTxtText(blank).blocks.map(b => b.text), ['第一段。\n继续。', '第二段。'])
+
+  const hard = '香港九龙土瓜湾， 一条不太起眼的小街，座落着 一家“香港毛笔博物馆”。推开玻璃门，里面暗藏乾坤： 四面展架上，\n悬挂着张家制笔传人的画象。'
+  assert.equal(parseTxtText(hard).blocks.length, 1)
+  assert.equal(parseTxtText(hard).blocks[0]!.text, hard)
+})

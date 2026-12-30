@@ -52,3 +52,11 @@ test('D-091 单数字/独立数字串与中英混排仍按原口径加空格', (
   assert.deepEqual(scan('2026年10月'), [])
   assert.deepEqual(scan('共12章'), [])
 })
+
+test('D-100 R-SPACE-CJK-LATIN：代际/装帧/折扣/时段后缀豁免，独立中英数字仍报', () => {
+  for (const t of ['“80后”的儿子', '90后', '00后', '16开', '8折', '7成', '2020年初', '19世纪末', '360度']) {
+    assert.deepEqual(scan(t), [], t)
+  }
+  assert.ok(scan('混排123数字').includes('排1'))
+  assert.ok(scan('中文A英文').some(h => h.includes('A')))
+})

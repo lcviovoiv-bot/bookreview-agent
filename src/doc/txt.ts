@@ -80,9 +80,38 @@ export function txtChapterLevel(line: string): number | undefined {
 }
 
 /** 解析 txt 文本 → 扁平块序（headingLevel 1 = 章边界）。 */
+/** D-100：判定无空行 .txt 是否为「一行一自然段」（排除像第 03 篇那样在逗号/词中硬折行的文本）。 */
+function isSingleNewlineParagraphTxt(lines: readonly string[]): boolean {
+  const trimmed = lines.map(l => l.trim())
+  const nonEmptyIndices: number[] = []
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i]!.length > 0) nonEmptyIndices.push(i)
+  }
+  if (nonEmptyIndices.length < 3) return false
+  const first = nonEmptyIndices[0]!
+  const last = nonEmptyIndices[nonEmptyIndices.length - 1]!
+  for (let i = first + 1; i < last; i++) {
+    if (trimmed[i]!.length === 0) return false // 存在内部空行 → 按既有空行分段口径处理
+  }
+  for (const idx of nonEmptyIndices) {
+    const line = trimmed[idx]!
+    if (txtChapterLevel(line) !== undefined) continue
+    // 硬折行特征：行末停在顿号/逗号/分号/冒号，或行内中文弯双引号开闭数量不等
+    if (/[，,、；;：:]$/.test(line)) return false
+    const opens = (line.match(/“/g) ?? []).length
+    const closes = (line.match(/”/g) ?? []).length
+    if (opens !== closes) return false
+    const endsSentence = /[。！？…”）)》】.!?]$/.test(line)
+    const isShortTitle = line.length <= 35
+    if (!endsSentence && !isShortTitle) return false
+  }
+  return true
+}
+
 export function parseTxtText(src: string): DocParseResult {
   const text = src.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const lines = text.split('\n')
+  const singleLineMode = isSingleNewlineParagraphTxt(lines)
   const blocks: RawBlock[] = []
   let para: string[] = []
   let refMode = false
@@ -107,6 +136,7 @@ export function parseTxtText(src: string): DocParseResult {
       continue
     }
     para.push(line)
+    if (singleLineMode) flush()
   }
   flush()
 

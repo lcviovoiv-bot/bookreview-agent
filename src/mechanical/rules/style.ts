@@ -63,10 +63,10 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     }
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
     // 量词：数字 + 量词整体不拆（共12章 / 10个 / 3条）
-    const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名'
+    const CJK_MEASURE = CJK_SUFFIX + '个份种类篇本部位家只台套组批块张佛像次层页册卷项条名开折成'
     // D-091：中文量词/词素续接（「公里/分钟/小时/多年/的/博士生」等），
     // 数字与这些常见名词性后缀在中文书稿中习惯连写，不按「中文↔数字加空格」拆分。
-    const NUM_SUFFIX = CJK_MEASURE + '世纪年代时代周年级舱舰门余公理钟里分秒博班堂智荷件事岁句多'
+    const NUM_SUFFIX = CJK_MEASURE + '世纪年代时代周年级舱舰门余公理钟里分秒博班堂智荷件事岁句多后前初中末度'
     // 数量短语左侧常见词素（「建成」「某大学」「此后」「公司」「总数」…）：仅在数字串右侧
     // 紧跟 NUM_SUFFIX 时用于豁免串左端，不放宽独立数字串（「混排123数字」）口径。
     const NUM_QUANTIFIER_LEFT = '成学后司数建课报天宫航师员团队伍名个件项场教指战车舰艇连营排班予短降立'
@@ -243,6 +243,26 @@ function scanSpaceRedundant(text: string, params?: RuleParams): RuleHit[] {
         }
       }
       i = j - 1
+    }
+
+    // D-100：中文全角标点后紧跟的单个半角空格（如「土瓜湾， 一条」「暗藏乾坤： 四面」「加工。 （本题）」）
+    // 仅补 runLen === 1 且右侧紧跟汉字或中文全角开标点；≥2 个连续空格已由上方循环处理。
+    const FULLWIDTH_PUNCT = '，。；：！？、'
+    const CJK_FOLLOW = '“‘（(《〈「『【〔'
+    for (let i = contentStart + 1; i < tail - 1; i++) {
+      if (line[i] !== ' ') continue
+      if (line[i - 1] === ' ' || line[i + 1] === ' ' || line[i - 1] === '\t' || line[i + 1] === '\t') continue
+      const prevCh = line[i - 1]!
+      const nextCh = line[i + 1]!
+      if (!FULLWIDTH_PUNCT.includes(prevCh)) continue
+      if (!isCjk(nextCh) && !CJK_FOLLOW.includes(nextCh)) continue
+      // 评测夹具的 `〔 M02001 〕` 编号标记前后留空格，不属中文正文开标点
+      if (nextCh === '〔' && !isCjk(line[i + 2])) continue
+      const s = lineStart + i
+      const e = s + 1
+      if (!rangeTouchesSpans(spans, s, e)) {
+        hits.push(mkHit('R-SPACE-REDUNDANT', text, s, e, '', '中文全角标点后不应留半角空格', CAT_STYLE, d))
+      }
     }
   }
   return finalizeHits(text, applyExcludes(text, hits, params))

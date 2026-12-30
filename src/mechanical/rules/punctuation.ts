@@ -346,9 +346,10 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
     return l >= 0 && r < text.length && isDigit(text[l]) && isDigit(text[r])
   }
   /**
-   * D-090：名称/事名连接号（一字线 `—`，GB/T 15834）：「先锋—2011」「情况预知—过程评价—效果反馈」。
-   * 仅对**单个** `—` 连接名词性成分（左侧多字词，右侧多字词或数字专名）时豁免；
-   * 解释性破折号（「他说—这是对的」）、`--`、`———` 仍按原口径纠偏，不猜测改写语义。
+   * D-100：收紧名称/事名连接号（一字线 `—`，GB/T 15834）豁免，恢复 R-DASH 对解释性单破折号检出。
+   * 仅豁免两类：① 专名/代号 + 一字线 + 2..6 位纯数字编号（「先锋—2011」）；
+   * ② 同行 ≥2 处单「—」且右侧 2..8 字对称名词链（「情况预知—过程评价—效果反馈」）；
+   * ③ 单处连接号要求左 ≤6 字、右 2..5 字，且排除解释/数量结构起头。
    */
   const isNameConnector = (s: number, e: number): boolean => {
     if (e - s !== 1) return false
@@ -357,13 +358,23 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
     if (l === undefined || r === undefined) return false
     const alnum = (ch: string): boolean => isCjk(ch) || isDigit(ch) || isAsciiLetter(ch)
     if (!alnum(l) || !alnum(r)) return false
-    // 名称/事名连接号连接名词性成分：左侧为多字词，右侧为多字词或数字专名
-    // （「先锋—2011」「情况预知—过程评价—效果反馈」）；
-    // 右侧以判断词「是」起头（「他说—这是对的」）属解释性破折号，不豁免。
-    const wordLeft = s >= 2 && alnum(text[s - 2]!)
-    const wordRight = e + 2 < text.length && alnum(text[e + 1]!) && alnum(text[e + 2]!)
-    const rightExplains = text[e] === '是' || text[e + 1] === '是'
-    return (wordLeft && wordRight && !rightExplains) || (wordLeft && isDigit(r) && e + 1 < text.length && !alnum(text[e + 1]!))
+    let ls = s - 1
+    while (ls > 0 && alnum(text[ls - 1]!)) ls--
+    let re = e
+    while (re < text.length && alnum(text[re]!)) re++
+    const leftLen = s - ls
+    const rightLen = re - e
+    if (leftLen < 2) return false
+    const rightToken = text.slice(e, re)
+    if (/^\d{2,6}$/.test(rightToken)) return true
+    const { lineStart, lineEnd } = lineBounds(s)
+    const lineSlice = text.slice(lineStart, lineEnd)
+    const singleDashesInLine = (lineSlice.match(/(?<!—)—(?!—)/g) ?? []).length
+    if (/^(?:是|即|如|这|那|此|其|有|在|为|由|把|被|让|使|但|而|却|更|最|正|都|也|又)/.test(rightToken)) return false
+    if (/^[一二三四五六七八九十百千万两][个支条种名位家对双副套批块张次层步项类篇本部只台]/.test(rightToken)) return false
+    if (rightToken.length >= 2 && text[e + 1] === '是') return false
+    if (singleDashesInLine >= 2 && rightLen >= 2 && rightLen <= 8) return true
+    return leftLen <= 6 && rightLen >= 2 && rightLen <= 5
   }
 
   // ---- 连字符 -- （≥2 个）→ ——

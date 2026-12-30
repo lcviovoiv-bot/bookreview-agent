@@ -873,18 +873,21 @@ function splitBridgedCluster(cl: AnchorCluster<Unit>): AnchorCluster<Unit>[] {
     }
     best.items.push(w)
   }
-  // D-098：语义宽桥接簇按「与已有子簇的最大重叠」归属回最相关工作子簇；
-  // 仅当完全无重叠时才独立保留，避免同锚点 verifier#1 / debate / C2 分裂重复出卡。
+  // D-100：跨句语义宽桥接项与窄子簇跨度几乎等价（双向高重合 ≥0.8）时才并入；
+  // 否则保持独立簇，严禁把跨句摘要（如「皇帝/皇后主体不一致」）串味污染窄词「制 作」并虚增路数。
   const bridgeClusters = clusterByAnchor(sentenceSemanticBridges)
   const attached: AnchorCluster<Unit>[] = []
   for (const bc of bridgeClusters) {
+    const bcEnd = Math.max(...bc.items.map(it => it.charEnd))
+    const bcStart = Math.min(...bc.items.map(it => it.charStart))
+    const bcLen = Math.max(1, bcEnd - bcStart)
     let best = subClusters[0]!
     let bestOv = -1
     for (const sc of subClusters) {
       const ov = Math.max(...bc.items.map(it => Math.max(...sc.items.map(sit => overlapChars(it, sit)))))
       if (ov > bestOv) { bestOv = ov; best = sc }
     }
-    if (bestOv > 0) best.items.push(...bc.items)
+    if (bestOv > 0 && bestOv / bcLen >= 0.8) best.items.push(...bc.items)
     else attached.push(bc)
   }
   const out: AnchorCluster<Unit>[] = [...subClusters, ...attached]
@@ -892,7 +895,29 @@ function splitBridgedCluster(cl: AnchorCluster<Unit>): AnchorCluster<Unit>[] {
   return out
 }
 
-/** D-098：判定同锚点两条已裁决评论是否属近重复（同议题、不误并不同问题）。 */
+/** D-100：同块内核心区间相同/双向高重合（≥0.85）的子簇在进 planModelCluster 前重新合并，
+ *  恢复 D-098 之前 verifier#1 / debate 同锚点自然聚合，又不让宽桥接污染窄词簇。 */
+function remergeSameCoreClusters(clusters: AnchorCluster<Unit>[]): AnchorCluster<Unit>[] {
+  const out: AnchorCluster<Unit>[] = []
+  for (const cl of clusters) {
+    if (!cl.blockId) { out.push(cl); continue }
+    const clStart = Math.min(...cl.items.map(i => i.charStart))
+    const clEnd = Math.max(...cl.items.map(i => i.charEnd))
+    const clLen = Math.max(1, clEnd - clStart)
+    const hit = out.find(prev => {
+      if (prev.blockId !== cl.blockId) return false
+      const pStart = Math.min(...prev.items.map(i => i.charStart))
+      const pEnd = Math.max(...prev.items.map(i => i.charEnd))
+      const pLen = Math.max(1, pEnd - pStart)
+      const ov = Math.max(0, Math.min(clEnd, pEnd) - Math.max(clStart, pStart))
+      return ov / Math.max(clLen, pLen) >= 0.85
+    })
+    if (hit) hit.items.push(...cl.items)
+    else out.push({ blockId: cl.blockId, charStart: clStart, charEnd: clEnd, items: [...cl.items] })
+  }
+  return out
+}
+
 /** D-098：判定同锚点两条已裁决评论是否属近重复（同议题、不误并不同问题）。 */
 function isPunctuationLongtail(c: ModelCandidate): boolean {
   return (c.candidateType ?? '') === 'punct_ctx' || (c.category ?? '') === 'punctuation'
@@ -917,8 +942,8 @@ function isNearDuplicateComment(a: ReviewComment, b: ReviewComment): boolean {
   const e = Math.min(la.charEnd, lb.charEnd)
   const ov = Math.max(0, e - s)
   if (ov < 2) return false
-  const minLen = Math.min(Math.max(1, la.charEnd - la.charStart), Math.max(1, lb.charEnd - lb.charStart))
-  if (ov / minLen < 0.8 || !(qa.length > 0 && qb.length > 0 && (qa.includes(qb) || qb.includes(qa)))) return false
+  const maxLen = Math.max(1, la.charEnd - la.charStart, lb.charEnd - lb.charStart)
+  if (ov / maxLen < 0.8 || !(qa.length > 0 && qb.length > 0 && (qa.includes(qb) || qb.includes(qa)))) return false
   // 不同维度（如 logic vs coherence）即使锚点相同也是独立议题，不得误并
   if (a.category !== b.category) {
     const bodyOverlap = uniq([a.bodyMarkdown.trim(), b.bodyMarkdown.trim()].filter(s => s.length > 0)).length === 1
@@ -1467,7 +1492,9 @@ export function arbitrate(input: FuseInput): FuseOutput {
   const clusterable = units.filter(u => u.blockId.length > 0)
   const floating = units.filter(u => u.blockId.length === 0)
   // P0-4：严格按区间重叠聚类，并对被整句宽候选跨词桥接的互不重叠窄锚点做确定性解耦
-  const clusters: AnchorCluster<Unit>[] = clusterByAnchor(clusterable).flatMap(splitBridgedCluster)
+  const clusters: AnchorCluster<Unit>[] = remergeSameCoreClusters(
+    clusterByAnchor(clusterable).flatMap(splitBridgedCluster),
+  )
   for (const u of floating) clusters.push({ blockId: '', charStart: 0, charEnd: 0, items: [u] })
 
   // ---- 6) 逐簇裁决

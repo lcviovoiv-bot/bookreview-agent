@@ -245,9 +245,12 @@ export function candidateFromRaw(bm: BookMap, raw: unknown, o: RawToCandidateOpt
     const secondHit = anchorQuote(bm, undefined, secondQuote, bm.blocks.map((b) => b.blockId))
     if (secondHit) basis.secondAnchor = { blockId: secondHit.blockId, exact: secondQuote }
   }
+  // D-100：空白折叠回定位后，候选 quote 必须写成块内真实切片，确保
+  // block.text.slice(charStart, charEnd) === c.quote 恒真（不改写任何非空白字符）。
+  const anchoredQuote = hit ? (blockById(bm, hit.blockId)?.text.slice(hit.charStart, hit.charEnd) ?? quote) : quote
   const base: ModelCandidate = {
     path: o.path,
-    quote,
+    quote: anchoredQuote,
     blockId: hit ? hit.blockId : typeof r.blockId === 'string' && r.blockId.trim() ? r.blockId.trim() : undefined,
     ...(hit ? { charStart: hit.charStart, charEnd: hit.charEnd } : {}),
     summary,
