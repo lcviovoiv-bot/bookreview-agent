@@ -317,3 +317,9 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 落地：仲裁锚点收缩 + G0 已覆盖宽标点长尾过滤 + 纯空白长尾正交拆分 + 词表双命中保替换 + A/B 同锚点同替换去重；`藩离/返哺/沟画` 2 字高置信白名单、`二名多译→一名多译` 入表；四份提示词补 GB/T 15834 句内括号点号、审稿三类结论、清稿铅笔批注擦去/划去与 debate 防误杀护栏；新增 5 条防回归单测。
 - 门禁：`typecheck` PASS；`1252/1252` 单测 PASS；`ci-assert` PASS；`gate.ts` 10 步全 PASS（adversarial 0.148 条/万字）。
 - 第五篇复跑（`审校结果_05/`，57 文件）：12 块 / 22 calls / 0 retries / 0 reruns / 64 条批注（error 15、suspected 37、hint 12、risk 0）/ 判定「可进入编校」/ 0 CRITICAL / 差错率 37.1204‱ / `audit-review` 21/21 PASS / `unanchored` 0 / 同块重复锚点 0 / 禁语 clean；17 处考点完整检出。
+
+### 2026-12-30：D-105 第六篇真题全流程审校
+
+- 原稿：`06_韬奋杯第七届_修改语句题_原稿.txt`（1746 字节，未改动）；代码基线 `5dad007`（D-104），`.env.local` 绑定 DSH 本地网关与 `packs-prod`。
+- 结果：`原稿汇编/01_出版资格考试_编辑加工题/审校结果_06/`（57 文件，含 report.md/html、review.json、review.effective.json、audit.json、audit-review.json、runtime.json、四件套导出）。
+- 指标：bookmap 5 块 / 22 calls / 0 retries / 0 reruns / 14 ran / 30 条批注（BLOCKER 1、MAJOR 13、MINOR 10、SUGGESTION 6）/ 判定「大修」/ 编校差错率 32.9489‱ / `audit-review` 21/21 PASS / `unanchored` 0 / 禁语 clean。
