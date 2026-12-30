@@ -1187,3 +1187,15 @@ test('D-100 parseTxtText：无空行单换行中文自然段逐行成块；空�
   assert.equal(parseTxtText(hard).blocks.length, 1)
   assert.equal(parseTxtText(hard).blocks[0]!.text, hard)
 })
+
+test('D-101 parseTxtText：空行分节 + 词中硬折行局部合并（「……为核\n心。」）', () => {
+  const src = '编辑加工题：阅读分析短稿。\n\n汽车行业数字化转型\n其次，应该以客户体验为核\n心。管理学巨著阐述了这样一种观点：企业须作出抉择。\n其次，需要构建数字化分析平台。第一步是将业务信息数字化。\n总之，需要以解决业务问题为核\n心，需要上至管理层，下至普通员工。\n最后，还需要重构业务运营体系和组织体系。'
+  const blocks = parseTxtText(src).blocks
+  assert.equal(blocks.length, 6)
+  assert.equal(blocks[0]!.text, '编辑加工题：阅读分析短稿。')
+  assert.equal(blocks[1]!.text, '汽车行业数字化转型')
+  assert.equal(blocks[2]!.text, '其次，应该以客户体验为核\n心。管理学巨著阐述了这样一种观点：企业须作出抉择。')
+  assert.equal(blocks[3]!.text, '其次，需要构建数字化分析平台。第一步是将业务信息数字化。')
+  assert.equal(blocks[4]!.text, '总之，需要以解决业务问题为核\n心，需要上至管理层，下至普通员工。')
+  assert.equal(blocks[5]!.text, '最后，还需要重构业务运营体系和组织体系。')
+})

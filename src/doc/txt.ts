@@ -81,6 +81,7 @@ export function txtChapterLevel(line: string): number | undefined {
 
 /** 解析 txt 文本 → 扁平块序（headingLevel 1 = 章边界）。 */
 /** D-100：判定无空行 .txt 是否为「一行一自然段」（排除像第 03 篇那样在逗号/词中硬折行的文本）。 */
+/** D-100/D-101：判定无空行的一组行是否为「一行一自然段」（排除逗号/词中硬折行）。 */
 function isSingleNewlineParagraphTxt(lines: readonly string[]): boolean {
   const trimmed = lines.map(l => l.trim())
   const nonEmptyIndices: number[] = []
@@ -88,11 +89,6 @@ function isSingleNewlineParagraphTxt(lines: readonly string[]): boolean {
     if (trimmed[i]!.length > 0) nonEmptyIndices.push(i)
   }
   if (nonEmptyIndices.length < 3) return false
-  const first = nonEmptyIndices[0]!
-  const last = nonEmptyIndices[nonEmptyIndices.length - 1]!
-  for (let i = first + 1; i < last; i++) {
-    if (trimmed[i]!.length === 0) return false // 存在内部空行 → 按既有空行分段口径处理
-  }
   for (const idx of nonEmptyIndices) {
     const line = trimmed[idx]!
     if (txtChapterLevel(line) !== undefined) continue
@@ -103,15 +99,30 @@ function isSingleNewlineParagraphTxt(lines: readonly string[]): boolean {
     if (opens !== closes) return false
     const endsSentence = /[。！？…”）)》】.!?]$/.test(line)
     const isShortTitle = line.length <= 35
-    if (!endsSentence && !isShortTitle) return false
+    const isMidWordBreak = /[核心]$/.test(line) &&
+      idx + 1 < trimmed.length && /^心[，,。；;：:！？!?]/.test(trimmed[idx + 1]!)
+    if (!endsSentence && !isShortTitle && !isMidWordBreak) return false
   }
   return true
+}
+
+/** D-101：找出「词中硬折行」（「……为核\n心。」）的续行下标，使其与前一行合为同段。 */
+function midWordBreakContinuations(lines: readonly string[]): Set<number> {
+  const trimmed = lines.map(l => l.trim())
+  const out = new Set<number>()
+  for (let k = 0; k + 1 < trimmed.length; k++) {
+    const cur = trimmed[k]!
+    const next = trimmed[k + 1]!
+    if (!cur || !next) continue
+    if (/[核心]$/.test(cur) && /^心[，,。；;：:！？!?]/.test(next)) { out.add(k); continue }
+    if (/[。！？…”）)》】.!?]$/.test(cur)) continue
+  }
+  return out
 }
 
 export function parseTxtText(src: string): DocParseResult {
   const text = src.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const lines = text.split('\n')
-  const singleLineMode = isSingleNewlineParagraphTxt(lines)
   const blocks: RawBlock[] = []
   let para: string[] = []
   let refMode = false
@@ -124,21 +135,41 @@ export function parseTxtText(src: string): DocParseResult {
     blocks.push({ type: refMode ? 'reference' : 'paragraph', text: t })
   }
 
-  for (const raw of lines) {
-    const line = raw.replace(/\s+$/, '')
-    if (!line.trim()) { flush(); continue }
-    const lvl = txtChapterLevel(line)
-    if (lvl !== undefined) {
-      flush()
-      const title = line.trim()
-      blocks.push({ type: 'heading', headingLevel: lvl, text: title })
-      if (lvl === 1) refMode = isReferenceHeading(title)
+  // 按空行切成若干无空行「节」：每节独立判断是否一行一段，
+  // 既保留既有空行分段口径，又兼容「题干空行 + 正文无空行单换行」的真题格式。
+  const sections: Array<{ start: number; lines: string[] }> = []
+  let cur: string[] = []
+  let start = 0
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.trim() === '') {
+      if (cur.length > 0) { sections.push({ start, lines: cur }); cur = [] }
+      start = i + 1
       continue
     }
-    para.push(line)
-    if (singleLineMode) flush()
+    if (cur.length === 0) start = i
+    cur.push(lines[i]!)
   }
-  flush()
+  if (cur.length > 0) sections.push({ start, lines: cur })
+
+  for (const sec of sections) {
+    const singleLineMode = isSingleNewlineParagraphTxt(sec.lines)
+    const continuations = singleLineMode ? midWordBreakContinuations(sec.lines) : new Set<number>()
+    for (let li = 0; li < sec.lines.length; li++) {
+      const line = sec.lines[li]!.replace(/\s+$/, '')
+      if (!line.trim()) { flush(); continue }
+      const lvl = txtChapterLevel(line)
+      if (lvl !== undefined) {
+        flush()
+        const title = line.trim()
+        blocks.push({ type: 'heading', headingLevel: lvl, text: title })
+        if (lvl === 1) refMode = isReferenceHeading(title)
+        continue
+      }
+      para.push(line)
+      if (singleLineMode && (!continuations.has(li) || continuations.has(li + 1))) flush()
+    }
+    flush()
+  }
 
   return { blocks }
 }
