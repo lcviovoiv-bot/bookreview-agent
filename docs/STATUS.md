@@ -393,3 +393,11 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 遗留观察：04 篇 1 组同锚点双卡（`c-001-0d29674b` review·advice·MAJOR 与 `c-001-88b76285` proofreading·confirm·MINOR 均锚 `近3十年来`，lane/policy 不同 → `isNearDuplicateComment` 的 lane/policy 守卫不并；非审计失败，22 项旧 + 7 项 exhaustive 均通过）——按 D-098/D-102 现行口径保留，如实记档不改代码。
 - 门禁：`node --test tests/*.test.ts` 1308/1308 PASS（重跑前实测）、typecheck 0 错、`ci-assert` 21/21；未改任何源码，不新增提交到 src。
 - 产物位置：`~/Desktop/编辑培训资料_原稿vs修改稿/原稿汇编/01_出版资格考试_编辑加工题/审校结果_01…06`、`…/02_公文改稿_原稿/审校结果_07`（各 35 文件，较旧版多 `exhaustive/`、`exhaustive-stats.json`、`exhaustive-chunks.json`、`export_review_exhaustive.md`、`audit-review.json`）；旧版在 `_存档_旧版审校结果_20261231-125937/`。
+
+### 2026-12-31：第八篇（公文改稿案例）全流程审校 · 对照标准答案 · 复盘与优化方案（D-114）
+
+- 原稿：`原稿汇编/02_公文改稿_原稿/08_苏科大_公文修改方法_原稿例1例3例5.txt`（671 字，未改动）；基线 HEAD `5f4aad3`（v2.2 穷尽审读 + EX-06 语义探针），DSH 本地网关 `57892` / `wb-cn/auto` / `packs-prod`。
+- 运行：`review --exhaustive --precision recall` → `audit-review` → 五件导出；**37 块 / 1 窗 / 2 轮 / 42 calls（base 42 / retry 0 / rerun 0，hardCap=null）**；raw 120 → kept 120；**24 条批注**（error 1 / suspected 8 / hint 14 / risk 1；MAJOR 4、MINOR 5、SUGGESTION 15）；判定「可进入编校」（置信低）；差错率 0.0000‱；`audit-review` **28/28 PASS**；`unanchored` 0；禁语 0；**18m46s**。产物 `审校结果_08/`（35 文件）。
+- **对照标准答案**（`02_公文改稿案例/苏州科技大学_浅谈公文写作的修改方法（改结构、逻辑）.txt`；例1→例2、例3→例4、例5→例6；逐点核对落盘 `审校结果_08/复核_对照标准答案.md`）：**7 个考点 → 明确命中 1（例5「完全」绝对化，`c-001-3535f727`）、擦边 3、未命中 2（例1 缺总领线、例3 开场白单薄）**，约 0.5–1.5/7（7%–21%）——**远低于 01–06 的 95%+ / 07 的 5/5**。
+- **复盘（根因）**：①判据——公文改稿专项七条全是「纠错型」，无「篇法」判据，且 `verifier.md`「不报纯主观文风偏好」把篇法自我禁言；②粒度——「篇」的判断跨块跨层，C1 结构通道只看「章」；③体裁——书卡 genre=「公文写作修改方法原稿样本」未被识别为改稿案例；④探针 5 问（找错口径）未问出篇法；⑤**口径**——08 是「改结构」鉴赏式重写题，标准答案是「更好的写法」不是「一处错误」。
+- **全面优化方案**：`docs/plan/复盘_第八篇考点召回与全面优化方案.md`（O1–O10，**未实施、未改源码**；P0 = 篇法七问入 prompt + 改写那条禁令 + `eval/answer-key.ts` 对照脚本；P1 = C10 篇法通道 / 体裁分流 / `suggestedEdit.rewrite` / C8 模板句限产 / 核分台账 / 探针 q6）。
