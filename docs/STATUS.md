@@ -371,3 +371,25 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - **验证**：`node tools/typecheck.ts` 0 错；`node --test tests/*.test.ts` **1308/1308** PASS；`node eval/ci-assert.ts` **21/21**；`node eval/gate.ts` 10 步 PASS；`node eval/gate.ts --exhaustive` **11 步 PASS**（`exhaustive-e2e`：mock 24 个探针全过、hardCap=null hitCap=false rounds=2）。
 - **真实 API 实证**：本地网关 `http://127.0.0.1:57892/v1`（`wb-cn/auto`、`packs-prod`）跑 1 章小稿：42 次实际调用（base=42 / retry=0 / rerun=0、hardCap=null、hitCap=false）、2 轮完成、probes=2、confirmed=0、unknowns=13、candidate 38 条；`review` exit 0、`audit-review` 28/28 PASS、`export --format review_exhaustive` exit 0；evidence 在 `/tmp/br-live-exhaustive3-AbNJRe/out`（未随仓库提交）。
 - 遗留如实：S5 merge 仍为跨轮单 key（`S5/merge/<chapterId>`）；其余均按 v2.2 落地。
+
+### 2026-12-31：最新版本（D-112 / HEAD 5f4aad3，v2.2 穷尽审读）对已完成 7 篇重新审校（D-113）
+
+- 触发：用户「使用最新版本对已经完成 7 篇 重新进行审校」。基线 `5f4aad3`（D-112 迁移后 HEAD，含 D-110/D-111 v2.2 `--exhaustive` + EX-06 语义探针）；端点 DSH 本地网关 `http://127.0.0.1:57892/v1`（`wb-cn/auto`）+ `packs-prod` 生产真库 + `doctor` 写入的 `runtime.json`（contextWindow 256000 / maxOutputTokens 32000 / jsonMode true）。
+- 做法：旧 7 篇结果整体存档到 `原稿汇编/_存档_旧版审校结果_20261231-125937/`（不删），每篇用 `node src/cli.ts review <原稿> --out <审校结果_0N> --exhaustive --precision recall` 全量重跑（两轮独立审读 + 9 通道 ×2 + 语义探针），随后 `audit-review`（28 项）+ 五件导出（`review_letter / author_list / author_report / errata / review_exhaustive`）。原稿逐字节未改（每篇 `bookmap.sourceSha256` === 原稿 sha256）。
+- 7 篇结果（全部 `audit-review` **28/28 PASS**、`roundsDone [1,2]`、`hardCap=null` / `hitCap=false`、`calls 42/0/0`、无未完成窗/通道/章级归并）：
+
+| 篇 | 批注 | triage | 判定（置信） | 候选（rejected/unanchored/unknowns） |
+| --- | --- | --- | --- | --- |
+| 01 | 40 | error 7 / suspected 26 / hint 6 / risk 1 | 可进入编校（中） | 257（1 / 0 / 45） |
+| 02 | 49 | error 18 / suspected 26 / hint 5 | 可进入编校（高） | 336（0 / 1 / 40） |
+| 03 | 67 | error 17 / suspected 41 / hint 9 | 可进入编校（高） | 290（1 / 2 / 32） |
+| 04 | 51 | error 14 / suspected 30 / hint 7 | 可进入编校（中） | 310（0 / 3 / 34） |
+| 05 | 53 | error 16 / suspected 26 / hint 11 | **小修**（中） | 261（0 / 1 / 22） |
+| 06 | 28 | error 3 / suspected 21 / hint 4 | 可进入编校（中） | 222（2 / 0 / 30） |
+| 07 | 24 | error 1 / suspected 20 / hint 3 | 可进入编校（低） | 135（2 / 0 / 21） |
+
+- 与旧版（D-108 输出，B 臂 22 calls）对比：条目数 44/50/75/42/64/25/28 → 40/49/67/51/53/28/24；判定 05 篇由「可进入编校」变为「**小修**」（新检出 CRITICAL：c-001-fd26fe75「待定」不属规范审稿结论），其余 6 篇档位不变（02/03 置信 中→高，06 低→中，07 仍低）。
+- 中途 S5 章级归并 ch01 一次网络失败（`fetch failed`）→ `--resume` 补齐（`S5_merge_ch01` 检查点落盘，unfinishedMergeChapters=[]）；为使 calls 账本是一次完整运行（resume 只记本次 4 次调用），第 03 篇整篇重跑了一次（42/0/0，67 条批注）。
+- 遗留观察：04 篇 1 组同锚点双卡（`c-001-0d29674b` review·advice·MAJOR 与 `c-001-88b76285` proofreading·confirm·MINOR 均锚 `近3十年来`，lane/policy 不同 → `isNearDuplicateComment` 的 lane/policy 守卫不并；非审计失败，22 项旧 + 7 项 exhaustive 均通过）——按 D-098/D-102 现行口径保留，如实记档不改代码。
+- 门禁：`node --test tests/*.test.ts` 1308/1308 PASS（重跑前实测）、typecheck 0 错、`ci-assert` 21/21；未改任何源码，不新增提交到 src。
+- 产物位置：`~/Desktop/编辑培训资料_原稿vs修改稿/原稿汇编/01_出版资格考试_编辑加工题/审校结果_01…06`、`…/02_公文改稿_原稿/审校结果_07`（各 35 文件，较旧版多 `exhaustive/`、`exhaustive-stats.json`、`exhaustive-chunks.json`、`export_review_exhaustive.md`、`audit-review.json`）；旧版在 `_存档_旧版审校结果_20261231-125937/`。
