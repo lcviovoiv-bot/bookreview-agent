@@ -1,0 +1,95 @@
+{
+  "schema": "bookreview/answer-key-ledger/1",
+  "note": "D-114 O7 核分台账：每篇的标准答案对照结果（由 eval/answer-key.ts 打分，人工复核可覆盖 verdict）。hit/near/miss 按 eval/answer-key 的自动口径；score = hit + 0.5*near；hitRate = score/total。",
+  "updatedAt": "2026-12-31",
+  "rows": [
+    {
+      "paper": "01",
+      "total": 19,
+      "hit": 18,
+      "near": 0,
+      "miss": 1,
+      "hitRate": 0.947,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "官方 19 处考点（答案图片）。漏检第 9 处「编辑加工而成」。人工复核（9a22 会话口径）。"
+    },
+    {
+      "paper": "02",
+      "total": 16,
+      "hit": 15,
+      "near": 1,
+      "miss": 0,
+      "hitRate": 0.969,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "官方 16 处考点；第 16 处「段落调换」问题已指出但未说「这两段互换」→ near。"
+    },
+    {
+      "paper": "03",
+      "total": 12,
+      "hit": 12,
+      "near": 0,
+      "miss": 0,
+      "hitRate": 1.0,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "官方 12 处考点（D-099 口径）。"
+    },
+    {
+      "paper": "04",
+      "total": 14,
+      "hit": 14,
+      "near": 0,
+      "miss": 0,
+      "hitRate": 1.0,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "官方 14 处考点（D-102 口径）。"
+    },
+    {
+      "paper": "05",
+      "total": 17,
+      "hit": 17,
+      "near": 0,
+      "miss": 0,
+      "hitRate": 1.0,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "官方 17 处考点（D-104 口径）。"
+    },
+    {
+      "paper": "06",
+      "total": 15,
+      "hit": 15,
+      "near": 0,
+      "miss": 0,
+      "hitRate": 1.0,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "官方 15 处考点（D-106 口径）。"
+    },
+    {
+      "paper": "07",
+      "total": 5,
+      "hit": 5,
+      "near": 0,
+      "miss": 0,
+      "hitRate": 1.0,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3)",
+      "note": "公文修改五例 5 类考点（D-108 口径）。"
+    },
+    {
+      "paper": "08",
+      "total": 7,
+      "hit": 1,
+      "near": 4,
+      "miss": 2,
+      "hitRate": 0.429,
+      "date": "2026-12-31",
+      "version": "v2.2-exhaustive (5f4aad3) · 优化前",
+      "note": "★ 塌方：公文改稿案例（改结构/改逻辑）。自动口径（eval/answer-key 08.json）：hit 1（C2 「完全」绝对化）+ near 4 + miss 2；人工复核：hit 1 / near 3 / miss 2 = 7–21%。未命中：A2 例1 缺总领线、B1 例3 开场白单薄。"
+    }
+  ]
+}

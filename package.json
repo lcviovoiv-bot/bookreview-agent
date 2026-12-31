@@ -20,7 +20,8 @@
     "eval": "node src/cli.ts eval",
     "test": "node --test tests/*.test.ts",
     "typecheck": "node tools/typecheck.ts",
-    "gate": "node eval/gate.ts"
+    "gate": "node eval/gate.ts",
+    "answer-key": "node eval/answer-key.ts"
   },
   "engines": {
     "node": ">=24"

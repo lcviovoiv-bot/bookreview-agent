@@ -2000,3 +2000,26 @@ test('D-106 测试 C：Step 7 吸收重复卡后 disagreement 的 commentId 必�
     if (d.commentId) assert.ok(ids.has(d.commentId), `失效分歧条目编号：${d.commentId}`)
   }
 })
+
+
+// ================================================================ D-114 O6：模板问句同块同类只留一条
+
+test('D-114 O6：同块同类「请说明/请补充」模板问句（hint+advice）合并为 1 条', () => {
+  const mk = (summary: string, path: string) => cand({
+    path, quote: '一篇文章', blockId: T1_BLOCK,
+    summary, category: 'style',
+    suggestedTriage: 'hint', suggestedSeverity: 'SUGGESTION', confidence: 'single_pass',
+  })
+  const out = arbitrate(fuseInput({ candidates: [
+    mk('请说明本段所述做法的依据。', 'channel:C8'),
+    mk('请补充本段做法的数据来源。', 'channel:C8'),
+  ] }))
+  assert.equal(out.doc.comments.length, 1, '同块同类模板问句应合并为 1 条')
+})
+
+test('D-114 O6：非同块的模板问句不合并（不受影响）', () => {
+  const out0 = arbitrate(fuseInput({ candidates: [
+    cand({ path: 'channel:C8', quote: '一篇文章', blockId: T1_BLOCK, summary: '请说明本段所述做法的依据。', category: 'style', suggestedTriage: 'hint', suggestedSeverity: 'SUGGESTION', confidence: 'single_pass' }),
+  ] }))
+  assert.equal(out0.doc.comments.length, 1)
+})

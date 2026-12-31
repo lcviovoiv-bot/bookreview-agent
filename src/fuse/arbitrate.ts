@@ -1045,6 +1045,7 @@ function mergeNearDuplicateComments(built: BuiltComment[]): BuiltComment[] {
     if (cur.unanchoredRisk) { out.push(cur); continue }
     const dupIdx = out.findIndex(prev => !prev.unanchoredRisk && (
       isNearDuplicateComment(prev.comment, cur.comment) || isAdviceRestatement(prev.comment, cur.comment)
+      || isTemplateQuestionRestatement(prev.comment, cur.comment)
     ))
     if (dupIdx < 0) { out.push(cur); continue }
     const prev = out[dupIdx]!
@@ -1085,6 +1086,21 @@ function mergeNearDuplicateComments(built: BuiltComment[]): BuiltComment[] {
 
 function mergedSeverity(a: Severity, b: Severity): Severity {
   return severityRank(a) >= severityRank(b) ? a : b
+}
+
+/** D-114 O6：模板问句（「请说明…」「请补充…」）同块同类时只留一条（hint 噪声限产）。 */
+const TEMPLATE_QUESTION_RE = /^(请说明|请补充|请界定|请明确|请交代|请核对)/
+
+function isTemplateQuestionRestatement(a: ReviewComment, b: ReviewComment): boolean {
+  if (a.origin !== 'model' || b.origin !== 'model') return false
+  if (a.actionPolicy !== 'advice' || b.actionPolicy !== 'advice') return false
+  if (a.triage !== 'hint' || b.triage !== 'hint') return false
+  const la = a.location.book
+  const lb = b.location.book
+  if (!la || !lb || la.blockId !== lb.blockId) return false
+  if (a.category !== b.category) return false
+  // 只在「同块同类同为模板问句」时合并（避免误并实质不同的问句）
+  return TEMPLATE_QUESTION_RE.test(a.summary.trim()) && TEMPLATE_QUESTION_RE.test(b.summary.trim())
 }
 
 /** D-098：同锚点 advice 路径的轻微摘要变体（如「篇名/题名标点体例不当」）不单独出卡。 */
