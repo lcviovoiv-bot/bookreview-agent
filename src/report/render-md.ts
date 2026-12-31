@@ -1027,6 +1027,7 @@ function section13(c: Ctx): string {
   out.push(`- 书稿问题条目 **${c.comments.length}** 条（有效裁决）；原始候选 **${c1.total}** 条，保留 **${c1.kept}**、被辩驳 **${c1.rejected}**、合并 **${c1.merged}**、未锚定 **${c1.unanchored}**、未决 **${c1.unknown}**。`)
   out.push(`- 共 **${ex.rounds}** 轮独立审读完成：${(ex.roundsDone ?? []).join('、') || '—'}。`)
   out.push(`- 调用账：实际 **${ex.calls.total}** 次（base ${ex.calls.base}、retry ${ex.calls.retry}、rerun ${ex.calls.rerun}）；硬上限 \`${ex.calls.hardCap === null ? 'null（不限）' : ex.calls.hardCap}\`，触顶 \`${String(ex.calls.hitCap)}\`。`)
+  out.push(`- 还欠什么（未知 / 未决）：**${ex.unknowns ?? c1.unknown}** 条 —— 未完成的窗口 / 通道 / 覆盖不足块。**未覆盖不等于无问题**，详见 \`exhaustive/unknowns.jsonl\`。`)
   out.push('')
   out.push('### 13.2 每轮覆盖（编辑最关心的：有没有漏）')
   out.push('')

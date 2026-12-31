@@ -363,4 +363,10 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 实现：`src/agents/budget.ts`（`BudgetMode='cap'|'unbounded'`，exhaustive `hardCap=null`、永不计 hitCap）；`src/agents/exhaustive-chunks.ts`（contextWindow 0.82 预算+分块）；`run-review` 两轮独立（`/r1` `/r2` 检查点、round2 提示不带 round1 候选）、全量候选 `exhaustive/candidates.{raw,dispositions,rejected,unanchored}.jsonl` + `round-0N.jsonl` + `unknowns.jsonl`；`channels` C1/C2 正逆不互吞（`direction` 顶层）；`audit` 新增 7 条 `exhaustive-*`；`cli` `--exhaustive/--max-recall`、`audit-review` exit 7。
 - **编辑视角**：报告新增 `§13 穷尽审读披露（编辑版）`（一句话结论 / 每轮覆盖 / 上下文分块 / 编辑怎么用；含未锚定·被辩驳·未决披露；普通模式不渲染、§1–§12 不变）；新增 `review_exhaustive` 全量导出（逐条全列、不做 top-N）；`ci-assert` 增 `exhaustive-editor-view`；`gate --exhaustive` 增 `exhaustive-e2e` 步骤。
 - 门禁：`typecheck` PASS；`1297/1297` 单测 PASS；`ci-assert` 16/16 PASS；`gate.ts --exhaustive`（含 e2e-smoke + exhaustive-e2e）全 PASS（`hardCap=null hitCap=false rounds=2`）。
-- 遗留（如实记录）：29 类分类扩展、`exhaustive-probe`（未知探针）尚未落地，`unknowns.jsonl` 目前显式记 0；属于 v2.2 方案 §4.1/§4.4 的剩余 P1。
+- 续做（同日）：`exhaustive-probe.ts` 未知探针（未完成窗口/通道、覆盖不足块 → `unknowns.jsonl` 逐条 scope/round/disclosed）；29 类分类（原 15 + 新 14，`CATEGORIES` / `CATEGORY_LABEL` / `EDITING_CATEGORIES`）；§13 增「还欠什么」行。全量 1302 测试 PASS、ci-assert 16/16。
+
+### 2026-12-31：D-110 v2.2 穷尽审读模式实施
+
+- 发布：`--exhaustive`/`--max-recall`（两轮独立、每轮 4 路透镜、hardCap=null/hitCap=false、contextWindow×0.82 分块、C1/C9 全通道、C1/C2 双方向）；旧 `review` 模式保持原口径与 492 硬上限。
+- 验证：`node tools/typecheck.ts` 0；`node --test tests/*.test.ts` **1293/1293**；`node eval/ci-assert.ts` 15 项；`node eval/gate.ts` 10 步 PASS；`node eval/gate.ts --exhaustive` **11 步 PASS**（新增 `exhaustive-e2e`：review --exhaustive → audit-review → export review_exhaustive）。
+- 产物：`v2.2` 计划 `docs/plan/bookreview_穷尽审读升级方案_v2.2.md`；`review/*.json` 附加 `exhaustive` 元数据及 `exhaustive/` 目录；`review_exhaustive` 导出。审计 7 条新增检查；数据缺口：unknowns 探针（EX-04）以 0 条显式记录占位，未接 LLM 探针；S5 merge 仍为跨轮单 key（见 EX-01 说明）。

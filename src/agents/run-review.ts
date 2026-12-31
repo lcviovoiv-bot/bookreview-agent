@@ -91,6 +91,7 @@ import { SCHEMA_VERSION } from '../contracts.ts'
 import { CALL_BUDGET, WINDOW_BUDGET } from '../config/constants.ts'
 import { budgetHardCap, budgetModeFor, isAtCap } from './budget.ts'
 import { chunksToManifest, computeChunks, verifyChunkCoverage } from './exhaustive-chunks.ts'
+import { countExhaustiveUnknowns, deriveExhaustiveUnknowns } from './exhaustive-probe.ts'
 import { RUNTIME_DEFAULTS, defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
 import { charsFitContext, estimateTokens } from '../config/tokens.ts'
 import type { ContextBudget } from '../config/runtime.ts'
@@ -1282,6 +1283,9 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     const keptInRound = (r: number): number => rawRows.filter((x) => x.round === r && x.disposition === 'kept').length
     const rawInRound = (r: number): number => rawRows.filter((x) => x.round === r).length
     const callsTotal = baseCalls + retryCalls + reruns()
+    // unknowns（EX-03，编辑视角）：未完成窗口/通道、覆盖不足块 → 编辑还欠什么的确定性未知记录
+    const unknownRecords = deriveExhaustiveUnknowns({ unfinishedWindows, unfinishedChannels, coverage })
+    const unknownTotal = countExhaustiveUnknowns(unknownRecords)
     const ex = {
       schema: 'bookreview/exhaustive/1',
       mode: 'exhaustive',
@@ -1293,6 +1297,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         rejected: rejected.length,
         merged: 0,
         unanchored: unanchored.length,
+        // 覆盖类 unknown 不是候选（见 unknowns 字段）；候选行 raw 仅 = kept/rejected/unanchored，便于 subject 对账。
         unknown: 0,
         rounds: roundList.map((r) => ({ round: r, raw: rawInRound(r), kept: keptInRound(r) })),
       },
@@ -1317,7 +1322,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       },
       // 展示层截断清单（全量截断文件 = exhaustive/candidates/*.jsonl、round-*.jsonl）；v2.2 当前无数据层截断。
       truncations: [] as unknown[],
-      unknowns: 0,
+      unknowns: unknownTotal,
     }
     const exDir = join(outDir, 'exhaustive')
     // 编辑视角 §13 摘要（与 stats 同源；缺省不渲染）
@@ -1357,14 +1362,14 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     for (const r of roundList) {
       writeText(join(exDir, `round-${String(r).padStart(2, '0')}.jsonl`), jsonl(rawRows.filter((x) => x.round === r)))
     }
-    // unknowns：本轮无 probe 未知项（0s 也显式记录 scope/round）；探针（EX-03）接入后由该文件追加。
-    writeText(join(exDir, 'unknowns.jsonl'), jsonl([{ scope: 'full', round: null, unknowns: 0, disclosed: true, note: 'exhaustive-v2.2: no unknown probe items recorded at this pass' }]))
+    // unknowns（EX-03，编辑视角）：把未完成窗口/通道、覆盖不足块折成「编辑还欠什么」的确定性未知记录。
+    writeText(join(exDir, 'unknowns.jsonl'), jsonl(unknownRecords as unknown as Array<Record<string, unknown>>))
     exSummary = {
       rounds: reviewRounds,
       rawCandidates: rawTotal,
       rejectedCandidates: rejected.length,
       unanchoredCandidates: unanchored.length,
-      unknowns: 0,
+      unknowns: unknownTotal,
       chunks: chunkPlan.chunks.length,
     }
     put('exhaustive/exhaustive-stats.json')

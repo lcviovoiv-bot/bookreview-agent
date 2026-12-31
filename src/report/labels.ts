@@ -100,6 +100,20 @@ export const CATEGORY_LABEL: Readonly<Record<string, string>> = {
   data: '数据与图表',
   format: '公式排版',
   compliance: '合规与规范',
+  // v2.2 exhaustive 追加 14 类的编辑语
+  number: '数字与数值',
+  date: '日期与纪年',
+  references: '参考文献与著录',
+  proper_noun: '专名与地名',
+  terminology: '术语与提法',
+  formula: '公式与符号',
+  image: '插图与图表',
+  footnote: '脚注与尾注',
+  layout: '版面与版式',
+  omission: '漏字与漏项',
+  spelling_variant: '异形词与规范写法',
+  translation: '译文与译名',
+  romanization: '拼音与罗马化',
 }
 
 /** 知识包（`packId`）的编辑语名称。报告正文只写这个，不写内部包代号。 */

@@ -132,6 +132,8 @@ export interface ExhaustiveReportSummary {
     rounds?: Array<{ round: number; raw: number; kept: number; rejected?: number; unanchored?: number; unknown?: number; merged?: number }>
   }
   /** 未锚定 / 被辩驳 / 未决的编辑处理提示（人话）。 */
+  /** 覆盖/未完成类 unknown 数（来自 unknowns.jsonl，不是候选candidate） */
+  unknowns?: number
   editorHints?: { unanchored: string; rejected: string; unknown: string }
 }
 

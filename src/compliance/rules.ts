@@ -29,6 +29,8 @@ export const ERROR_RATE_THRESHOLD = 1.0
  */
 export const EDITING_CATEGORIES: readonly string[] = [
   'typo', 'punctuation', 'unit', 'numbering', 'duplicate', 'style', 'citation', 'consistency',
+  // v2.2 exhaustive：新类别中属「编校差错」口径的（照常计入 CY/T 266 差错率）
+  'number', 'date', 'references', 'proper_noun', 'terminology', 'spelling_variant', 'romanization', 'omission',
 ]
 
 /**

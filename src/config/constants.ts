@@ -53,7 +53,13 @@ export const AFFAIRS = { chapterTopK: 16, windowTopK: 8, entryMaxChars: 400, war
 export const AFFAIRS_TOP_ENTRIES = 8
 
 /** Allowed risk categories for comments (整合 v1.0 §4.1). Unknown categories are kept as-is by the fuse layer. */
-export const CATEGORIES = ['typo', 'punctuation', 'unit', 'numbering', 'arithmetic', 'citation', 'duplicate', 'consistency', 'logic', 'structure', 'evidence', 'coherence', 'style', 'data', 'compliance'] as const
+export const CATEGORIES = [
+  'typo', 'punctuation', 'unit', 'numbering', 'arithmetic', 'citation', 'duplicate', 'consistency',
+  'logic', 'structure', 'evidence', 'coherence', 'style', 'data', 'compliance',
+  // v2.2 exhaustive 追加 14 类（保留原有 15 类不改名；只增类别）
+  'number', 'date', 'format', 'references', 'proper_noun', 'terminology', 'formula', 'image',
+  'footnote', 'layout', 'omission', 'spelling_variant', 'translation', 'romanization',
+] as const
 
 /** Words that must never appear in an author-facing note (v1.7 §8B.4). */
 export const INTERNAL_TERMS = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION', 'rule_k', 'PROOF_BOOK', 'M-K2', 'M-K3', 'M-K1', 'M-K4', 'M-K5', 'M-K2N', 'PARSE_REF', 'FORMAT_SPEC', 'FAIL', 'verifier', 'confirmState', 'severityOverride', 'actionPolicy'] as const
