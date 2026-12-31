@@ -411,3 +411,11 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - **伴随缺陷（P0-3）**：02 `c-001-465cee51`（confirm/pending）`suggestedEdit={kind:'replace',text:'调换位置',note:'而另一个谚语'}` → **编辑一确认会把「而另一个谚语」替换成「调换位置」**（占位式假替换；`validSuggestedEdit` 只校验 non-empty 与 != slice）。
 - **全面优化方案**（未实施，`docs/plan/复盘_第七篇重审_标准答案对照与漏检根因.md` §5）：**P0-1** 长尾分支做「同簇同锚点替换词多数表决」（复用 `narrowAnchorToEditNote` 定 note 区间，弃 `quote===exactText` 硬等）；**P0-2** longtail ranking 加「像替换」守卫 + 同文本得票优先（score 只用同质比较）；**P0-3** `validSuggestedEdit` 拒绝「调换位置」类占位文本 + `audit-review` 加 `suggestedEdit-not-placeholder` 检查（28→29）；**P1-3** `eval/answer-key.ts` 标准答案对照脚本（P1-4）新旧差异回归 `tools/diff-review.ts`。
 - 未改源码（本轮只出方案 + 文档）；未改 `GLOBAL_CONSTITUTION` / `TASK:` 首行 / 无新 ruleId；工作树其它改动（D-114 的 prompts / arbitrate / answer-key 系另一会话，未碰）。
+
+### 2026-12-31：D-114 篇法判据落地 + 标准答案对照 + 08 重跑验证（hit 1→5 / 7，85.7%）
+
+- 触发：用户「进行优化」→ 按 `docs/plan/复盘_第八篇考点召回与全面优化方案.md`（D-114）的 O1–O10 落地（**O4 rewrite / O9 题型分类器未做**）。基线 `8ea281a`。
+- 改了什么：① **O1 篇法判据**入 `proof.md` / `verifier.md`(第8条) / `completeness.md`(第7条) / `channels/c1.md`（七问：标题空泛、缺总领线的总领句、开场白单薄、并列概括不精练、「完全可以」绝对化、段末缺支撑点、该删的字未删；只 hint/SUGGESTION）；② **O2** `verifier.md`「不报纯主观文风偏好」→「不报**无原文依据**的纯主观文风偏好；**篇法类判断不属「主观文风偏好」**」，lens1/3 留出口；③ **O3** 新增 `eval/answer-key.ts`（scoreAnswerKey 纯函数 + CLI）+ `eval/answer-key/08.json`（7 考点）+ `tests/answer-key.test.ts`；④ **O5** `genreFamilyOf`（改稿案例→rewrite-case）+ bookCardText 增「判据组：…」+ `tests/genre-family.test.ts`；⑤ **O6** 同块同类「请说明/请补充」模板问句去重（`isTemplateQuestionRestatement`）；⑥ **O7/O10** `eval/answer-key-ledger.json` 核分台账 + 复核模板；⑦ **O8** 探针 q6 篇法（PROBE_QUESTIONS 5→6，probe.md、report 文案、mock 同步）。
+- 门禁：`typecheck` 0；`node --test tests/*.test.ts` **1322/1322**；`ci-assert` 21/21；`gate.ts` 10 步 PASS；`gate.ts --exhaustive` 11 步 PASS。
+- **08 重跑**（同 `--exhaustive --precision recall`，42 calls / 0 retry / 2 轮 / raw 154 → 未锚定 0）：**25 条批注**（error 1、suspected 19、hint 5；MAJOR 6、MINOR 14、SUGGESTION 5）；`audit-review` **28/28 PASS**；probe questions=6。**新命中 3 条篇法**：`c-001-a538275d` 例1标题空泛（宜具体化）、`c-001-33d27fe5` 例1序言末补总领句、`c-001-12010873` 开场白单薄。
+- **对照标准答案**：自动口径 hit **1→5**、near 4→2、**miss 2→0**、**hitRate 0.43→0.857**（`审校结果_08/复核_对照标准答案.md`；旧 08 结果存档 `审校结果_08_D114前/`）。
