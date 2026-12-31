@@ -336,3 +336,10 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 原稿：`原稿汇编/02_公文改稿_原稿/07_共产党员网_公文修改五例_原稿.txt`（2266 字节，未改动）；代码基线 `15c2494`（D-106），`HEAD === origin/main`。
 - 结果：`原稿汇编/02_公文改稿_原稿/审校结果_07/`（57 文件，含 report.md/html、review.json、review.effective.json、audit.json、audit-review.json、runtime.json、四件套导出）。
 - 指标：bookmap 6 块 / 22 calls / 0 retries / 0 reruns / 14 ran / 21 条批注（error 3、suspected 16、hint 2、risk 0）/ 判定「可进入编校」（置信：高）/ 编校差错率 13.0719‱ / `audit-review` 21/21 PASS / `unanchored` 0 / 同块重复锚点 0 / `bad_advice = []` / 禁语 clean；五例考点全部覆盖（开头层次不清、内容重复用词随意、穿靴戴帽、希望对象不全、标点前后不一）。
+
+### 2026-12-31：D-108 公文改稿专项升级与第七篇复跑
+
+- 基线：`1b61b6b`（D-107）；原稿 `原稿汇编/02_公文改稿_原稿/07_共产党员网_公文修改五例_原稿.txt`（2266 字节，未改动）；方案：`~/.gemini/antigravity/brain/e14d44cc-5490-4417-879a-1e04f385bb0b/comprehensive_optimization_plan_D108.md`。
+- 升级：`proof.md` 增公文改稿专项七条，`verifier.md`/`completeness.md` 增公文类专项与查漏，`debate.md` 增公文裁决护栏（新增 `tests/prompts-d108.test.ts` 3 条）；不改 `GLOBAL_CONSTITUTION`、不改 `TASK:` 首行、不新增 ruleId。
+- 门禁：`typecheck` PASS；`1261/1261` 单测 PASS；`ci-assert` PASS；`gate.ts` 10 步全 PASS（adversarial 0.148 条/万字）。
+- 第七篇复跑（`审校结果_07/`，57 文件）：6 块 / 22 calls / 0 retries / 0 reruns / 28 条批注（error 0、suspected 24、hint 4、risk 0；MAJOR 14、MINOR 10、SUGGESTION 4）/ 判定「可进入编校」（置信：低）/ `audit-review` 21/21 PASS / `bad_advice=[]` / `unanchored` 0 / 同块重复锚点 0 / 禁语 clean；五类考点全部保留：例1 新增「目的在前、依据在后」语序与「本市」非法律制定主体，例2 重复/用词随意，例3 穿靴戴帽且不再误判「保供应」，例4 补写全市其他各级单位、驻沪部队，例5 标点前后不一。
