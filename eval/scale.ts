@@ -24,7 +24,7 @@
  *   wallMs         = 墙钟（仅参考，不参与任何判定）
  *
  * ── 两种模式 ──────────────────────────────────────────────────────────────────────────────────
- *   run（默认）  ：整本 12 章 / 40 窗全量 arm B 真跑（mock，**不带 K 包**——原因见下），实测 calls / rounds。
+ *   run（默认）  ：整本 12 章 / 40 窗全量 arm B 真跑（mock，默认**不带 K 包**；`--packs` 可开启），实测 calls / rounds。
  *   analytic     ：解析式压测 —— 用 `sliceWindows(bm).length` 得 W、`bm.chapters.length` 得 N，
  *                  calls = **3N + 7W + 12**（run-review.ts 文件头的 arm B 口径：
  *                            S2 章卡 N + 书卡 1 + 台账 N = 2N+1；S4 每窗 7 次 = 7W；S5 章级归并 N；S6 通道 11）
@@ -34,10 +34,10 @@
  *                  （实测 rounds 通常**小于**该上界：阶段切换时 inflight 未回 0，两段并作一轮）
  *                  再用 mock **抽样校准**：只对第 1 章（`chapterIds:['ch01']`）跑一遍 arm B，核对
  *                  「抽样 calls == 3·1 + 7·w1 + 12」与抽样实测 rounds，其余如实披露为「解析估算」。
- *   为什么 run 模式默认不带 K 包：`packs/`（dev mock 包，M-K1 60,019 条）在 30 万字上
- *   `buildChapterAffairs`（src/agents/affairs.ts）实测 **≈378s**（单章 ≈31s），整本 arm B 带包 ≈386s（>5 分钟）。
- *   那个热点不在本任务写范围（src/** 禁改），且 K 层 0 次 LLM 调用、不影响 calls/rounds 口径。
- *   `--packs` 可开启带包真跑（默认关，输出里会披露这一条）。**不要把 386s 的慢跑塞进门禁。**
+ *   30 万字带 K 包的性能：D-066 已把 `buildChapterAffairs`（src/agents/affairs.ts）由逐条
+ *   `chapterText.includes(k)` 字面扫描改为倒排索引。2026-12-31 复测：`--packs --mode run` 整套
+ *  12 章 × 40 窗 × 328 次 mock 调用墙钟 **17.5s**；`buildChapterAffairs` 在 `packs-prod`（76,604+45,133 条）
+ *   上为 **4.4s**。`--packs` 因此可开启带包真跑。**K 层 0 次 LLM 调用、不影响 calls/rounds 口径。**
  *
  * 用法：node eval/scale.ts [--json] [--out <dir>] [--mode run|analytic] [--packs] [--as-of <YYYY-MM-DD>]
  *       [--sample-chapters N]  （analytic 模式的抽样校准章数，默认 1；0 = 不抽样）
@@ -449,8 +449,8 @@ export async function runScale(opts: RunScaleOptions = {}): Promise<ScaleReport>
     prefillReduction = prefillBaselineBytes === 0 ? 0 : reusable / prefillBaselineBytes
     roundReduction = calls === 0 ? 0 : 1 - rounds / calls
     source = 'measured'
-    if (withPacks) notes.push('带 K 包真跑（--packs）：dev mock 包 M-K1 60,019 条 → 30 万字上 buildChapterAffairs 实测 ≈378s（整本 ≈6.4 分钟）')
-    else notes.push('未带 K 包（默认）：K 层 0 次 LLM、不影响 calls/rounds；带包真跑 >5 分钟（热点在 src/agents/affairs.ts 的 buildChapterAffairs），用 --packs 可开启')
+    if (withPacks) notes.push('带 K 包真跑（--packs）：buildChapterAffairs 倒排索引（D-066）后 30 万字整套 runReview 约 17.5s（2026-12-31 复测）。')
+    else notes.push('未带 K 包（默认）：K 层 0 次 LLM、不影响 calls/rounds；带 --packs 可开启 D-066 倒排后的带包真跑（秒级）。')
   } else {
     // ---- 3b) 解析式：calls 用公式、rounds 用并发度 6 模型；再抽样校准
     source = 'analytic'

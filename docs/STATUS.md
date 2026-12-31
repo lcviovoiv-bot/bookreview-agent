@@ -343,3 +343,11 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 升级：`proof.md` 增公文改稿专项七条，`verifier.md`/`completeness.md` 增公文类专项与查漏，`debate.md` 增公文裁决护栏（新增 `tests/prompts-d108.test.ts` 3 条）；不改 `GLOBAL_CONSTITUTION`、不改 `TASK:` 首行、不新增 ruleId。
 - 门禁：`typecheck` PASS；`1261/1261` 单测 PASS；`ci-assert` PASS；`gate.ts` 10 步全 PASS（adversarial 0.148 条/万字）。
 - 第七篇复跑（`审校结果_07/`，57 文件）：6 块 / 22 calls / 0 retries / 0 reruns / 28 条批注（error 0、suspected 24、hint 4、risk 0；MAJOR 14、MINOR 10、SUGGESTION 4）/ 判定「可进入编校」（置信：低）/ `audit-review` 21/21 PASS / `bad_advice=[]` / `unanchored` 0 / 同块重复锚点 0 / 禁语 clean；五类考点全部保留：例1 新增「目的在前、依据在后」语序与「本市」非法律制定主体，例2 重复/用词随意，例3 穿靴戴帽且不再误判「保供应」，例4 补写全市其他各级单位、驻沪部队，例5 标点前后不一。
+
+### 2026-12-31：D-109 M-K2 名录补齐、W-004 移除与性能/真实 API 复核
+
+- M-K2：`packs-prod` 已安装 `M-K2-1.0.1.bpkg`（`profile=prod-baseline`，7,277 条）：person 503、position 310、ordering 55、org 6,109、speech 300；五类底线均达到（org 2,000 / person 500 / position 300 / ordering 50 / speech 300）。原 W-004 已从 `spec/waivers.json` 移除（M-K2 不再依赖豁免）。`packs-prod/installed` 的 `M-K2-1.0.1` SHA 为 `b6cb1a27…fac88fe`。
+  - 数据源：`data-cache/k2/*.jsonl`：`person` 503（公开委员名单）、`ordering` 55、`position` 310、`speech` 300（二十大报告逐句）、`org` 6,109（GB/T 2260 县级行政区派生）。
+- 性能基准：`node eval/scale.ts --packs --mode run --json`：30 万字（309,562 / 12 章 / 40 窗 / 328 calls）整套 17.5 s；`packs-prod` 的 `buildChapterAffairs` 实测 4,440 ms（D-066 已在 `src/agents/affairs.ts` 落地倒排索引）。
+- 真实 API：`eval/eval.ts` 增补 `.env.local` 自动加载和 `--api-key`/`apiKey` 传递（修正此前无凭证）；`--arm A+ --packs packs-prod` 完成 8/8 窗口，长尾召回 56/60（93.3%），B 臂 41 次调用后被网关 401 中断；review 组仍以 mock 场景为主，K 指标仍 fixture 依赖值，未完全清零。
+- 门禁：`typecheck` PASS；`1261/1261` 单测 PASS；`ci-assert` PASS；`eval/gate.ts` 10 步全 PASS（adversarial 0.148 条/万字）。

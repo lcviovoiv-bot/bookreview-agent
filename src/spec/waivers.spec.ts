@@ -264,8 +264,16 @@ export function checkProdProfileWaiverSpec(ledger: WaiverLedger = loadWaiverLedg
 
   const gapped = [mk('M-K3', 'prod-baseline', fullK3), mk('M-K4', 'prod-baseline', fullK4), mk('M-K2', 'prod-baseline', [])]
 
-  // 1. 账本自带 W-004 → 放过（仅 M-K2）
-  const r1 = checkProdProfileWithWaivers(gapped, ledger, 'packs-prod')
+  // 机制自检专用临时豁免（实际 W-004 已于 D-109 移除：M-K2 现达 7277 条基线；不读盘，只是验校验逻辑）
+  const probeWaiver: Waiver = {
+    id: 'W-004', decision: 'D-109', subject: '机制自检用临时豁免',
+    scope: 'spec waivers 自检', reason: '仅验证豁免白名单/到期/目录语义，不写入账本',
+    expiresAt: 'B6-prod', blocksWhenExpired: 'prod-profile', packId: 'M-K2', packsDir: 'packs-prod',
+  }
+  const testLedger: WaiverLedger = { ...ledger, waivers: [...ledger.waivers, probeWaiver] }
+
+  // 1. 测试账本自带临时 W-004 → 放过（仅 M-K2）
+  const r1 = checkProdProfileWithWaivers(gapped, testLedger, 'packs-prod')
   if (!r1.ok) reasons.push(`带 W-004 的 packs-prod 场景应被放过，实测阻断：${r1.blockers.join('；')}`)
   if (!r1.waived.some((w) => w.packId === 'M-K2' && w.waiverId === 'W-004')) reasons.push('W-004 的 waived 披露缺 M-K2')
   if (r1.waived.length !== 1) reasons.push(`waived 应恰为 1 个包（M-K2），实测 ${r1.waived.map((w) => w.packId).join('、')}`)
@@ -277,12 +285,12 @@ export function checkProdProfileWaiverSpec(ledger: WaiverLedger = loadWaiverLedg
   if (!r2.blockers.some((b) => b.includes('M-K2/org'))) reasons.push('无豁免时 blocker 应点出 M-K2/org 缺口')
 
   // 3. 豁免到期 → 必须 FAIL
-  const expiredLedger: WaiverLedger = { ...ledger, currentMilestone: 'B6-prod' }
+  const expiredLedger: WaiverLedger = { ...testLedger, currentMilestone: 'B6-prod' }
   const r3 = checkProdProfileWithWaivers(gapped, expiredLedger, 'packs-prod')
   if (r3.ok) reasons.push('W-004 到期后必须 FAIL（到期自动失效）')
 
   // 4. 目录不匹配 → 必须 FAIL
-  const r4 = checkProdProfileWithWaivers(gapped, ledger, 'packs')
+  const r4 = checkProdProfileWithWaivers(gapped, testLedger, 'packs')
   if (r4.ok) reasons.push('packsDir 不匹配时 W-004 不得放行')
 
   // 5. 全部达底线 → PASS 且无 waived

@@ -238,6 +238,8 @@ export async function runBuildK2(packsDir?: string) {
     origins,
     packsDir,
     profile: meetsProdBaseline ? 'prod-baseline' : 'dev-mock',
+    // 旧包 1.0.0 为 153 条占位（W-004）；D-109 落地补齐五类后升到 1.0.1 以正常安装防回滚
+    version: '1.0.1',
   })
   return { ...res, kindCounts: counts, meetsProdBaseline }
 }

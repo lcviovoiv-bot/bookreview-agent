@@ -3,8 +3,8 @@
  *
  * 口径（不得放宽底线守卫）：
  *  - `assertProdProfile` / `checkPackBaselines` 一字未改：dev-mock 或未达首版底线 → 原样阻断；
- *  - `spec/waivers.json` 的 W-004（packId=M-K2, packsDir=packs-prod, expiresAt=B6-prod）只在
- *    prod-profile 步骤放过 M-K2，并如实披露未达项（`M-K2/org: 153 < 2000` 等）；
+ *  - 2026-12-31（D-109）：M-K2 已补齐五类 2,777 条（> 3,150 底线）并升 `prod-baseline`，原 W-004
+ *    豁免已从 `spec/waivers.json` 移除；本测试保留**临时探针豁免**的语义验证（冻结到期/目录/放行规则）；
  *  - 无豁免 / 豁免到期 / 目录不匹配 / 默认 packs（全 dev-mock）→ 仍然 FAIL。
  */
 import { test } from 'node:test'
@@ -13,31 +13,34 @@ import assert from 'node:assert/strict'
 import {
   checkProdProfileWaiverSpec, checkProdProfileWithWaivers, checkWaivers, loadWaiverLedger, waiverForPack,
 } from '../src/spec/waivers.spec.ts'
-import type { ProdProfileCandidate, WaiverLedger } from '../src/spec/waivers.spec.ts'
+import type { ProdProfileCandidate, Waiver, WaiverLedger } from '../src/spec/waivers.spec.ts'
 import type { PackEntry, PackManifest } from '../src/pack/types.ts'
 
 function mk(packId: string, profile: 'dev-mock' | 'prod-baseline', entries: readonly PackEntry[]): ProdProfileCandidate {
   return { manifest: { packId, profile } as unknown as PackManifest, entries }
 }
 
-test('waivers：W-004 已登记（M-K2 / packs-prod / 未到期 / 字段齐备）', () => {
+/** 仅供机制验证的临时探针豁免（不写入真实账本）。 */
+function probeLedger(): WaiverLedger {
   const ledger = loadWaiverLedger()
-  const w = ledger.waivers.find((x) => x.id === 'W-004')
-  assert.ok(w, 'spec/waivers.json 缺 W-004')
-  assert.equal(w!.decision, 'D-054')
-  assert.equal(w!.packId, 'M-K2')
-  assert.equal(w!.packsDir, 'packs-prod')
-  assert.equal(w!.expiresAt, 'B6-prod')
-  assert.ok(w!.subject.includes('M-K2') && w!.subject.includes('153'))
-  assert.ok(w!.blocksWhenExpired.length > 0)
+  const probe: Waiver = {
+    id: 'W-004', decision: 'D-109', subject: '机制自检用临时豁免',
+    scope: 'tests/prod-profile-waiver.test.ts', reason: '仅验证禁用/到期/目录失效语义，不写入账本',
+    expiresAt: 'B6-prod', blocksWhenExpired: 'prod-profile', packId: 'M-K2', packsDir: 'packs-prod',
+  }
+  return { ...ledger, waivers: [...ledger.waivers, probe] }
+}
+
+test('waivers：W-004 已移除（M-K2 达标，不再依赖豁免）', () => {
+  const ledger = loadWaiverLedger()
+  assert.equal(ledger.waivers.find((x) => x.id === 'W-004'), undefined)
   assert.equal(checkWaivers(ledger).ok, true, checkWaivers(ledger).reasons.join('；'))
-  assert.equal(waiverForPack(ledger, 'M-K2', 'packs-prod')?.id, 'W-004')
-  assert.equal(waiverForPack(ledger, 'M-K2', 'packs'), null, 'W-004 不得放行默认 packs/')
-  assert.equal(waiverForPack(ledger, 'M-K1', 'packs-prod'), null, 'W-004 只覆盖 M-K2')
+  assert.equal(waiverForPack(ledger, 'M-K2', 'packs-prod'), null)
+  assert.equal(waiverForPack(ledger, 'M-K2', 'packs'), null)
 })
 
-test('waivers：W-004 到期 → 豁免自动失效（prod-profile 恢复阻断）', () => {
-  const ledger = loadWaiverLedger()
+test('waivers：豁免到期 → 自动失效（临时探针）', () => {
+  const ledger = probeLedger()
   const expired: WaiverLedger = { ...ledger, currentMilestone: 'B6-prod' }
   assert.equal(waiverForPack(expired, 'M-K2', 'packs-prod'), null)
   const gapped = [mk('M-K2', 'dev-mock', [])]
@@ -49,8 +52,8 @@ test('waivers：prod-profile 豁免语义六条自校验（无豁免/到期/目�
   assert.equal(r.ok, true, r.reasons.join('；'))
 })
 
-test('waivers：W-004 放过 M-K2 但如实披露缺口，不掩盖其它包', () => {
-  const ledger = loadWaiverLedger()
+test('waivers：临时豁免放过 M-K2 但如实披露缺口，不掩盖其它包；M-K1 无豁免必须阻断', () => {
+  const ledger = probeLedger()
   const k4: PackEntry[] = Array.from({ length: 4 }, (_, i) => ({ entryId: `s${i}`, packId: 'M-K4', kind: 'standard', meta: {} }) as PackEntry)
   const k3: PackEntry[] = Array.from({ length: 28_387 }, (_, i) => ({ entryId: `l${i}`, packId: 'M-K3', kind: 'law', meta: { status: '现行有效' } }) as PackEntry)
   const k2: PackEntry[] = Array.from({ length: 153 }, (_, i) => ({ entryId: `o${i}`, packId: 'M-K2', kind: 'org', meta: {} }) as PackEntry)

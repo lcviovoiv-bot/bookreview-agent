@@ -62,6 +62,7 @@ import { errMsg } from '../src/util/errors.ts'
 import { startMockDsapi } from '../tools/mock-dsapi.ts'
 import { runCiAssert } from './ci-assert.ts'
 import { isMainModule as isEntryModule } from '../src/util/platform.ts'
+import { loadDotEnvLocal } from '../src/util/env.ts'
 
 // ================================================================ 类型
 
@@ -161,6 +162,8 @@ export interface RunEvalOptions {
   scenarioPath?: string | null
   packsDir?: string
   asOf?: string
+  /** 真实 API 凭证；缺省读 BOOKREVIEW_API_KEY（与 .env.local 同机） */
+  apiKey?: string
   /** 不在 stdout 打摘要表（库调用 / 测试用） */
   quiet?: boolean
 }
@@ -168,6 +171,8 @@ export interface RunEvalOptions {
 // ================================================================ 常量
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+// 与 src/cli.ts 一致：非单测环境优先加载仓根 .env.local（不覆盖已显式设置的变量）
+loadDotEnvLocal(ROOT)
 const Z_95 = 1.959963984540054
 
 /** 长尾候选类型（与 fuse/matrix.LONGTAIL_TYPES 同口径）。 */
@@ -861,6 +866,7 @@ export async function runEval(opts: RunEvalOptions = {}): Promise<EvalReport> {
             outDir: dir,
             baseUrl,
             model: useMock ? 'mock' : process.env.BOOKREVIEW_MODEL ?? 'dsapi',
+            ...(useMock ? {} : { apiKey: opts.apiKey ?? process.env.BOOKREVIEW_API_KEY }),
             asOf,
             arm,
             precision,
@@ -1144,7 +1150,7 @@ function printSummary(r: EvalReport): void {
 const USAGE = [
   '用法: node eval/eval.ts [--mock] [--out <dir>] [--arm A|A+|B] [--precision accurate|recall]',
   '                     [--planted <dir>] [--probes <dir>] [--scenario <file>] [--packs <dir>]',
-  '                     [--as-of <YYYY-MM-DD>] [--json]',
+  '                     [--as-of <YYYY-MM-DD>] [--api-key <key>] [--json]',
   '',
   '  缺 eval/planted-book/{planted-book.md,expected.json} 时以 SKIP 退出 0。',
   '  退出码：0 = ok 或 skipped；1 = 有阈值未达标。',
@@ -1173,6 +1179,7 @@ function parseCli(argv: string[]): { opts: RunEvalOptions; json: boolean; help: 
     else if (a === '--no-scenario') opts.scenarioPath = null
     else if (a === '--packs') { const v = take(); if (v) opts.packsDir = v }
     else if (a === '--as-of') { const v = take(); if (v) opts.asOf = v }
+    else if (a === '--api-key') { const v = take(); if (v) opts.apiKey = v }
     else if (a === '--arm') {
       const v = take()
       if (v === 'A' || v === 'A+' || v === 'B') opts.arm = v
