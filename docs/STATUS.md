@@ -419,3 +419,15 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 门禁：`typecheck` 0；`node --test tests/*.test.ts` **1322/1322**；`ci-assert` 21/21；`gate.ts` 10 步 PASS；`gate.ts --exhaustive` 11 步 PASS。
 - **08 重跑**（同 `--exhaustive --precision recall`，42 calls / 0 retry / 2 轮 / raw 154 → 未锚定 0）：**25 条批注**（error 1、suspected 19、hint 5；MAJOR 6、MINOR 14、SUGGESTION 5）；`audit-review` **28/28 PASS**；probe questions=6。**新命中 3 条篇法**：`c-001-a538275d` 例1标题空泛（宜具体化）、`c-001-33d27fe5` 例1序言末补总领句、`c-001-12010873` 开场白单薄。
 - **对照标准答案**：自动口径 hit **1→5**、near 4→2、**miss 2→0**、**hitRate 0.43→0.857**（`审校结果_08/复核_对照标准答案.md`；旧 08 结果存档 `审校结果_08_D114前/`）。
+
+### 2026-12-31：D-115 方案实施（全面升级优化）—— 长尾簇 suggestedEdit 保留 / 占位假替换守卫 / answer-key 01–07（D-116）
+
+- 触发：用户「全面升级优化」→ 按 `docs/plan/复盘_第七篇重审_标准答案对照与漏检根因.md`（D-115）的 P0-1/P0-2/P0-3 + P1-3/P1-4 落地。基线 `945364e`。
+- **P0-3 占位假替换守卫**（`src/fuse/arbitrate.ts` `isPlaceholderEditText()`）：`validSuggestedEdit` 对 `kind:'replace'` 的 `text` 做**闭集**指令式占位检测（调换位置/互换位置/删除/删去/删掉/划去/移动…）→ 命中返回 null（该条退化为无替换文本的 advice）。**不许**用「零共享字」这类统计启发式（实测会误杀 第一←首先、陈独秀←胡适、顺应←调理、要想←能够、即←既）。新增 `audit-review` 第 29 条检查 `suggestedEdit-not-placeholder`（28→29；旧 21 + 此 1 = 22，exhaustive 7 条并存 → 29）。
+- **P0-2 longtail ranking 守卫**：`planModelCluster` 长尾分支排序在 wordlist 之后加「`suggestedEdit` 是否像真替换」一档（`ltReplacementGood`：非占位 replace = 2、其它=1、占位=0）→ 占位 text（score 0.95「调换位置」）不再压过 0.94 的「另一些…」。
+- **P0-1 同簇同锚点替换词多数表决**：投票不再要求 `s.quote === exactText` 硬等（改「`charStart..charEnd` 与本簇锚点区间有重叠」即可投，含 longtail 候选）；**tie-break 修正**：labels 多 → **非空白-only 替换优先**（「传男不传 女→传男不传女」只是删空格，与「传女不传男」同票时不得赢）→ 更窄 span → 更高 score；note 取该文本得票候选中最窄的 note/quote 切片（03: 484–490『传男不传 女』）。修了一个实现 bug：假 `new Set(Array.from({length:n}))` 去重后 size=1 → 比反。
+- **P1-3** `eval/answer-key/01…07.json` 7 份标准答案考点表（01 19 / 02 16 / 03 12 / 04 13 / 05 17 / 06 15 / 07 5 条）+ `eval/gate.ts` 增可选步 `--answer-key-dir <汇总父目录>`（披露，不扳门）。**P1-4** 新增 `tools/diff-review.ts`（新旧 review.json 文本块 lost/gained + 按 answer-key keywords 逐考点 lost/gained；本轮用它复现 02 B12 掉分）。
+- **受控重放（同 D-113 raw 候选，新仲裁）**：02 → `一些气象谚语`（note『另一个谚语』）**B12 命中**（此前 miss）；03 → **`传女不传男`**（note『传男不传 女』）**C06 命中**（此前 11/12）。03 由 11/12 → 12/12；02 15 hit + 1 near（B16 由 miss→near）。
+- **门禁**：`typecheck` 0；`node --test tests/*.test.ts` **1332/1332**（+10 新测试：D-116 P0-1/P0-2/P0-3、isPlaceholderEditText、audit 新检查、answer-key 数据、diff-review、tie-break）；`ci-assert` 21/21；`gate.ts` 8/8（skip-eval）+ `--exhaustive` 6/6（skip-eval）；`gate.ts --answer-key-dir` 打印 01 18/19 · 02 15/16 · 03 11/12 · 04 13/13 · 05 17/17 · 06 15/15 · 07 5/5 · 08 5/7。
+- **真实 API 重跑（`--exhaustive --precision recall`，`57892` / `wb-cn/auto` / `packs-prod`）**：02 第一次重跑 49 条 / **另一些✓**（`c-001-47badb33` text『而另一些谚语』）/ audit 29/29 / 判定 可进入编校 高；03 重跑 63 条 / 11/12（C06 仍未命中，该次候选集只出「传男不传女」（删空格）类）；**重跑有随机性**：02 二次重跑 14+1near（B12/B16 均不中）、03 一次重跑 11/12 → 重跑数字不稳定（原始 D-113 输出已归档 `审校结果_02_D115前` / `审校结果_03_D115前`；D-116 各次重跑存 `审校结果_02_D116第一次` / `审校结果_02_D116第二次` / `审校结果_03_D116第一次`）。
+- 重跑是**抽样**（每篇 42 calls 的 LLM 调用结果不同）→ 不能拿单次重跑论成败；**改动的机制正确性以受控重放（同 raw → 新仲裁）为准**。
