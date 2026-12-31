@@ -351,3 +351,8 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 性能基准：`node eval/scale.ts --packs --mode run --json`：30 万字（309,562 / 12 章 / 40 窗 / 328 calls）整套 17.5 s；`packs-prod` 的 `buildChapterAffairs` 实测 4,440 ms（D-066 已在 `src/agents/affairs.ts` 落地倒排索引）。
 - 真实 API：`eval/eval.ts` 增补 `.env.local` 自动加载和 `--api-key`/`apiKey` 传递（修正此前无凭证）；`--arm A+ --packs packs-prod` 完成 8/8 窗口，长尾召回 56/60（93.3%），B 臂 41 次调用后被网关 401 中断；review 组仍以 mock 场景为主，K 指标仍 fixture 依赖值，未完全清零。
 - 门禁：`typecheck` PASS；`1261/1261` 单测 PASS；`ci-assert` PASS；`eval/gate.ts` 10 步全 PASS（adversarial 0.148 条/万字）。
+
+### 2026-12-31：穷尽审读升级方案 v2.1 审查与 v2.2 修订
+
+- 对 v2.1（`fd87aad`）逐条对照当前代码；P0 = 覆盖分母（`coveredBy = windows × passesPerWindow`，不是窗口数）、上下文窗口（无调用上限 ≠ 单请求无限长）、`audit-review` 不读新数据、第二轮检查点串 key、`hardCap=null` 全链路类型；P1 = 伪 `maxIssues 300` 截断、`CATEGORIES` 漏 `numbering/arithmetic/coherence`、C1/C2 方向被 `seen` 合并、`audit` 退出码 3/7/8。
+- 新增 `docs/plan/bookreview_穷尽审读升级方案_v2.2.md`（保留 v2.1）；`docs/plan/README.md` 已登记。
