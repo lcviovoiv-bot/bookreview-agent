@@ -1232,7 +1232,7 @@ function planModelCluster(
         // 只要候选的替换文本落在本簇锚点区间内（或 quote 与之重叠），一并计票（含长尾候选）。
         // 此前：s.quote === exactText 硬等 → 03 篇「传女不传男」的 quote 是 484–490（4 字），
         // ownAnchor 是 474–502 → 投不出来，好词被静默丢弃。
-        const votes = new Map<string, { labels: Set<string>; minSpan: number; bestScore: number }>()
+        const votes = new Map<string, { labels: Set<string>; minSpan: number; bestScore: number; wsOnly: boolean }>()
         const inCluster = (s: ModelCandidate): boolean => {
           if (s.debate === 'rejected') return false
           const cs = typeof s.charStart === 'number' ? s.charStart : null
@@ -1241,6 +1241,10 @@ function planModelCluster(
           if (ce <= ownAnchor.charStart || cs >= ownAnchor.charEnd) return false // 无重叠
           return true
         }
+        // 只改空白（「传男不传 女」→「传男不传女」）的替换：去空格 ≠ 改语义。
+        // 同票时优先「有语义差异」的替换词（D-116 实测：03 重跑 传男不传女[6 字,2 票] 与 传女不传男[6 字,2 票] 打平，
+        // 若不区分就会随机挑中「只是删空格」的那条 → 官方考点 传女不传男 落选）。
+        const isWhitespaceOnlyText = (txt: string): boolean => txt.replace(/\s+/g, '') === exactText.replace(/\s+/g, '')
         for (const s of models) {
           if (!inCluster(s)) continue
           const lbl = pathLabel(s.path)
@@ -1248,20 +1252,34 @@ function planModelCluster(
           const se = validSuggestedEdit(s.suggestedEdit)
           if (!se || se.kind !== 'replace' || !se.text.trim() || se.text === exactText) continue
           const span = (typeof s.charEnd === 'number' && typeof s.charStart === 'number') ? s.charEnd - s.charStart : exactText.length
-          const cur = votes.get(se.text) ?? { labels: new Set<string>(), minSpan: Number.POSITIVE_INFINITY, bestScore: 0 }
+          const cur = votes.get(se.text) ?? { labels: new Set<string>(), minSpan: Number.POSITIVE_INFINITY, bestScore: 0, wsOnly: true }
           cur.labels.add(lbl)
           cur.minSpan = Math.min(cur.minSpan, span)
           cur.bestScore = Math.max(cur.bestScore, typeof s.score === 'number' ? s.score : 0)
+          if (!isWhitespaceOnlyText(se.text)) cur.wsOnly = false
           votes.set(se.text, cur)
         }
         let bestText = ''
         let bestCount = 0
         let bestSpan = Number.POSITIVE_INFINITY
+        let bestWs = true
+        let bestScore = 0
+        // 排序键（确定性）：labels 多 → 非空白替换优先 → 更窄 span → 更高 score → 先到者
+        // 注意：不要用 `new Set(Array.from({length: bestCount}))` 造「假 labels 集」来比 size ——
+        // 全是 undefined 的 Set 去重后 size=1，会把 tie-break 比反（D-116 修复时踩过）。
         for (const [txt, v] of votes) {
-          if (v.labels.size > bestCount || (v.labels.size === bestCount && v.minSpan < bestSpan)) {
+          const isBetter =
+            bestCount === 0 ? true
+            : v.labels.size !== bestCount ? v.labels.size > bestCount
+            : v.wsOnly !== bestWs ? !v.wsOnly
+            : v.minSpan !== bestSpan ? v.minSpan < bestSpan
+            : v.bestScore > bestScore
+          if (isBetter) {
             bestCount = v.labels.size
             bestText = txt
             bestSpan = v.minSpan
+            bestWs = v.wsOnly
+            bestScore = v.bestScore
           }
         }
         if (bestCount >= 2 && bestText) {
