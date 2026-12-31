@@ -3,6 +3,12 @@
 > 状态：`TODO` → `DOING`（已派单）→ `REVIEW`（工程师完成，审查员在验）→ `DONE`（审查员 PASS）→ `FIX`（FAIL 退回修）
 > 唯一任务状态源是共享 Team 任务板；本表是人读快照。门禁：`node eval/gate.ts`。
 
+## 结论（2026-12-31 迁移收尾）
+
+**项目已迁入 `/Users/flunent/BookReview`，本工作区即 bookreview 项目根**。原 `default-workspace/bookreview` 已清除，默认工作区不再有 bookreview 副本；今后任务只在本工作区开展。详见 [`docs/MIGRATION-2026-12-31.md`](MIGRATION-2026-12-31.md)。
+- 迁移后 HEAD：`fb64a8b`（工作树干净）；门禁实测：typecheck 0 错、`node --test tests/*.test.ts` **1308/1308**、`ci-assert` 21/21、`gate.ts` 10 步 PASS、`gate.ts --exhaustive` 11 步 PASS。
+- 同工作区并存的 Python 脚手架（`src-python/`、`examples/`、`config/`、`pyproject.toml`、`.venv/`）已被 `.gitignore` 忽略，不属于 bookreview-agent 仓库。
+
 ## 结论（2026-12-21 收尾）
 
 **v1.7 偏离修复全部 DONE**：`docs/AUDIT-SPEC-v1.7.md` 17 项偏离（1 BLOCKER + 8 MAJOR + 6 MINOR + 2 INFO，D-055）全部修复并经独立复核（16 ✅ + M-2 复核后接通 reportCtx）；决策见 D-054（知识包底线优先于包体）/ D-055（全量修复）。
