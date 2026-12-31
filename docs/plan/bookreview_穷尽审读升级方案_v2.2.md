@@ -3,7 +3,7 @@
 **状态**：审查后修订版，可直接实施（取代 v2.1；v2.1 保留作历史对照）  
 **日期**：2026-12-31  
 **审查基线**：`fd87aad`（v2.1 入库）+ 当前工作树（D-109；1,261 条单测全绿）  
-**适用仓库**：`/Users/flunent/Documents/deepseek-harness/default-workspace/bookreview`  
+**适用仓库**：`/Users/flunent/BookReview`  
 **默认目标**：召回优先，尽量找出书稿中可指认的问题；**调用次数与候选条数不设硬上限**，但**单次请求的模型上下文窗口仍是物理上限**，不把两者混为一谈。
 
 > 本文件仅约束 `review --exhaustive`；A/A+/B 与旧门禁保持原样。v2.2 修正 v2.1 经审查发现的 6 个 P0 与 6 个 P1：`coveredBy` 并不等于窗口数、无 token 上限与模型上下文窗口的区别、审计数据缺口、第二轮检查点、`hardCap=null` 全链路类型、不存在的“300/`maxIssues`”截断、分类清单、C1/C2 方向去重、`runDiagnostics` 的真实数据通路等。

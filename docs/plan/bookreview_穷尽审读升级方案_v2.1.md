@@ -2,7 +2,7 @@
 
 **状态**：可直接实施  
 **日期**：2026-12-31  
-**适用仓库**：`/Users/flunent/Documents/deepseek-harness/default-workspace/bookreview`  
+**适用仓库**：`/Users/flunent/BookReview`  
 **实施者**：任意 engineer / reviewer / 新 agent  
 **默认目标**：把书稿中**所有可发现问题**找出来；召回优先；**不因 token 消耗或调用次数截断**。
 
