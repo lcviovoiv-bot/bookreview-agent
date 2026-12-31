@@ -33,6 +33,8 @@ import { ftsMatch } from '../../pack/index-sqlite.ts'
 import type { LedgerStore, LedgerEntry } from '../../structure/ledger.ts'
 import { TYPED_LEDGER_BOOKS, TYPED_LEDGER_LABELS } from '../../structure/ledger.ts'
 import type { Window } from '../windows.ts'
+import { computeChunks } from '../exhaustive-chunks.ts'
+import type { ExhaustiveChunk } from '../exhaustive-chunks.ts'
 import { errMsg } from '../../util/errors.ts'
 import { logger } from '../../util/logger.ts'
 import { CHANNEL_NAMES, CHANNEL_TASKS, renderPromptSegments } from '../prompts.ts'
@@ -60,8 +62,18 @@ export interface ChannelOptions {
   /**
    * bookContext 输入上限（默认 0 = 32k 微摘要模式；显式 number = 大上下文直读全书）。
    * v2.0：0 不再回退 60,000 硬截断。
+   * v2.2 exhaustive 下仅作单 chunk 的字符预算上限（>0 时生效）；不再把整本书塞进一次调用。
    */
   maxBookChars?: number
+  /**
+   * v2.2 exhaustive：按 `contextWindow` 分块直读全书（§3.4），不进入 32k 微摘要。
+   * 与 `contextWindow` 二选一触发：`exhaustive === true` 或 `contextWindow !== undefined`。
+   */
+  exhaustive?: boolean
+  /** v2.2 exhaustive：上下文窗口（token，缺省 32,000）；分块预算 = floor(contextWindow * 0.82)。 */
+  contextWindow?: number
+  /** v2.2 exhaustive：分块预算比例（缺省 0.82）。 */
+  budgetRatio?: number
   /** 微摘要模式目标预算（默认 32,000；由 opts.maxBookChars 显式 >0 时忽略）。 */
   microSummaryChars?: number
   /** 内存 FTS 索引（src/pack/index-sqlite.ts openIndexSqlite/buildIndexSqlite）；提供时按通道关键词精准调块。 */
@@ -199,16 +211,17 @@ export function chapterMicroSummary(bm: BookMap, ctx: ChannelContext, chapterId:
 export const BODY_BLOCKS_IN_MICRO = 2
 export const BODY_CHARS_PER_BLOCK = 150
 
-/** 四本强类型台账（v2.0 §3.4）正文摘要；未启用时为空串。 */
+/** 四本强类型台账（v2.0 §3.4）正文摘要；未启用时为空串。maxLinesPerBook=0 表示不限（v2.2 exhaustive）。 */
 export function typedLedgerTextOf(ledger: LedgerStore | undefined, maxLinesPerBook = 40): string {
   if (!ledger) return ''
   const hasTyped = TYPED_LEDGER_BOOKS.some((book) => Array.isArray((ledger as Partial<LedgerStore>)[book]))
   if (!hasTyped) return ''
+  const limit = maxLinesPerBook === 0 ? Infinity : Math.max(0, Math.floor(maxLinesPerBook))
   const lines: string[] = []
   for (const book of TYPED_LEDGER_BOOKS) {
     const arr = (ledger as Partial<LedgerStore>)[book] ?? []
     lines.push(`## ${book}（${TYPED_LEDGER_LABELS[book]}；${arr.length} 条）`)
-    for (const e of (arr as LedgerEntry[]).slice(0, Math.max(0, maxLinesPerBook))) {
+    for (const e of (arr as LedgerEntry[]).slice(0, limit)) {
       const at = e.blockId ? ` @${e.blockId}${e.charStart !== undefined ? `:${e.charStart}-${e.charEnd ?? ''}` : ''}` : ''
       lines.push(`- [${e.claimId}] ${e.kind}/${e.stage} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${e.note ? `（${e.note}）` : ''}${at}`)
     }
@@ -425,28 +438,33 @@ function appendMechanicalFindings(text: string, mf: MechFinding[] | undefined): 
   return `${text}\n\n## 机械层命中（只读参照）\n${lines.join('\n')}`
 }
 
-/** 台账摘要（C2 的 {{ledgerText}}）：三本各列前若干条，带 claimId / 锚点；四本启用时并列追加。 */
+/**
+ * 台账摘要（C2 的 {{ledgerText}}）：三本各列前若干条，带 claimId / 锚点；四本启用时并列追加。
+ * maxLines=0 表示不限（v2.2 exhaustive 全量，不再 200/40 截断）；旧默认 200 / 40 不变。
+ */
 export function ledgerTextOf(ledger: LedgerStore | undefined, maxLines = 200): string {
   if (!ledger) return '（无台账）'
+  const limit = maxLines === 0 ? Infinity : Math.max(0, Math.floor(maxLines))
   const lines: string[] = []
   for (const book of ['terms', 'claims', 'crossRefs'] as const) {
     const arr = Array.isArray(ledger[book]) ? ledger[book] : []
     lines.push(`## ${book}（${arr.length} 条）`)
-    for (const e of arr.slice(0, maxLines)) {
+    for (const e of arr.slice(0, limit)) {
       const at = e.blockId ? ` @${e.blockId}${e.charStart !== undefined ? `:${e.charStart}-${e.charEnd}` : ''}` : ''
       lines.push(`- [${e.claimId}] ${e.kind}/${e.stage} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${at}`)
     }
   }
-  const typed = typedLedgerTextOf(ledger, Math.max(1, Math.floor(maxLines / 4)))
+  const typed = typedLedgerTextOf(ledger, maxLines === 0 ? 0 : Math.max(1, Math.floor(maxLines / 4)))
   if (typed) lines.push(typed)
   return lines.join('\n')
 }
 
-/** 引文审计摘要（C5 的 {{citationAudit}}）。 */
-export function citationAuditText(audit: CitationAudit | undefined): string {
+/** 引文审计摘要（C5 的 {{citationAudit}}）；maxEntries=0 表示不限（v2.2 exhaustive），旧默认 60 不变。 */
+export function citationAuditText(audit: CitationAudit | undefined, maxEntries = 60): string {
   if (!audit) return '（无引文审计）'
+  const limit = maxEntries === 0 ? Infinity : Math.max(0, Math.floor(maxEntries))
   const brief = {
-    entries: Array.isArray(audit.entries) ? audit.entries.slice(0, 60) : [],
+    entries: Array.isArray(audit.entries) ? audit.entries.slice(0, limit) : [],
     citedIds: audit.citedIds ?? [],
     missingRefs: audit.missingRefs ?? [],
     uncited: audit.uncited ?? [],
@@ -494,6 +512,107 @@ function allBlockIds(bm: BookMap): string[] {
   return (bm.blocks ?? []).filter((b) => b && typeof b.blockId === 'string').map((b) => b.blockId)
 }
 
+// ---------------------------------------------------------------- v2.2 exhaustive 分块通道
+
+type ChunkDirection = '正序' | '逆序'
+
+/** exhaustive 触发判定：`exhaustive: true`，或显式传入 `contextWindow`（未显式 false）。 */
+function isExhaustiveChannel(opts: ChannelOptions): boolean {
+  return opts.exhaustive === true || (opts.exhaustive !== false && opts.contextWindow !== undefined)
+}
+
+/** 分块上下文共用的书头构成：书卡 + 全目录 + 全部章卡（不随 chunk 只含本块而缩水，跨章信息保留）。 */
+function chunkHeadBase(bm: BookMap, ctx: ChannelContext, direction: ChunkDirection): string {
+  const chapters = (bm.chapters ?? []).slice()
+  if (direction === '逆序') chapters.reverse()
+  const lines: string[] = ['## 书卡', bookCardText(ctx.bookCard), '', `## 目录（${direction}）`]
+  lines.push(chapters.map((c) => `${c.chapterId} ${c.title}（${c.charCount} 字）`).join('\n') || '（无章节）')
+  const cards: string[] = []
+  for (const c of chapters) {
+    const t = chapterCardText(ctx.chapterCards?.[c.chapterId])
+    if (t) cards.push(`### ${c.chapterId}\n${t}`)
+  }
+  if (cards.length > 0) lines.push('', '## 章卡', cards.join('\n'))
+  return lines.join('\n')
+}
+
+/** 分块书头 + 分块说明（明确本请求只含第几块，防止其它块被当成缺失）。 */
+function chunkHead(bm: BookMap, ctx: ChannelContext, direction: ChunkDirection, chunk: ExhaustiveChunk | null): string {
+  const total = chunk ? chunk.totalChunks : 1
+  const idx = chunk ? chunk.chunkIndex : 1
+  const id = chunk ? chunk.chunkId : 'chunk-001'
+  return `${chunkHeadBase(bm, ctx, direction)}\n\n## 分块说明\n本请求为全书第 ${idx}/${total} 块（${id}）；本请求只发送该块正文的逐字原文，其余块另行发送，请勿把本块未包含的块视为缺失。`
+}
+
+/**  * 只渲染某 chunk 覆盖的块原文（整块不截断；split 的块只渲染该子区间）。
+ * 章序按 C1/C2 方向（逆序时反转章序列），章内保留原块序；未归入任何章的块兜底追加。
+ */
+function chunkBodyText(bm: BookMap, chunk: ExhaustiveChunk | null, direction: ChunkDirection): string {
+  if (!chunk) return ''
+  const byId = new Map<string, { text: string; chapterId?: string }>()
+  for (const b of bm.blocks ?? []) {
+    if (b && typeof b.blockId === 'string') byId.set(b.blockId, { text: typeof b.text === 'string' ? b.text : '', chapterId: (b as { chapterId?: string }).chapterId })
+  }
+  const byBlock = new Map<string, { charStart: number; charEnd: number }[]>()
+  for (const seg of chunk.segments ?? []) {
+    const arr = byBlock.get(seg.blockId)
+    if (arr) arr.push({ charStart: seg.charStart, charEnd: seg.charEnd })
+    else byBlock.set(seg.blockId, [{ charStart: seg.charStart, charEnd: seg.charEnd }])
+  }
+  const chapters = (bm.chapters ?? []).slice()
+  if (direction === '逆序') chapters.reverse()
+  const out: string[] = []
+  const used = new Set<string>()
+  for (const c of chapters) {
+    const parts: string[] = []
+    for (const id of c.blockIds ?? []) {
+      if (used.has(id)) continue
+      const list = byBlock.get(id)
+      if (!list) continue
+      used.add(id)
+      const text = byId.get(id)?.text ?? ''
+      for (const sg of list) parts.push(`〔${id}〕${text.slice(sg.charStart, sg.charEnd)}`)
+    }
+    if (parts.length > 0) out.push(`### ${c.chapterId} ${c.title}\n${parts.join('\n')}`)
+  }
+  const orphan: string[] = []
+  for (const id of chunk.blockIds) {
+    if (used.has(id)) continue
+    used.add(id)
+    const text = byId.get(id)?.text ?? ''
+    for (const sg of byBlock.get(id) ?? []) orphan.push(`〔${id}〕${text.slice(sg.charStart, sg.charEnd)}`)
+  }
+  if (orphan.length > 0) out.push(`### （章节外块）\n${orphan.join('\n')}`)
+  return out.join('\n')
+}
+
+/** 非 C1/C2 通道的 exhaustive 分块上下文（书眉 + 本块正文 + 机械层命中）。 */
+function buildChunkBookContext(bm: BookMap, ctx: ChannelContext, chunk: ExhaustiveChunk | null): string {
+  let text = `${chunkHead(bm, ctx, '正序', chunk)}\n\n## 本块正文（逐块，〔blockId〕前缀；原文逐字，不截断）\n${chunkBodyText(bm, chunk, '正序')}`
+  return appendMechanicalFindings(text, ctx.mechanicalFindings)
+}
+
+/** C1/C2 分块上下文（按方向：正序 / 逆序；跨章层来自全目录 + 全章卡）。 */
+function buildChunkOrderContext(bm: BookMap, ctx: ChannelContext, chunk: ExhaustiveChunk | null, direction: ChunkDirection): string {
+  return `${chunkHead(bm, ctx, direction, chunk)}\n\n## 本块正文（逐块，〔blockId〕前缀；原文逐字，不截断）\n${chunkBodyText(bm, chunk, direction)}`
+}
+
+/** 估算请求中除 chunk 正文以外的固定开销（模板 + 书题 + 台账 + 引文审计 + 机械命中 + 用户要求），用于分块预算。 */
+function exhaustivePromptOverhead(bm: BookMap, ctx: ChannelContext, channel: ChannelTask, opts: ChannelOptions): number {
+  let template = 1000
+  try {
+    template = renderPromptSegments(channel, { direction: '正序', bookContext: '', ledgerText: '', citationAudit: '' }).full.length
+  } catch {
+    template = 1000
+  }
+  let extra = chunkHeadBase(bm, ctx, '正序').length + 200
+  if (channel === 'C2') extra += ledgerTextOf(ctx.ledger, 0).length + 1
+  if (channel === 'C5') extra += citationAuditText(ctx.citationAudit, 0).length + 1
+  if (!BIDIRECTIONAL.has(channel)) extra += appendMechanicalFindings('', ctx.mechanicalFindings).length
+  const user = typeof opts.userPrompt === 'string' ? opts.userPrompt.trim().length : 0
+  return template + extra + user + 256
+}
+
 function channelNorm(n: string): string {
   const s = String(n ?? '').trim().toUpperCase()
   return s.startsWith('C') && s.length <= 3 ? s : s
@@ -503,7 +622,10 @@ const BIDIRECTIONAL: ReadonlySet<string> = new Set(['C1', 'C2'])
 
 /**
  * 单通道的完整结果（含 calls / retries / warnings / unanchored / failed）。
- * 正常 1 次调用；C1/C2 为 2 次（正序 + 逆序，并集去重）。
+ * 正常 1 次调用；C1/C2 为 2 次（正序 + 逆序）。
+ * v2.2 exhaustive：按 contextWindow 分块，每块发一次调用（C1/C2 每块正/逆各一次）；候选去重按
+ * 「方向 + 锚点」，正反方向不互相吞并；每条候选顶层带 `direction`（正序|逆序）。
+ * 非 exhaustive：参数语义与旧版（maxBookChars=0 走 32k 微摘要）保持不变。
  */
 export async function runChannelDetailed(
   n: ChannelTask | string,
@@ -525,17 +647,49 @@ export async function runChannelDetailed(
   const searchIds = allBlockIds(bm)
   const seen = new Map<string, ModelCandidate>()
   let anyOk = false
+  let failedRequests = 0
 
-  for (const direction of directions) {
+  // v2.2 exhaustive：按 chunk 发请求；非 exhaustive 沿用旧的一次/方向。
+  const exhaustive = isExhaustiveChannel(opts)
+  const requests: { direction: '正序' | '逆序'; chunk: ExhaustiveChunk | null }[] = []
+  if (exhaustive) {
+    const overhead = exhaustivePromptOverhead(bm, ctx, channel, opts)
+    const plan = computeChunks(bm, {
+      contextWindow: opts.contextWindow,
+      budgetRatio: opts.budgetRatio,
+      promptHeadChars: overhead,
+      maxChunkChars: typeof opts.maxBookChars === 'number' && opts.maxBookChars > 0 ? Math.floor(opts.maxBookChars) : undefined,
+    })
+    for (const direction of directions) {
+      if (plan.chunks.length === 0) requests.push({ direction, chunk: null })
+      else for (const chunk of plan.chunks) requests.push({ direction, chunk })
+    }
+  } else {
+    for (const direction of directions) requests.push({ direction, chunk: null })
+  }
+
+  for (const req of requests) {
+    const direction = req.direction
+    const chunk = req.chunk
     const promptOpts: ChannelOptions = { ...opts, channel } as ChannelOptions & { channel?: string }
+    // v2.2 exhaustive：不再走进 32k 微摘要；按 chunk 只读本块原文（含 C1/C2 正/逆序与全目录/全章卡）。
+    let bookContext: string
+    if (exhaustive) {
+      bookContext = BIDIRECTIONAL.has(channel)
+        ? buildChunkOrderContext(bm, ctx, chunk, direction)
+        : buildChunkBookContext(bm, ctx, chunk)
+    } else {
+      bookContext = BIDIRECTIONAL.has(channel)
+        ? orderChapters(bm, direction, maxChars, ctx)
+        : buildBookContext(bm, ctx, maxChars, promptOpts)
+    }
     const vars: Record<string, string | number> = {
       direction,
-      bookContext: BIDIRECTIONAL.has(channel)
-        ? orderChapters(bm, direction, maxChars, ctx)
-        : buildBookContext(bm, ctx, maxChars, promptOpts),
+      bookContext,
     }
-    if (channel === 'C2') vars.ledgerText = ledgerTextOf(ctx.ledger)
-    if (channel === 'C5') vars.citationAudit = citationAuditText(ctx.citationAudit)
+    // v2.2 exhaustive：台账 / 引文审计不再截断（0=不限）；旧模式默认 200/40/60 不变。
+    if (channel === 'C2') vars.ledgerText = ledgerTextOf(ctx.ledger, exhaustive ? 0 : undefined)
+    if (channel === 'C5') vars.citationAudit = citationAuditText(ctx.citationAudit, exhaustive ? 0 : undefined)
     const prompt = renderPromptSegments(channel, vars)
     if (typeof opts.userPrompt === 'string' && opts.userPrompt.trim() !== '') {
       const up = opts.userPrompt.trim()
@@ -565,7 +719,9 @@ export async function runChannelDetailed(
       }
     }
     if (!ok) {
-      warnings.push(`${channel}（${direction}）失败（已重试 ${retries} 次）: ${lastErr || 'unknown'}`)
+      failedRequests += 1
+      const tag = chunk ? `${direction}/${chunk.chunkId}` : direction
+      warnings.push(`${channel}（${tag}）失败（已重试 ${retries} 次）: ${lastErr || 'unknown'}`)
       continue
     }
     anyOk = true
@@ -583,6 +739,8 @@ export async function runChannelDetailed(
       if (r.warning) warnings.push(r.warning)
       if (!r.candidate) continue
       const c = r.candidate
+      // v2.2：候选方向保留（C1/C2 正/逆均保留）；同一锚点在不同方向不合并，同方向才合并。
+      c.direction = direction
       // C2 的第二处原文（secondQuote → basis.secondAnchor）
       const rawRec = isRecord(raw) ? raw : {}
       const secondQuote = strOf(rawRec.secondQuote)
@@ -597,8 +755,8 @@ export async function runChannelDetailed(
           warnings.push(`${channel}: secondQuote 回定位失败（已保留主锚点）: ${secondQuote.slice(0, 40)}`)
         }
       }
-      // 并集去重：同锚点（blockId:charStart-charEnd）合并 evidence / 保留先到者
-      const k = `${c.blockId}:${c.charStart}-${c.charEnd}`
+      // 去重 key 含方向 + 锚点：正序 / 逆序各自成集合（同方向同锚点合并 evidence / 保留先到者）。
+      const k = `${direction}\u0000${c.blockId}:${c.charStart}-${c.charEnd}`
       const prev = seen.get(k)
       if (prev) {
         const have = new Set(prev.evidence.map((e) => `${e.claim}\u0000${e.support}`))
@@ -610,7 +768,9 @@ export async function runChannelDetailed(
   }
 
   const candidates = [...seen.values()]
-  const failed = !anyOk
+  // exhaustive：任意一块（含方向）失败都不得宣称整条通道完成（否则审计会把未覆盖块当已覆盖）；
+  // 旧模式保持「该通道全部方向都失败才算 failed」。
+  const failed = !anyOk || (exhaustive && failedRequests > 0)
   if (failed) logger.warn(`S6 channel ${channel}: failed`)
   return { candidates, calls, retries, warnings, unanchored, failed }
 }
@@ -674,4 +834,3 @@ export async function runAllChannels(
   logger.info(`S6 channels: ${list.length} 通道 / calls ${calls} / failed ${failed.length}`)
   return { candidates, calls, retries, failed, warnings, unanchored, perChannel }
 }
-

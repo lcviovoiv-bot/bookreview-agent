@@ -87,7 +87,7 @@ export interface ReportContext {
   /** true = 调用账触达硬上限（CALL_BUDGET.hardCap）；§12.3 须写明原因与降额/重跑建议 */
   hitCap?: boolean
   /** 本次调用账硬上限（供 §12.3 披露具体阈值） */
-  hardCap?: number
+  hardCap?: number | null
   /** 章卡（章节结构摘要 / 章标题） */
   chapterCards?: Record<string, ChapterCard> | null
   /** 书卡（总体评估可选的摘要 / 主旨） */
@@ -109,6 +109,30 @@ export interface ReportContext {
   packsDir?: string
   /** 出版国标合规补丁结果（v2.0 §3.7；src/compliance/index.ts → runCompliance）。缺省时报告不渲染合规小节。 */
   compliance?: import('../compliance/types.ts').ComplianceResult | null
+  /**
+   * v2.2 穷尽审读（编辑视角，§13）。
+   * 全部来自 `exhaustive-stats.json` / `coverage-audit.json`；缺省时（旧模式）不渲染 §13。
+   * 编辑最关心的只有四件事：**一共审了多少、有没有漏、没锚定的有多少、还欠什么**。
+   */
+  exhaustive?: ExhaustiveReportSummary | null
+}
+
+/** 编辑视角的穷尽审读摘要（由 run-review 生成；数值与 exhaustive-stats.json 同源）。 */
+export interface ExhaustiveReportSummary {
+  rounds: number
+  roundsDone?: number[]
+  calls: { total: number; base: number; retry: number; rerun: number; hardCap: number | null; hitCap: boolean }
+  chunk: { contextWindow: number; chunks: number; anyOverflow: boolean; needsChunks?: boolean; budgetLimit?: number }
+  coverage: Array<{
+    round: number; blocks: number; blocksWithCoverage: number; blocksWithPass4: number
+    windows: number; windowsFinished: number; channelsFinished: number
+  }>
+  candidate: {
+    total: number; kept: number; rejected: number; merged: number; unanchored: number; unknown: number
+    rounds?: Array<{ round: number; raw: number; kept: number; rejected?: number; unanchored?: number; unknown?: number; merged?: number }>
+  }
+  /** 未锚定 / 被辩驳 / 未决的编辑处理提示（人话）。 */
+  editorHints?: { unanchored: string; rejected: string; unknown: string }
 }
 
 /** 排序/分组用的最小公共形状。 */

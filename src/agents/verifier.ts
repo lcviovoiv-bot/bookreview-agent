@@ -446,6 +446,9 @@ export interface WindowReviewOptions {
   skipDebateOnUnanimous?: boolean
   /** P0-5：编辑额外要求（由 userPromptSection 格式化，注入 VERIFIER/DEBATE/COMPLETENESS/PROOF 的 task 段） */
   userPrompt?: string
+  /** v2.2 exhaustive：独立轮次（1/2）与全量模式（不截断 completeness 候选池） */
+  round?: 1 | 2
+  exhaustive?: boolean
 }
 
 export interface WindowReviewResult {
@@ -503,6 +506,12 @@ export async function runWindowReview(
   const wctx = buildWindowContext(bm, win, ctxInput)
   const contextText = wctx.text
   const searchIds = win.blockIds.slice()
+  // v2.2 第二轮独立视角：只改渲染后的系统提示（task 段），第一轮候选 id 不进入第二轮提示词。
+  const ROUND2_BADGE = '你是第二轮独立审稿人，不知道第一轮结论；请逐字依据当前正文独立作答，不要提及上一轮候选。'
+  const markRound = (prompt: PromptSegments): PromptSegments => {
+    if (opts.round === 2) prompt.task = `${prompt.task}\n\n${ROUND2_BADGE}`
+    return prompt
+  }
 
   // ---- 4 路正交透镜（互不可见：每路独立 prompt，只带自己的 pass 号 + 同一窗上下文） ----
   // 有界并发 + 401 原样上抛；promise 顺序与 pass 号一致，调用账与 v1.7 相同（4 次逻辑调用）。
@@ -522,7 +531,7 @@ export async function runWindowReview(
   const passResults = await mapBounded(Array.from({ length: passes }, (_, i) => i + 1), concurrency, async (pass) => {
     const lens = opts.lenses === true ? VERIFIER_LENSES[(pass - 1) % VERIFIER_LENSES.length]! : 'verifier'
     lensesUsed[pass - 1] = lens
-    const prompt = injectUp(renderPromptSegments(assertLensTask(lens), { pass, passes, context: contextText }))
+    const prompt = markRound(injectUp(renderPromptSegments(assertLensTask(lens), { pass, passes, context: contextText })))
     // v2.0 角色入口：VERIFIER 槽位（默认同一 dsapi，temperature 与 PROFILE 一致）。
     const out = await callOnce(llm, prompt, PROFILE.verifierTemperature, maxRetries, 'VERIFIER')
     if (!out.ok) {
@@ -532,7 +541,7 @@ export async function runWindowReview(
     const got: ModelCandidate[] = []
     for (const raw of rawList) {
       const r = candidateFromRaw(bm, raw, {
-        path: `window:${win.windowId}:verifier#${pass}`,
+        path: `window:${win.windowId}${opts.round ? `:r${opts.round}` : ''}:verifier#${pass}`,
         searchBlockIds: searchIds,
       })
       if (r.candidate) got.push(r.candidate)
@@ -589,10 +598,10 @@ export async function runWindowReview(
       suggestedSeverity: e.suggestedSeverity,
       paths: e.paths,
     }))
-    const debatePrompt = injectUp(renderPromptSegments('debate', {
+    const debatePrompt = markRound(injectUp(renderPromptSegments('debate', {
       context: contextText,
       candidates: JSON.stringify(poolPayload),
-    }))
+    })))
     const debateOut = await callOnce(llm, debatePrompt, PROFILE.debateTemperature, maxRetries, 'DEBATE')
     calls += debateOut.calls
     retries += debateOut.retries
@@ -662,7 +671,7 @@ export async function runWindowReview(
     if (v && v.reason) ev.push({ claim: '辩论裁决', support: v.reason })
     const lead = members[0]
     const merged: ModelCandidate = {
-      path: `window:${win.windowId}:debate`,
+      path: `window:${win.windowId}${opts.round ? `:r${opts.round}` : ''}:debate`,
       quote: lead.quote,
       blockId: lead.blockId,
       charStart: lead.charStart,
@@ -685,11 +694,11 @@ export async function runWindowReview(
   // ---- COMPLETENESS（1 次）：输入 = 存活候选摘要（勿重复） ----
   const brief = survived
     .map((c, i) => ({ index: i, blockId: c.blockId, quote: c.quote, summary: c.summary }))
-    .slice(0, 80)
-  const completenessPrompt = injectUp(renderPromptSegments('completeness', {
+    .slice(0, opts.exhaustive === true ? undefined : 80)
+  const completenessPrompt = markRound(injectUp(renderPromptSegments('completeness', {
     context: contextText,
     candidates: JSON.stringify(brief),
-  }))
+  })))
   const compOut = await callOnce(llm, completenessPrompt, 0, maxRetries, 'CHANNEL')
   calls += compOut.calls
   retries += compOut.retries
@@ -699,7 +708,7 @@ export async function runWindowReview(
     const rawList = isRecord(compOut.value) && Array.isArray(compOut.value.candidates) ? compOut.value.candidates : []
     for (const raw of rawList) {
       const r = candidateFromRaw(bm, raw, {
-        path: `window:${win.windowId}:completeness`,
+        path: `window:${win.windowId}${opts.round ? `:r${opts.round}` : ''}:completeness`,
         searchBlockIds: searchIds,
       })
       if (r.candidate) completenessCandidates.push(r.candidate)
@@ -732,6 +741,13 @@ export async function runWindowReview(
   }
 
   if (partial) logger.warn(`S4 ${win.windowId}: partial（降路 ${failedPasses}/${passes}）`)
+
+  // v2.2：轮次元数据（decisive 轮次）；rejected / unanchored 也必须带 round，供全量候选账对账。
+  if (opts.round === 1 || opts.round === 2) {
+    for (const c of candidates) c.round = opts.round
+    for (const c of rejected) c.round = opts.round
+    for (const c of unanchored) c.round = opts.round
+  }
 
   return {
     candidates,

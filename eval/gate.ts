@@ -305,6 +305,51 @@ if (!argv.has('--skip-phase1')) {
   })
 }
 
+// ---------------------------------------------------------------- 8 exhaustive（v2.2；编辑全量，只加不删）
+
+if (argv.has('--exhaustive')) {
+  step('exhaustive-e2e', () => {
+    const outDir = mkdtempSync(join(tmpdir(), 'br-gate-ex-'))
+    const port = 20000 + (process.pid % 2000)
+    const mock = spawn(NODE, [join(ROOT, 'tools', 'mock-dsapi.ts'), '--port', String(port), '--quiet'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] })
+    let mockErr = ''
+    mock.stderr?.on('data', (d: Buffer) => { mockErr += String(d) })
+    const baseUrl = `http://127.0.0.1:${port}/v1`
+    const env = { BOOKREVIEW_BASE_URL: baseUrl, BOOKREVIEW_MODEL: 'mock' }
+    try {
+      let up = false
+      for (let i = 0; i < 25; i++) {
+        if (ping(`http://127.0.0.1:${port}/health`)) { up = true; break }
+        sleep(200)
+      }
+      if (!up) return { status: 'FAIL', detail: 'mock-dsapi 未在 5s 内就绪：' + tail(mockErr) }
+
+      const review = run(['src/cli.ts', 'review', 'fixtures/sample-book.md', '--base-url', baseUrl, '--model', 'mock', '--as-of', '2026-12-18', '--confirm-as-of', '--exhaustive', '--out', outDir], { env, timeoutMs: 900_000 })
+      if (!review.ok) return { status: 'FAIL', detail: 'review --exhaustive: ' + tail(review.err || review.out) }
+
+      const audit = run(['src/cli.ts', 'audit-review', '--out', outDir], { env })
+      if (!audit.ok) return { status: 'FAIL', detail: 'audit-review: ' + tail(audit.err || audit.out) }
+
+      const ex = run(['src/cli.ts', 'export', '--out', outDir, '--format', 'review_exhaustive'], { env })
+      if (!ex.ok) return { status: 'FAIL', detail: 'export review_exhaustive: ' + tail(ex.err || ex.out) }
+
+      const st = JSON.parse(readFileSync(join(outDir, 'exhaustive-stats.json'), 'utf8')) as { calls?: { hardCap?: unknown; hitCap?: unknown }; rounds?: unknown; coverage?: { perRound?: unknown[] }; candidate?: { total?: number } }
+      const hard = st.calls?.hardCap
+      const hit = st.calls?.hitCap
+      const rounds = st.rounds
+      const perRound = st.coverage?.perRound?.length ?? 0
+      const ok = hard === null && hit === false && rounds === 2 && perRound === 2
+      return {
+        status: ok ? 'PASS' : 'FAIL',
+        detail: `review --exhaustive + audit-review + export review_exhaustive 全部通过；hardCap=${String(hard)} hitCap=${String(hit)} rounds=${String(rounds)} perRound=${perRound} candidates=${String(st.candidate?.total ?? '?')}`,
+      }
+    } finally {
+      mock.kill('SIGTERM')
+      if (!argv.has('--keep')) { try { rmSync(outDir, { recursive: true, force: true }) } catch { /* ignore */ } }
+    }
+  })
+}
+
 // ---------------------------------------------------------------- summary
 
 // rev-cli #13：Phase 1 的 4 项评测不许 SKIP；其余 SKIP（未构建知识包）保留历史口径

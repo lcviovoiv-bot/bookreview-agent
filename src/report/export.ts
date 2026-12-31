@@ -33,13 +33,14 @@ import {
   percent,
   safeText,
   severityRank,
+  summaryLine,
 } from './shared.ts'
 import { computeVerdict, renderVerdictBlock, unprocessedCounts } from './verdict.ts'
 import { buildRoadmap } from './roadmap.ts'
 import { renderAuthorListMarkdown, renderAuthorReport, renderReport } from './render-md.ts'
 import type { RoadmapItem } from './roadmap.ts'
 
-export type ExportFormat = 'review_letter' | 'author_list' | 'author_report' | 'errata'
+export type ExportFormat = 'review_letter' | 'author_list' | 'author_report' | 'errata' | 'review_exhaustive'
 
 export const EXPORT_FORMATS: readonly ExportFormat[] = ['review_letter', 'author_list', 'author_report', 'errata']
 
@@ -48,6 +49,39 @@ const FILE_NAMES: Readonly<Record<ExportFormat, string>> = {
   author_list: 'author-list.md',
   author_report: 'author-report.md',
   errata: 'errata.csv',
+  review_exhaustive: 'review-exhaustive.md',
+}
+
+/**
+ * 编辑侧“全量版”导出：**逐条列出全部问题，不做 top-N 截断**（v2.2）。
+ * 与 `review_letter`（给社里/编辑部的摘要）不同：这是给**负责逐条核签的编辑**的清单。
+ * 每条：编号 → 位置 → 级别 → 判定 → 建议 → 依据；附「编辑怎么用」。
+ */
+export function renderExhaustiveReviewList(doc: ReportDoc, ctx: ReportContext = {}): string {
+  const out: string[] = []
+  const title = oneLine(doc.bookTitle || '未命名书稿')
+  out.push(`# 穷尽审读问题全量清单：${title}`)
+  out.push('')
+  out.push(`- 书稿编号：${oneLine(doc.bookId || '—')}`)
+  out.push(`- 判定：${doc.verdict?.level ?? '—'}`)
+  out.push(`- 问题条目：**${doc.comments.length}** 条（全量，未截断）`)
+  out.push('')
+  out.push('> 本清单由 `review --exhaustive` 生成：逐条列出全部问题，不做 top-N 截断；')
+  out.push('> 被辩驳 / 未锚定 / 未决候选另见 `exhaustive/` 目录（未删除）。')
+  out.push('')
+  out.push('| # | 条目编号 | 位置 | 级别 | 判定 | 类别 | 事项 | 建议 |')
+  out.push('|---|---|---|---|---|---|---|---|')
+  const sorted = doc.comments.slice().sort((a, b) => compareByBookPosition(a, b) || severityRank(a.severity) - severityRank(b.severity))
+  sorted.forEach((cm, i) => {
+    const loc = locationLabel(cm, chapterTitlesOf(ctx))
+    const tri = editorTriage(cm.triage)
+    const sev = editorLabel(cm.severity)
+    const summary = summaryLine(cm, 120).replace(/\|/g, '\\|')
+    const sug = (cm.suggestedEdit?.text ?? cm.advice ?? '').replace(/\n/g, ' ').replace(/\|/g, '\\|').slice(0, 200)
+    out.push(`| ${i + 1} | \`${cm.commentId}\` | ${loc} | ${sev} | ${tri} | ${categoryLabel(cm.category)} | ${summary} | ${sug || '—'} |`)
+  })
+  out.push('')
+  return out.join('\n')
 }
 
 export function exportFileName(format: ExportFormat): string {
@@ -240,6 +274,8 @@ export function exportReport(doc: ReportDoc, format: ExportFormat, ctx: ReportCo
       return renderAuthorReport(doc, ctx)
     case 'errata':
       return errataCsv(doc, ctx)
+    case 'review_exhaustive':
+      return renderExhaustiveReviewList(doc, ctx)
     default:
       return renderReport(doc, ctx)
   }

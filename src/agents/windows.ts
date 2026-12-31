@@ -25,6 +25,27 @@
 import type { BookBlock, BookMap, Chapter } from '../contracts.ts'
 import { PROFILE, WINDOW } from '../config/constants.ts'
 
+// v2.2 EX-02：穷尽审读的上下文分块（纯函数）。仅新增导出；sliceWindows 的默认行为 / 签名不变。
+export {
+  computeChunks,
+  chunksToManifest,
+  verifyChunkCoverage,
+  contextBudgetLimit,
+  normalizeContextWindow,
+  normalizeBudgetRatio,
+  EXHAUSTIVE_CONTEXT_BUDGET_RATIO,
+  DEFAULT_CONTEXT_WINDOW,
+  DEFAULT_PROMPT_HEAD_CHARS,
+  EXHAUSTIVE_CHUNKS_SCHEMA,
+} from './exhaustive-chunks.ts'
+export type {
+  ChunkOptions,
+  ChunkSegment,
+  ExhaustiveChunk,
+  ExhaustiveChunkPlan,
+  ExhaustiveChunksManifest,
+} from './exhaustive-chunks.ts'
+
 // ---------------------------------------------------------------- 类型
 
 /** 窗口内的一个片段：块 id + 该块内的 UTF-16 半开区间 [charStart, charEnd)。 */

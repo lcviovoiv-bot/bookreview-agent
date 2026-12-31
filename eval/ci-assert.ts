@@ -363,6 +363,40 @@ export function runCiAssert(): CiCheck[] {
     })
   }
 
+  // ---- exhaustive（v2.2）：编辑全量模式的静态断言（只加，不改旧断言）
+  {
+    const hits: string[] = []
+    const budget = readFileSync(join(ROOT, 'src', 'agents', 'budget.ts'), 'utf8')
+    const runReview = readFileSync(join(ROOT, 'src', 'agents', 'run-review.ts'), 'utf8')
+    const reportMd = readFileSync(join(ROOT, 'src', 'report', 'render-md.ts'), 'utf8')
+    const exportTs = readFileSync(join(ROOT, 'src', 'report', 'export.ts'), 'utf8')
+    // 1) unbounded 模式：budgetHardCap 必须返回 null（不得对 exhaustive 硬限 492）
+    if (!/unbounded/.test(budget) || !/hardCap: number \| null/.test(budget)) hits.push('budget.ts 缺 unbounded / hardCap:number|null')
+    if (!/mode: BudgetMode/.test(budget)) hits.push('budget.ts 缺 BudgetMode')
+    // 2) exhaustive 不得因 hardCap 触顶停：run-review 里硬上限用 isAtCap/atCap 且 exhaustive 时 hardCap=null
+    if (!/exhaustive.*budgetHardCap|budgetHardCap\(budgetMode/.test(runReview)) hits.push('run-review 未用 budgetHardCap 计算 hardCap')
+    if (!/isAtCap\(hardCap/.test(runReview)) hits.push('run-review 触顶判断未用 isAtCap(可空 hardCap)')
+    if (!/hardCap = null/.test(runReview.replace(/\s+/g, ' ').replace(/: number \| null = /g, ' = ')) && !/budgetModeFor\(exhaustive\)/.test(runReview)) hits.push('run-review 未按 exhaustive 走 unbounded 预算')
+    // 3) 报告 §13 穷尽披露在（编辑视角）
+    if (!/function section13/.test(reportMd)) hits.push('render-md 缺 section13（编辑 §13 穷尽披露）')
+    if (!/穷尽审读披露/.test(reportMd)) hits.push('render-md §13 未出现「穷尽审读披露」')
+    // 4) 全量导出 review_exhaustive 在（不做 top-N 截断）
+    if (!/review_exhaustive/.test(exportTs)) hits.push('export.ts 缺 review_exhaustive 全量导出')
+    if (!/renderExhaustiveReviewList/.test(exportTs)) hits.push('export.ts 缺 renderExhaustiveReviewList')
+    // 5) exhaustive 输出目录 files 存在 full（exhaustive-stats + candidates raw/dispositions/rounds）
+    for (const f of ['exhaustive-stats.json', 'candidates.raw.jsonl', 'candidates.dispositions.jsonl']) {
+      if (!runReview.includes(f)) hits.push(`run-review 未写出 ${f}`)
+    }
+    // 6) 编辑三问披露：未锚定 / 被辩驳 / 未决 必须在 §13 有文案
+    for (const w of ['未锚定', '被辩驳', '未决']) if (!reportMd.includes(w)) hits.push(`§13 缺「${w}」编辑披露`)
+    checks.push({
+      id: 'exhaustive-editor-view',
+      ok: hits.length === 0,
+      hits,
+      detail: hits.length ? `${hits.length} 处` : 'exhaustive 预算/§13/全量导出 均在',
+    })
+  }
+
   return checks
 }
 const isMain = isMainModule(import.meta.url)

@@ -1003,6 +1003,69 @@ function section12(c: Ctx): string {
   return out.join('\n')
 }
 
+// ---------------------------------------------------------------- §13 穷尽审读披露（编辑视角）
+
+/**
+ * §13 穷尽审读披露（v2.2；只在 `ctx.exhaustive` 存在时渲染）。
+ *
+ * 编辑视角的四问：**一共审了多少？有没有漏？多少条没锚定？还欠什么？**
+ * 本节只做“人话披露”，不引入新裁决；所有数值与 `exhaustive-stats.json` 同源，可复核。
+ * 不写“不显示 / 仅显示前 N 条”——审计 `exhaustive-no-silent-truncation` 会检查。
+ */
+function section13(c: Ctx): string {
+  const ex = c.ctx.exhaustive
+  if (!ex) return ''
+  const out: string[] = []
+  out.push('## §13 穷尽审读披露（编辑版）')
+  out.push('')
+  out.push('> 本报告为穷尽审读：**不设调用次数上限**，逐块、逐窗、逐通道、两轮独立复核，')
+  out.push('> 所有被辩驳 / 未锚定 / 未决的候选也一并保留（明细见 `exhaustive/` 目录）。')
+  out.push('')
+  out.push('### 13.1 一句话结论')
+  out.push('')
+  const c1 = ex.candidate
+  out.push(`- 书稿问题条目 **${c.comments.length}** 条（有效裁决）；原始候选 **${c1.total}** 条，保留 **${c1.kept}**、被辩驳 **${c1.rejected}**、合并 **${c1.merged}**、未锚定 **${c1.unanchored}**、未决 **${c1.unknown}**。`)
+  out.push(`- 共 **${ex.rounds}** 轮独立审读完成：${(ex.roundsDone ?? []).join('、') || '—'}。`)
+  out.push(`- 调用账：实际 **${ex.calls.total}** 次（base ${ex.calls.base}、retry ${ex.calls.retry}、rerun ${ex.calls.rerun}）；硬上限 \`${ex.calls.hardCap === null ? 'null（不限）' : ex.calls.hardCap}\`，触顶 \`${String(ex.calls.hitCap)}\`。`)
+  out.push('')
+  out.push('### 13.2 每轮覆盖（编辑最关心的：有没有漏）')
+  out.push('')
+  if (ex.coverage.length === 0) {
+    out.push('（无覆盖数据）')
+  } else {
+    out.push(mdTable(
+      ['轮次', '应审块', '已覆盖块', '4 路覆盖', '窗口', '完成窗口', '完成通道'],
+      ex.coverage.map((p) => [
+        String(p.round), String(p.blocks), String(p.blocksWithCoverage), String(p.blocksWithPass4),
+        String(p.windows), String(p.windowsFinished), String(p.channelsFinished),
+      ]),
+    ))
+    out.push('')
+    const allGood = ex.coverage.every((p) => p.blocks === p.blocksWithCoverage && p.blocks === p.blocksWithPass4 && p.windowsFinished === p.windows && p.channelsFinished === 9)
+    out.push(allGood
+      ? '**覆盖结论：** 每轮全部块均被覆盖，全部窗口与 9 条全书通道跑完（无漏）。'
+      : '**覆盖结论：** 覆盖未达标（见上表与 `exhaustive/coverage-audit.json`），是否漏审以实测数据为准，**未覆盖不等于无问题**。')
+  }
+  out.push('')
+  out.push('### 13.3 上下文与分块')
+  out.push('')
+  out.push(mdTable(['项目', '值'], [
+    ['contextWindow', String(ex.chunk.contextWindow)],
+    ['分块数 chunks', String(ex.chunk.chunks)],
+    ['是否需要分块', String(ex.chunk.needsChunks ?? '—')],
+    ['是否溢出（anyOverflow）', String(ex.chunk.anyOverflow)],
+  ]))
+  out.push('')
+  out.push('### 13.4 编辑怎么用')
+  out.push('')
+  out.push('- 逐条看正文批注（§1–§12）；被辩驳 / 未锚定 / 未决的候选**没有被删**，在 `exhaustive/candidates.rejected.jsonl`、`candidates.unanchored.jsonl`、`unknowns.jsonl` 里可复核。')
+  out.push('- 全量候选明细：`exhaustive/candidates.raw.jsonl`、`exhaustive/candidates.dispositions.jsonl`、`exhaustive/round-01.jsonl`、`exhaustive/round-02.jsonl`。')
+  out.push('- 逐轮覆盖账本：`exhaustive/exhaustive-stats.json`、`exhaustive/coverage-audit.json`、`exhaustive-chunks.json`。')
+  out.push('- 本报告 §0 Verdict 仍是编辑用的四档结论；穷尽披露不改变裁决口径。')
+  out.push('')
+  return out.join('\n')
+}
+
 // ---------------------------------------------------------------- 头部 & 总装
 
 function reportHeader(c: Ctx): string {
@@ -1058,6 +1121,9 @@ export function renderReport(doc: ReportDoc, ctx: ReportContext = {}, opts: Rend
   parts.push(section10(c))
   parts.push(section11(c))
   if (opts.appendix !== false) parts.push(section12(c))
+  // v2.2 穷尽审读披露（仅 exhaustive；普通模式不渲染，§1–§12 编号不变）
+  const exhaustMd = section13(c)
+  if (exhaustMd) parts.push(exhaustMd)
 
   let md = parts.join('\n')
   // 最终兜底：保证报告全文 0 禁语（所有文本已过 safeText，此处为最后一道保险）。

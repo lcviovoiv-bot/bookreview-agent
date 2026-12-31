@@ -156,6 +156,99 @@ export interface AuditReviewInput {
   bm?: BookMap
   /** 出版国标合规补丁结果（v2.0 §3.7；src/compliance → runCompliance）。缺省时跳过合规披露检查。 */
   compliance?: import('../compliance/types.ts').ComplianceResult
+  /** v2.2 exhaustive 审计上下文（由 CLI 的 exhaustive-stats/audit 读取并传入） */
+  exhaustive?: ExhaustiveAuditInput | null
+}
+
+/**
+ * v2.2 穷尽审读 7 条审计的输入数据（plan v2.2 §6.2）。
+ *
+ * 约定：`coverage` 由 `coverage-file` / `exhaustive-stats.json` 的逐轮数组映射而来；
+ * `candidates` 由 `candidate` 聚合（raw=total）而来，`dispositionsTotal` 为 dispositions 行数
+ * （缺文件时由 CLI 以 stats 的候选总数回退）。`unds` 的 `disclosed` 为每轮已披露数。
+ */
+export interface ExhaustiveAuditCalls {
+  hardCap: number | null
+  hitCap: boolean
+  used: number
+}
+
+export interface ExhaustiveCoverageRound {
+  round: number
+  blocks: number
+  blocksWithCoverage: number
+  blocksWithPass4: number
+  windows: number
+  windowsFinished: number
+  channelsFinished: number
+  /** 该轮未完成通道（由 audit.json / coverage-audit.json 提供；缺省视为未提供） */
+  unfinishedChannels?: string[]
+  /** 该轮未完成窗口 id（缺省视为未提供） */
+  unfinishedWindows?: string[]
+}
+
+export interface ExhaustiveCandidateRound {
+  round: number
+  raw: number
+  kept?: number
+  rejected?: number
+  unanchored?: number
+  unknown?: number
+  merged?: number
+}
+
+export interface ExhaustiveCandidates {
+  raw: number
+  kept: number
+  rejected: number
+  unanchored: number
+  unknown: number
+  merged: number
+  /** 每轮候选账（若提供则要求每轮都在且 raw/kept 对平） */
+  rounds?: ExhaustiveCandidateRound[]
+  /** 合并候选的可追溯；merged>0 必填（长度>=merged） */
+  mergedFrom?: string[]
+}
+
+export interface ExhaustiveUnknownRecord {
+  /** 已披露的 unknown 数（unknowns=0 时也须显式给一个 disclosed:0 的记录） */
+  disclosed: number
+  scope?: string
+  round?: number
+}
+
+export interface ExhaustiveTruncation {
+  /** 展示截断的位置（可选，供人读） */
+  position?: string
+  /** 全量截断文件（相对 outDir）；存在 → 该展示截断可追溯 */
+  fullFile?: string
+  fullFileExists?: boolean
+  [k: string]: unknown
+}
+
+export interface ExhaustiveAuditInput {
+  mode: 'exhaustive'
+  rounds: number
+  roundsDone?: number[]
+  calls: ExhaustiveAuditCalls
+  coverage: ExhaustiveCoverageRound[]
+  context: { contextWindow: number; anyOverflow: boolean; chunks: number }
+  candidates: ExhaustiveCandidates
+  dispositionsTotal: number
+  unknowns: ExhaustiveUnknownRecord[] | number
+  truncations: ExhaustiveTruncation[]
+  files: { exhaustive?: boolean }
+  /** audit.json 的顶层未完成（缺省视为未提供） */
+  unfinishedChannels?: string[]
+  /** audit.json 的顶层未完成窗口（缺省视为未提供） */
+  unfinishedWindows?: string[]
+  /** coverage-audit.json 的 ok 字段（缺省不评） */
+  coverageAuditOk?: boolean
+  /** CLI 读取 exhaustive 文件失败时的原因（存在时 7 条全部 FAIL） */
+  error?: string
+  /** 兼容旧草稿字段（运行时用） */
+  candidate?: ExhaustiveCandidates
+  unknown?: number
 }
 
 export type AuditArtifacts = Omit<AuditReviewInput, 'doc'>
@@ -455,6 +548,203 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
     } else {
       warnings.push('coverage.summary 缺失：跳过覆盖率检查')
     }
+  }
+
+  // ---- v2.2 exhaustive（仅当传入 exhaustive 数据时追加 7 条；旧调用保持 21 项）
+  if (input.exhaustive) {
+    const ex = input.exhaustive as ExhaustiveAuditInput
+    const readErr = typeof ex?.error === 'string' && ex.error.trim() ? ex.error.trim() : ''
+    const err = (detail: string): string => (readErr ? `${readErr}：${detail}` : detail)
+    const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+    const nonNeg = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+
+    // 1) exhaustive-no-hitcap：audit.calls.hardCap === null && hitCap === false（旧模式 hardCap 不受影响）
+    const calls = ex?.calls
+    const hitcapOk = !readErr && !!calls && calls.hardCap === null && calls.hitCap === false && nonNeg(calls.used)
+    push(
+      'exhaustive-no-hitcap',
+      hitcapOk,
+      hitcapOk ? undefined : err(`calls.hardCap=${String(calls?.hardCap)} hitCap=${String(calls?.hitCap)} used=${String(calls?.used)}（exhaustive 须 hardCap=null、hitCap=false、used 非负）`),
+    )
+
+    // 2) exhaustive-coverage：两轮；每轮 blocksWithCoverage === blocks 且 blocksWithPass4 === blocks；不检查 coveredBy>=2
+    const coverageRaw = ex?.coverage
+    const covList: ExhaustiveCoverageRound[] = Array.isArray(coverageRaw)
+      ? coverageRaw
+      : coverageRaw && Array.isArray((coverageRaw as { perRound?: unknown }).perRound)
+        ? (coverageRaw as { perRound: ExhaustiveCoverageRound[] }).perRound
+        : []
+    const byRound = new Map<number, ExhaustiveCoverageRound>()
+    for (const c of covList) {
+      if (c && typeof c === 'object') {
+        const r = num(c.round)
+        if (r !== null) byRound.set(r, c)
+      }
+    }
+    const round1 = byRound.get(1)
+    const round2 = byRound.get(2)
+    const roundsComplete = Array.isArray(covList) && covList.length === 2 && round1 !== undefined && round2 !== undefined
+    const roundsDone = Array.isArray(ex?.roundsDone) ? ex.roundsDone : null
+    const roundsFieldOk = ex?.rounds === 2 && (roundsDone === null || (roundsDone.includes(1) && roundsDone.includes(2)))
+    const covAuditOk = ex?.coverageAuditOk !== false
+    const covRoundOk = (p: ExhaustiveCoverageRound | undefined): boolean => {
+      if (!p) return false
+      return (
+        nonNeg(p.blocks) && p.blocks > 0 &&
+        nonNeg(p.blocksWithCoverage) && p.blocksWithCoverage === p.blocks &&
+        nonNeg(p.blocksWithPass4) && p.blocksWithPass4 === p.blocks &&
+        nonNeg(p.windows) && nonNeg(p.windowsFinished)
+      )
+    }
+    const coverageOk = !readErr && roundsComplete && roundsFieldOk && covAuditOk && covRoundOk(round1) && covRoundOk(round2)
+    push(
+      'exhaustive-coverage',
+      coverageOk,
+      coverageOk
+        ? undefined
+        : err(`rounds=${String(ex?.rounds)} roundsDone=${JSON.stringify(roundsDone)} coverageAuditOk=${String(covAuditOk)}；逐轮覆盖=${JSON.stringify(covList)}`),
+    )
+
+    // 3) exhaustive-all-channels-finished：每轮 channelsFinished===9 且 unfinishedChannels=[]（逐轮）
+    const topUnfinishedChannels = Array.isArray(ex?.unfinishedChannels) ? ex.unfinishedChannels : []
+    const chRoundOk = (p: ExhaustiveCoverageRound | undefined): boolean =>
+      !!p && p.channelsFinished === 9 && !(Array.isArray(p.unfinishedChannels) && p.unfinishedChannels.length > 0)
+    const channelsOk = !readErr && roundsComplete && chRoundOk(round1) && chRoundOk(round2) && topUnfinishedChannels.length === 0
+    push(
+      'exhaustive-all-channels-finished',
+      channelsOk,
+      channelsOk
+        ? undefined
+        : err(`channelsFinished=${covList.map((p) => `r${String(p?.round)}:${String(p?.channelsFinished)}`).join(';')}；unfinishedChannels=${JSON.stringify(topUnfinishedChannels)}`),
+    )
+
+    // 4) exhaustive-all-windows-finished：每轮 windowsFinished === windows（并核对 audit.json 的 unfinishedWindows）
+    const topUnfinishedWindows = Array.isArray(ex?.unfinishedWindows) ? ex.unfinishedWindows : []
+    const winRoundOk = (p: ExhaustiveCoverageRound | undefined): boolean =>
+      !!p && nonNeg(p.windows) && nonNeg(p.windowsFinished) && p.windowsFinished === p.windows &&
+      !(Array.isArray(p.unfinishedWindows) && p.unfinishedWindows.length > 0)
+    const windowsOk = !readErr && roundsComplete && winRoundOk(round1) && winRoundOk(round2) && topUnfinishedWindows.length === 0
+    push(
+      'exhaustive-all-windows-finished',
+      windowsOk,
+      windowsOk
+        ? undefined
+        : err(`windowsFinished=${covList.map((p) => `r${String(p?.round)}:${String(p?.windowsFinished)}/${String(p?.windows)}`).join(';')}；unfinishedWindows=${JSON.stringify(topUnfinishedWindows)}`),
+    )
+
+    // 5) exhaustive-candidates-retained：rawTotal===dispositionsTotal；kept+rejected+merged+unanchored+unknown===raw；
+    //    每轮保留（rounds 提供时）；mergedFrom 可追溯（merged>0 时）
+    const c = ((ex?.candidates ?? ex?.candidate) as ExhaustiveCandidates | undefined) as ExhaustiveCandidates | undefined
+    const raw = c ? num(c.raw) : null
+    const kept = c ? num(c.kept) : null
+    const rejected = c ? num(c.rejected) : null
+    const merged = c ? num(c.merged) : null
+    const unanchored = c ? num(c.unanchored) : null
+    const unknownN = c ? num(c.unknown) : null
+    const dispoTotal = num(ex?.dispositionsTotal)
+    const cFieldsOk = raw !== null && kept !== null && rejected !== null && merged !== null && unanchored !== null && unknownN !== null &&
+      [raw, kept, rejected, merged, unanchored, unknownN].every((v) => (v as number) >= 0)
+    const sumOk = cFieldsOk && raw === (kept as number) + (rejected as number) + (merged as number) + (unanchored as number) + (unknownN as number)
+    const dispoOk = dispoTotal !== null && dispoTotal >= 0 && raw !== null && raw === dispoTotal
+    let candRoundsOk = true
+    let candRoundsDetail = ''
+    if (c && Array.isArray(c.rounds)) {
+      const cr = c.rounds
+      const r1 = cr.find((x) => x && x.round === 1)
+      const r2 = cr.find((x) => x && x.round === 2)
+      if (cr.length !== 2 || !r1 || !r2) {
+        candRoundsOk = false
+        candRoundsDetail = `候选 rounds 须恰含 1/2 两轮：${JSON.stringify(cr.map((x) => x?.round))}`
+      } else {
+        const rawSum = (num(r1.raw) ?? -1) + (num(r2.raw) ?? -1)
+        const keptSum = (num(r1.kept) ?? -1) + (num(r2.kept) ?? -1)
+        const eachOk = [r1, r2].every((x) => nonNeg(x.raw) && nonNeg(x.kept) && x.kept <= x.raw)
+        const sumToRaw = raw !== null && rawSum === raw
+        const keptSumOk = merged === 0 ? keptSum === kept : true
+        if (!eachOk || !sumToRaw || !keptSumOk) {
+          candRoundsOk = false
+          candRoundsDetail = `逐轮候选账：${JSON.stringify(cr)}（需每轮 raw>=kept>=0，且 raw 合计=raw）`
+        }
+      }
+    }
+    // mergedFrom 可追溯：输入携带 mergedFrom 时须长度 >= merged 且项非空；未携带（plan §6.2 形状不含该字段）不误判
+    const mergedFromOk =
+      merged === null || merged <= 0 || c?.mergedFrom === undefined ||
+      (Array.isArray(c.mergedFrom) && c.mergedFrom.length >= merged && c.mergedFrom.every((x) => (typeof x === 'string' ? x.trim().length > 0 : !!x && typeof x === 'object')))
+    const candidatesOk = !readErr && cFieldsOk && sumOk && dispoOk && candRoundsOk && mergedFromOk
+    push(
+      'exhaustive-candidates-retained',
+      candidatesOk,
+      candidatesOk
+        ? undefined
+        : err(
+            `raw=${String(raw)} dispositionsTotal=${String(dispoTotal)} kept=${String(kept)} rejected=${String(rejected)} merged=${String(merged)} unanchored=${String(unanchored)} unknown=${String(unknownN)}；` +
+            `${candRoundsDetail ? `${candRoundsDetail}；` : ''}${mergedFromOk ? '' : 'mergedFrom 不可追溯；'}`,
+          ),
+    )
+
+    // 6) exhaustive-unknowns-disclosed：每个 unknown 有 disclosed 记录；unknowns=0 也须有显式记录；
+    //    disclosed>0 的每条记录须带 scope/round（对应 unknowns.jsonl 的 scope/round）
+    const unknownsRaw = ex?.unknowns
+    const unknownCount = Math.max(num(c?.unknown) ?? 0, num(ex?.unknown) ?? 0)
+    let unknownOk = false
+    let unknownDetail = ''
+    if (typeof unknownsRaw === 'number') {
+      const n = num(unknownsRaw)
+      unknownOk = n !== null && n >= 0 && n >= unknownCount
+      if (!unknownOk) unknownDetail = `unknowns=${String(unknownsRaw)} unknown=${unknownCount}`
+    } else if (Array.isArray(unknownsRaw)) {
+      const recs = unknownsRaw.map((r) => (r && typeof r === 'object' ? (r as unknown as Record<string, unknown>) : null))
+      const disclosed = recs.reduce((acc, r) => acc + (r ? (num(r.disclosed) ?? -1) : -1), 0)
+      const allValid = recs.every((r) => r !== null && num(r.disclosed) !== null && (num(r.disclosed) as number) >= 0)
+      const positiveDisclosed = recs.filter((r) => r !== null && (num(r.disclosed) ?? 0) > 0)
+      const scopeOk = positiveDisclosed.every((r) => isNonEmptyString(r!.scope) && typeof r!.round === 'number' && Number.isFinite(r!.round as number))
+      if (unknownCount === 0) {
+        unknownOk = allValid && unknownsRaw.length > 0
+        if (!unknownOk) unknownDetail = 'unknown=0 但仍须有显式披露记录（如 [{disclosed:0}]）'
+      } else {
+        unknownOk = allValid && disclosed >= unknownCount && scopeOk
+        if (!unknownOk) unknownDetail = `unknown=${unknownCount} disclosed=${String(disclosed)} scopeOk=${String(scopeOk)}（每个 unknown 须有 scope/round 披露）`
+      }
+    } else {
+      unknownDetail = `unknowns 缺失（unknown=${unknownCount}）`
+    }
+    push('exhaustive-unknowns-disclosed', !readErr && unknownOk, unknownOk ? undefined : err(unknownDetail))
+
+    // 7) exhaustive-no-silent-truncation：anyOverflow=false；展示截断有全量截断文件；报告无未展开/不可控截断
+    const ctx = ex?.context
+    const ctxOk = !!ctx && ctx.anyOverflow === false && nonNeg(ctx.chunks) && nonNeg(ctx.contextWindow)
+    const trs = ex?.truncations
+    const filesComplete = ex?.files?.exhaustive === true
+    const trTraceable = (t: unknown): boolean => {
+      if (typeof t === 'string') return filesComplete || /\.(?:jsonl?|md|txt|csv)$/i.test(t.trim())
+      const rec = asRecord(t)
+      if (!rec) return false
+      // 显式宣告全量文件不存在时，即使 files.exhaustive=true 也判失败
+      if (rec.fullFileExists === false) return false
+      if (filesComplete) return true
+      const full = rec.fullFile ?? rec.fullFilePath ?? rec.file ?? rec.path
+      if (isNonEmptyString(full)) return true
+      return rec.fullFileExists === true
+    }
+    const trsOk = Array.isArray(trs) && trs.every(trTraceable)
+    // 报告里未截断对应的「不显示 / 仅显示前 N 条」类展示截断：报告可有可追溯的“前 N 条（另见全量）”，
+    // 但出现不可控的 / 不显示 的表述即失败。
+    const reportTruncation =
+      typeof reportMd === 'string' &&
+      /(?:不显示|不再显示|仅显示前|只显示前|仅列前|只列前|仅展示前|只展示前|前\s*\d+\s*条[^。\n]{0,12}(?:不显示|未显示|略去|不再列出))/.test(reportMd)
+    const truncOk = !readErr && ctxOk && trsOk && !reportTruncation
+    push(
+      'exhaustive-no-silent-truncation',
+      truncOk,
+      truncOk
+        ? undefined
+        : err(
+            `${ctxOk ? '' : `context.anyOverflow=${String(ctx?.anyOverflow)} chunks=${String(ctx?.chunks)} contextWindow=${String(ctx?.contextWindow)}；`}` +
+            `${Array.isArray(trs) ? (trsOk ? '' : 'truncations 缺少全量截断文件；') : 'truncations 缺失；'}` +
+            `${reportTruncation ? '报告含不可控截断表述（不显示 / 仅显示前 N 条）；' : ''}`,
+          ),
+    )
   }
 
   // ---- summary

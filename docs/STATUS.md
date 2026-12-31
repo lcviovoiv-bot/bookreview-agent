@@ -356,3 +356,11 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 
 - 对 v2.1（`fd87aad`）逐条对照当前代码；P0 = 覆盖分母（`coveredBy = windows × passesPerWindow`，不是窗口数）、上下文窗口（无调用上限 ≠ 单请求无限长）、`audit-review` 不读新数据、第二轮检查点串 key、`hardCap=null` 全链路类型；P1 = 伪 `maxIssues 300` 截断、`CATEGORIES` 漏 `numbering/arithmetic/coherence`、C1/C2 方向被 `seen` 合并、`audit` 退出码 3/7/8。
 - 新增 `docs/plan/bookreview_穷尽审读升级方案_v2.2.md`（保留 v2.1）；`docs/plan/README.md` 已登记。
+
+### 2026-12-31：穷尽审读 v2.2 实现（编辑视角）
+
+- 基线 `19423d2`（v2.2 方案）；承接 Antigravity 未提交的半成品并补齐编辑视角。
+- 实现：`src/agents/budget.ts`（`BudgetMode='cap'|'unbounded'`，exhaustive `hardCap=null`、永不计 hitCap）；`src/agents/exhaustive-chunks.ts`（contextWindow 0.82 预算+分块）；`run-review` 两轮独立（`/r1` `/r2` 检查点、round2 提示不带 round1 候选）、全量候选 `exhaustive/candidates.{raw,dispositions,rejected,unanchored}.jsonl` + `round-0N.jsonl` + `unknowns.jsonl`；`channels` C1/C2 正逆不互吞（`direction` 顶层）；`audit` 新增 7 条 `exhaustive-*`；`cli` `--exhaustive/--max-recall`、`audit-review` exit 7。
+- **编辑视角**：报告新增 `§13 穷尽审读披露（编辑版）`（一句话结论 / 每轮覆盖 / 上下文分块 / 编辑怎么用；含未锚定·被辩驳·未决披露；普通模式不渲染、§1–§12 不变）；新增 `review_exhaustive` 全量导出（逐条全列、不做 top-N）；`ci-assert` 增 `exhaustive-editor-view`；`gate --exhaustive` 增 `exhaustive-e2e` 步骤。
+- 门禁：`typecheck` PASS；`1297/1297` 单测 PASS；`ci-assert` 16/16 PASS；`gate.ts --exhaustive`（含 e2e-smoke + exhaustive-e2e）全 PASS（`hardCap=null hitCap=false rounds=2`）。
+- 遗留（如实记录）：29 类分类扩展、`exhaustive-probe`（未知探针）尚未落地，`unknowns.jsonl` 目前显式记 0；属于 v2.2 方案 §4.1/§4.4 的剩余 P1。

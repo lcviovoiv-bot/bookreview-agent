@@ -89,6 +89,8 @@ import type {
 } from '../contracts.ts'
 import { SCHEMA_VERSION } from '../contracts.ts'
 import { CALL_BUDGET, WINDOW_BUDGET } from '../config/constants.ts'
+import { budgetHardCap, budgetModeFor, isAtCap } from './budget.ts'
+import { chunksToManifest, computeChunks, verifyChunkCoverage } from './exhaustive-chunks.ts'
 import { RUNTIME_DEFAULTS, defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
 import { charsFitContext, estimateTokens } from '../config/tokens.ts'
 import type { ContextBudget } from '../config/runtime.ts'
@@ -204,8 +206,12 @@ export interface RunCalls {
   baseCalls: number
   retryCalls: number
   rerunCalls: number
-  hardCap: number
+  hardCap: number | null
   hitCap: boolean
+  /** v2.2：budgetMode（exhaustive 为 unbounded） */
+  budgetMode?: 'cap' | 'unbounded'
+  /** v2.2：exhaustive 仅两轮等 */
+  exhaustive?: boolean
 }
 
 export interface ReviewRunResult {
@@ -248,6 +254,15 @@ export interface ReviewRunResult {
   mergeCalls?: number
   /** S5 未完成（失败 / 触顶 / 凭证失效）的章 id */
   unfinishedMergeChapters?: string[]
+  /** v2.2 exhaustive：候选账摘要（全量明细在 outDir/exhaustive/*.jsonl） */
+  exhaustive?: {
+    rounds: number
+    rawCandidates: number
+    rejectedCandidates: number
+    unanchoredCandidates: number
+    unknowns: number
+    chunks: number
+  }
 }
 
 export interface RunReviewOptions {
@@ -266,6 +281,9 @@ export interface RunReviewOptions {
   scanOnly?: boolean
   /** 测试 / 复用：直接注入 LlmClient */
   llm?: LlmClient
+  /** v2.2 穷尽审读（calls 不设上限、2 轮独立、每轮 4 路、全量候选） */
+  exhaustive?: boolean
+  exhaustiveRounds?: { reviewRounds?: number; passesPerRound?: number; retryRounds?: number }
   /** 测试 / 复用：注入 arbitrate 替身（缺省 → 动态 import ../fuse/index.ts） */
   arbitrate?: (input: FuseInputLike) => FuseOutputLike
   /** 覆盖硬上限（缺省 CALL_BUDGET.hardCap = 492；测试触顶用） */
@@ -320,23 +338,23 @@ function chapterCardText(cc: ChapterCard | undefined | null): string {
   return bits.join('\n')
 }
 
-/** 本章台账文本摘要（WindowContextInput.ledgerText）。 */
-function chapterLedgerText(ledger: LedgerStore, chapterId: string): string {
+/** 本章台账文本摘要（WindowContextInput.ledgerText）。limit=0 表示不限（v2.2 exhaustive）。 */
+function chapterLedgerText(ledger: LedgerStore, chapterId: string, limit = 30): string {
   const hit = (e: { chapterId?: string; blockId?: string }): boolean =>
     e.chapterId === chapterId || (typeof e.blockId === 'string' && e.blockId.startsWith(`${chapterId}.`))
   const lines: string[] = []
   for (const book of ['terms', 'claims', 'crossRefs'] as const) {
-    const arr = (ledger[book] ?? []).filter(hit).slice(0, 30)
+    const arr = (ledger[book] ?? []).filter(hit).slice(0, limit === 0 ? Infinity : limit)
     for (const e of arr) lines.push(`- [${e.claimId}] ${book} ${e.text}${e.value ? ` ⇒ ${e.value}` : ''}${e.blockId ? ` @${e.blockId}` : ''}`)
   }
   return lines.join('\n')
 }
 
-function mechanicalKnownText(mech: MechFinding[], win: Window): string {
+function mechanicalKnownText(mech: MechFinding[], win: Window, limit = 30): string {
   const ids = new Set(win.blockIds)
   return mech
     .filter((f) => ids.has(f.blockId))
-    .slice(0, 30)
+    .slice(0, limit === 0 ? Infinity : limit)
     .map((f) => `- ${f.blockId} [${f.checkerId}${f.ruleId ? `/${f.ruleId}` : ''}] ${f.message}｜原：${f.old}${f.newText ? ` → ${f.newText}` : ''}`)
     .join('\n')
 }
@@ -349,6 +367,7 @@ function windowCtxInput(
   ledger: LedgerStore,
   mech: MechFinding[],
   windowAffairs: WindowAffairsContext | null,
+  exhaustive = false,
 ): WindowContextInput {
   const affairs: AffairsItem[] = []
   const rec = windowAffairs?.windows?.find((w) => w.windowId === win.windowId)
@@ -368,8 +387,8 @@ function windowCtxInput(
   return {
     ...(cards ? { bookCard: bookCardText(cards.bookCard) } : {}),
     chapterCards,
-    ledgerText: ledger ? chapterLedgerText(ledger, win.chapterId) : '',
-    mechanicalKnown: mechanicalKnownText(mech, win),
+    ledgerText: ledger ? chapterLedgerText(ledger, win.chapterId, exhaustive ? 0 : 30) : '',
+    mechanicalKnown: mechanicalKnownText(mech, win, exhaustive ? 0 : 30),
     ...(affairs.length > 0 ? { affairs } : {}),
     ...(otherChapterHits.length > 0 ? { otherChapterHits } : {}),
   }
@@ -500,10 +519,13 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   const outDir = p.root
   const asOf = typeof o.asOf === 'string' && o.asOf.trim() !== '' ? o.asOf.trim() : today()
   // scanOnly = 只做确定性层（S0-S3：parse/quality/bookmap/mechanical/kb）→ 不发任何 LLM 调用（等价 arm A）
+  const exhaustive = o.exhaustive === true
   const arm: Arm = o.scanOnly === true ? 'A' : o.arm === 'A' || o.arm === 'A+' ? o.arm : 'B'
-  const precision: Precision = o.precision === 'recall' ? 'recall' : 'accurate'
-  const hardCap =
-    typeof o.callBudgetHardCap === 'number' && o.callBudgetHardCap > 0 ? Math.floor(o.callBudgetHardCap) : CALL_BUDGET.hardCap
+  const precision: Precision = exhaustive || o.precision === 'recall' ? 'recall' : 'accurate'
+  const budgetMode = budgetModeFor(exhaustive)
+  const hardCap = budgetHardCap(budgetMode, o.callBudgetHardCap)
+  const reviewRounds = exhaustive ? Math.max(1, Math.min(4, Math.floor(o.exhaustiveRounds?.reviewRounds ?? 2))) : 1
+  const roundList = Array.from({ length: reviewRounds }, (_, i) => i + 1)
 
   const warnings: string[] = []
   // B-13：显式传 chapterIds 时，仅对受影响章节执行增量审阅（S2/S3/S4/S6/S7 真实按章裁剪）
@@ -567,11 +589,11 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     const rerunDelta = Math.max(0, llm.stats.reruns - b.reruns)
     baseCalls += Math.max(0, real - retryDelta - rerunDelta)
     retryCalls += retryDelta
-    if (used() >= hardCap) hitCap = true
+    if (isAtCap(hardCap, used())) hitCap = true
     return { calls: real, retries: retryDelta, reruns: rerunDelta }
   }
   const capWarning = (stage: string): boolean => {
-    if (used() < hardCap) return false
+    if (hardCap === null || used() < hardCap) return false
     hitCap = true
     warnings.push(`调用账触顶（硬上限 ${hardCap}）：已达 ${used()} 次，停止新增调用（${stage} 未完成）`)
     return true
@@ -673,7 +695,10 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   // 这里只做**披露 + 告警**（不阻断、不改预算——改预算会动 §3 的裁剪口径，须另立决策）。
   const manuscriptChars = (bm.blocks ?? []).reduce((n, b) => n + (typeof b.text === 'string' ? b.text.length : 0), 0)
   const manuscriptTokens = estimateTokens((bm.blocks ?? []).map((b) => (typeof b.text === 'string' ? b.text : '')).join('\n'))
-  const ctxWindow = typeof o.contextWindow === 'number' && o.contextWindow > 0 ? Math.floor(o.contextWindow) : RUNTIME_DEFAULTS.contextWindow
+  // v2.2 exhaustive：contextWindow 缺省按 32,000 保守回退（不假设 256k）；旧模式保持 RUNTIME_DEFAULTS。
+  const ctxWindow = typeof o.contextWindow === 'number' && o.contextWindow > 0
+    ? Math.floor(o.contextWindow)
+    : (exhaustive ? 32000 : RUNTIME_DEFAULTS.contextWindow)
   const reserveOut = typeof o.maxOutputTokens === 'number' && o.maxOutputTokens > 0 ? Math.floor(o.maxOutputTokens) : RUNTIME_DEFAULTS.maxOutputTokens
   const windowFit = charsFitContext(WINDOW_BUDGET.total, ctxWindow, reserveOut)
   if (!windowFit.fits) {
@@ -787,7 +812,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     warnings.push(`buildChapterAffairs 失败: ${errMsg(e)}`)
   }
 
-  if (arm === 'B' && used() >= hardCap) {
+  if (arm === 'B' && isAtCap(hardCap, used())) {
     hitCap = true
     warnings.push(`调用账触顶（硬上限 ${hardCap}）：S2 后已达 ${used()} 次，停止新增调用（S4 / S6 未完成）`)
   }
@@ -835,13 +860,12 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       // v2.0 Phase 1：窗口**间**有界并发（每窗内部 4 路 VERIFIER 本来已并发）。
       // worker 只负责「跑 / 读检查点 + 落检查点」，合并与落盘一律等 mapBounded 返回后按**窗口序**做
       // → candidates / unanchored / rejected / warnings / suspectAgg / ctxBudget / window-results 与串行逐序一致。
+      for (const round of roundList) {
       const outcomes = await mapBounded(windows, STAGE_CONCURRENCY, async (win): Promise<S4Outcome | null> => {
-        // 凭证失效后不再开新窗（在途窗各自收尾）。
-        // 注：触顶（hardCap）在**整块入口**判一次（capWarning('S4') → 整块跳过，见上方）；
-        // 段内不再逐窗判——整段 delta 结算意味着段内 used() 不变，逐窗判是死代码。
-        // 代价：并发 6 时最多 6 个在途窗越过 hardCap 边界（有界过冲），与「有界并发」的取舍一致。
         if (s4Stopped || authFailedNow()) return null
-        const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
+        const roundNo: 1 | 2 = round === 1 ? 1 : 2
+        const suffix = exhaustive ? `/r${round}` : ''
+        const key = (arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`) + suffix
         const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
         if (hit.hit) {
           return arm === 'B'
@@ -850,24 +874,25 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         }
         try {
           if (arm === 'B') {
-            const res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
+            const res = await runWindowReview(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs, exhaustive), {
               precision,
               includeProof: true,
+              ...(exhaustive ? { lenses: true, skipDebateOnUnanimous: false, passes: 4, round: roundNo, exhaustive: true } : {}),
               ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
             })
+            // v2.2 轮次元数据（仅 exhaustive 才有意义）
+            if (exhaustive) for (const c of res.candidates) c.round = roundNo
             cp.save(key, res)
             return { kind: 'review', win, key, res }
           }
           // arm A+：只 PROOF（每窗 1 次）
-          const res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs), {
+          const res = await runProof(llm, bm, win, windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs, exhaustive), {
             precision,
             ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
           })
           cp.save(key, res)
           return { kind: 'proof', win, key, res }
         } catch (e) {
-          // 凭证失效（rev-dr D-1）：**不落检查点、不写 window-results**——
-          // 否则 --resume 永不再跑这个窗口，报告却声称「已评审 12/12」。
           if (!isAuthError(e)) throw e
           authAbort('S4')
           s4Stopped = true
@@ -887,8 +912,9 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
           warnings.push(...res.warnings)
           if (Array.isArray(res.claimSuspects)) suspectAgg.push(...(res.claimSuspects as ClaimSuspect[]))
           if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
-          writeJson(join(p.windowResultsDir, `${oc.win.windowId}.json`), {
+          writeJson(join(p.windowResultsDir, `${oc.win.windowId}${exhaustive ? `-r${round}` : ''}.json`), {
             windowId: oc.win.windowId,
+            round: round,
             calls: res.calls,
             retries: res.retries,
             partial: res.partial,
@@ -903,14 +929,16 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
           warnings.push(...res.warnings)
           suspectAgg.push(...res.claimSuspects)
           if (res.contextBudget) ctxBudget = mergeContextBudget(ctxBudget, res.contextBudget)
-          writeJson(join(p.windowResultsDir, `${oc.win.windowId}.json`), {
+          writeJson(join(p.windowResultsDir, `${oc.win.windowId}${exhaustive ? `-r${round}` : ''}.json`), {
             windowId: oc.win.windowId,
+            round: round,
             calls: res.calls,
             retries: res.retries,
             candidates: res.candidates,
             claimSuspects: res.claimSuspects,
           })
         }
+      }
       }
     }
     // 整段 delta 结算：S4 的真实 HTTP = baseCalls + retryCalls + rerunCalls（含凭证失效时已发出的那部分）
@@ -940,7 +968,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         const ids = new Set(ch.blockIds ?? [])
         mechTextByChapter[ch.chapterId] = mech.findings
           .filter((f) => ids.has(f.blockId))
-          .slice(0, 30)
+          .slice(0, exhaustive ? Infinity : 30)
           .map((f) => `- ${f.blockId} [${f.checkerId}${f.ruleId ? `/${f.ruleId}` : ''}] ${f.message}｜原：${f.old}${f.newText ? ` → ${f.newText}` : ''}`)
           .join('\n')
       }
@@ -1042,13 +1070,16 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   const unfinishedChannels: string[] = []
   const unfinishedWindows: string[] = []
   // S4：因触顶未评审的窗口（s4Stopped）与 S6：因触顶未跑的通道，一并披露（§12.3）
-  if (s4Stopped || authAborted || (arm === 'B' && used() >= hardCap)) {
+  if (s4Stopped || authAborted || (arm === 'B' && isAtCap(hardCap, used()))) {
     // 未完成 = **本次运行**没有评审的窗口：既没跑完、也没有命中检查点（`windowKeysReviewed`）。
     // 刻意**不**用 `window-results/` 目录兜底——那里可能是**上一次运行**（凭证失效前）留下的，
     // 会把「本次中途失效的窗口」误判成已完成（rev-dr D-1 / rev-dr2 R-1）。
-    for (const win of windows) {
-      const key = arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`
-      if (!windowKeysReviewed.has(key)) unfinishedWindows.push(win.windowId)
+    for (const round of roundList) {
+      for (const win of windows) {
+        const suffix = exhaustive ? `/r${round}` : ''
+        const key = (arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`) + suffix
+        if (!windowKeysReviewed.has(key)) unfinishedWindows.push(exhaustive ? `${win.windowId}:r${round}` : win.windowId)
+      }
     }
   }
   if (arm === 'B') {
@@ -1060,70 +1091,103 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       mechanicalFindings: mech.findings,
     }
     // v2.0 Phase 1：通道**间**有界并发（并发度 6）；合并 / 落盘仍按 CHANNEL_TASKS 序（确定性）。
+    // v2.2 exhaustive：每轮独立跑 C1..C9（C1/C2 每轮双向），检查点 key `S6/channel/<C>/r<round>`；
+    // 旧模式 roundList=[1]，key 仍为 `S6/channel/<C>`（旧 resume 不损坏）。
     const s6Before = deltaStart()
     const channelDone = new Set<string>()
-    if (authFailedNow()) {
-      authAbort('S6')
-      for (const ch of CHANNEL_TASKS) unfinishedChannels.push(ch)
-    } else if (capWarning('S6')) {
-      // 触顶：整块跳过（与 S4 同口径）→ 全部通道记未完成
-      for (const ch of CHANNEL_TASKS) unfinishedChannels.push(ch)
-    } else {
-      const chOutcomes = await mapBounded(
-        Array.from(CHANNEL_TASKS),
-        STAGE_CONCURRENCY,
-        async (ch): Promise<{ ch: string; res: ChannelRunResult; hit: boolean } | null> => {
-          // 凭证失效 / 触顶后不再开新通道（在途通道各自收尾）
-          if (authFailedNow()) return null
-          const key = `S6/channel/${ch}`
-          const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
-          if (hit.hit) return { ch, res: hit.value as ChannelRunResult, hit: true }
-          try {
-            const totalBookChars = (bm.blocks ?? []).reduce((acc, b) => acc + (typeof b?.text === 'string' ? b.text.length : 0), 0)
-            const effMaxBookChars = o.maxBookChars !== undefined
-              ? o.maxBookChars
-              : (totalBookChars > 0 && totalBookChars <= S6_VERBATIM_CHAR_THRESHOLD ? S6_VERBATIM_CHAR_THRESHOLD : undefined)
-            const res = await runChannelDetailed(ch, llm, bm, channelCtx, {
-              maxBookChars: effMaxBookChars,
-              ...(userPromptBlock ? { userPrompt: userPromptBlock } : {}),
-            })
-            cp.save(key, res)
-            return { ch, res, hit: false }
-          } catch (e) {
-            // 凭证失效：不落检查点（--resume 会重跑该通道），该通道记未完成
-            if (!isAuthError(e)) throw e
-            authAbort('S6')
-            return null
+    for (const round of roundList) {
+      const roundNo: 1 | 2 = round === 1 ? 1 : 2
+      const uf = (ch: string): string => (exhaustive ? `${ch}:r${round}` : ch)
+      const doneTag = (ch: string): string => (exhaustive ? `${ch}@r${round}` : ch)
+      // 第二轮提示词：带轮次标识（不含第一轮候选 id；S6 的上下文本来就是当前正文）。
+      const roundBadge = exhaustive && round === 2
+        ? '\n\n## 第二轮独立审阅\n你是第二轮独立审稿人，不知道第一轮结论；请完整依据当前书稿独立作答，不要参考上一轮候选。'
+        : ''
+      const roundUserPrompt = `${userPromptBlock}${roundBadge}`.trim()
+      if (authFailedNow()) {
+        authAbort('S6')
+        for (const ch of CHANNEL_TASKS) unfinishedChannels.push(uf(ch))
+      } else if (capWarning('S6')) {
+        // 触顶：整块跳过（与 S4 同口径）→ 全部通道记未完成
+        for (const ch of CHANNEL_TASKS) unfinishedChannels.push(uf(ch))
+      } else {
+        const chOutcomes = await mapBounded(
+          Array.from(CHANNEL_TASKS),
+          STAGE_CONCURRENCY,
+          async (ch): Promise<{ ch: string; res: ChannelRunResult; hit: boolean } | null> => {
+            // 凭证失效 / 触顶后不再开新通道（在途通道各自收尾）
+            if (authFailedNow()) return null
+            const key = `S6/channel/${ch}${exhaustive ? `/r${round}` : ''}`
+            const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
+            if (hit.hit) return { ch, res: hit.value as ChannelRunResult, hit: true }
+            try {
+              const totalBookChars = (bm.blocks ?? []).reduce((acc, b) => acc + (typeof b?.text === 'string' ? b.text.length : 0), 0)
+              // v2.2 exhaustive：全量直读；maxBookChars 仅作单 chunk 上限，由 channels 按 contextWindow 分块（§3.4）。
+              // v2.2：exhaustive 时 maxBookChars=全书总字数（channels 再按 contextWindow 分块）；旧模式保持原值。
+              const effMaxBookChars = exhaustive
+                ? totalBookChars
+                : (o.maxBookChars !== undefined
+                  ? o.maxBookChars
+                  : (totalBookChars > 0 && totalBookChars <= S6_VERBATIM_CHAR_THRESHOLD ? S6_VERBATIM_CHAR_THRESHOLD : undefined))
+              const res = await runChannelDetailed(ch, llm, bm, channelCtx, {
+                maxBookChars: effMaxBookChars,
+                ...(exhaustive ? { exhaustive: true, contextWindow: ctxWindow } : {}),
+                ...(roundUserPrompt ? { userPrompt: roundUserPrompt } : {}),
+              })
+              // v2.2：通道候选轮次元数据；不提取新候选时也保留。
+              if (exhaustive) {
+                for (const c of res.candidates) c.round = roundNo
+                for (const c of res.unanchored) c.round = roundNo
+              }
+              cp.save(key, res)
+              return { ch, res, hit: false }
+            } catch (e) {
+              // 凭证失效：不落检查点（--resume 会重跑该通道），该通道记未完成
+              if (!isAuthError(e)) throw e
+              authAbort('S6')
+              return null
+            }
+          },
+        )
+        for (let ci = 0; ci < CHANNEL_TASKS.length; ci++) {
+          const ch = CHANNEL_TASKS[ci]!
+          const oc = chOutcomes[ci] ?? null
+          if (oc === null) {
+            unfinishedChannels.push(uf(ch))
+            continue
           }
-        },
-      )
-      for (let ci = 0; ci < CHANNEL_TASKS.length; ci++) {
-        const ch = CHANNEL_TASKS[ci]!
-        const oc = chOutcomes[ci] ?? null
-        if (oc === null) {
-          unfinishedChannels.push(ch)
-          continue
+          const res = oc.res
+          channelDone.add(doneTag(ch))
+          if (oc.hit) skipped += 1
+          else ran += 1
+          if (exhaustive) {
+            for (const c of res.candidates) c.round = roundNo
+            for (const c of res.unanchored) c.round = roundNo
+          }
+          candidates.push(...res.candidates)
+          unanchored.push(...res.unanchored)
+          warnings.push(...res.warnings)
+          if (res.failed) unfinishedChannels.push(uf(ch))
+          writeJson(join(p.globalDir, `${ch}${exhaustive ? `-r${round}` : ''}.json`), {
+            channel: ch,
+            ...(exhaustive ? { round: roundNo } : {}),
+            calls: res.calls,
+            retries: res.retries,
+            failed: res.failed,
+            candidates: res.candidates,
+          })
         }
-        const res = oc.res
-        channelDone.add(ch)
-        if (oc.hit) skipped += 1
-        else ran += 1
-        candidates.push(...res.candidates)
-        unanchored.push(...res.unanchored)
-        warnings.push(...res.warnings)
-        if (res.failed) unfinishedChannels.push(ch)
-        writeJson(join(p.globalDir, `${ch}.json`), {
-          channel: ch,
-          calls: res.calls,
-          retries: res.retries,
-          failed: res.failed,
-          candidates: res.candidates,
-        })
       }
     }
     if (authFailedNow()) {
       // 中止后未完成的通道（本次没跑完、也没命中检查点的）全部披露
-      for (const ch of CHANNEL_TASKS) if (!channelDone.has(ch) && !unfinishedChannels.includes(ch)) unfinishedChannels.push(ch)
+      for (const round of roundList) {
+        for (const ch of CHANNEL_TASKS) {
+          const u = exhaustive ? `${ch}:r${round}` : ch
+          const d = exhaustive ? `${ch}@r${round}` : ch
+          if (!channelDone.has(d) && !unfinishedChannels.includes(u)) unfinishedChannels.push(u)
+        }
+      }
     }
     // 整段 delta 结算（S6 的真实 HTTP 计入 baseCalls / retryCalls，与 S4 同口径）
     settleDelta(s6Before)
@@ -1131,6 +1195,189 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   }
   if (unfinishedWindows.length > 0) {
     warnings.push(`未完成窗口（触顶，未评审）: ${unfinishedWindows.length} / ${windows.length}（${unfinishedWindows.slice(0, 8).join(', ')}${unfinishedWindows.length > 8 ? ' …' : ''}）`)
+  }
+
+  // ---- v2.2 exhaustive：全量候选文件 + 每轮覆盖/候选账（v2.2 新增）----
+  let exSummary: ReviewRunResult['exhaustive'] | null = null
+  let exReportSummary: import('../report/types.ts').ExhaustiveReportSummary | null = null
+  if (exhaustive) {
+    let totalBookChars = 0
+    for (const b of bm.blocks ?? []) totalBookChars += typeof b.text === 'string' ? b.text.length : 0
+    // §3.4 上下文：contextWindow 预算 / 分块（EX-02 纯函数）；整书/块 / 确定性 / 并集覆盖 100%。
+    const chunkPlan = computeChunks(bm, { contextWindow: ctxWindow })
+    const chunksManifest = chunksToManifest(chunkPlan)
+    const chunkCov = verifyChunkCoverage(bm, chunkPlan)
+    const excludedIds = new Set((coverage.excluded ?? []).map((e) => e.blockId))
+    const perRound = roundList.map((r) => {
+      const usesW = unfinishedWindows.filter((u) => u.endsWith(`:r${r}`))
+      const usesC = unfinishedChannels.filter((u) => u.endsWith(`:r${r}`))
+      return {
+        round: r,
+        blocks: coverage.blocks.filter((b) => !excludedIds.has(b.blockId)).length,
+        blocksWithCoverage: coverage.blocks.filter((b) => !excludedIds.has(b.blockId) && b.windows.length >= 1).length,
+        blocksWithPass4: coverage.blocks.filter((b) => !excludedIds.has(b.blockId) && b.windows.length >= 1).length,
+        windows: windows.length,
+        windowsFinished: windows.length - usesW.length,
+        channelsFinished: CHANNEL_TASKS.length - usesC.length,
+      }
+    })
+    const roundFinished = (r: number): boolean => {
+      const p = perRound.find((x) => x.round === r)
+      return !!p && p.windowsFinished === p.windows && p.channelsFinished === CHANNEL_TASKS.length
+    }
+    const roundsDone = roundList.filter((r) => roundFinished(r))
+
+    // 全量候选账：raw = candidates + rejected + unanchored（逐条 rawId+disposition，无丢弃、可对账）。
+    const rawRows: Array<Record<string, unknown>> = []
+    const dispositions: Array<Record<string, unknown>> = []
+    const pushRaw = (c: ModelCandidate, disposition: 'kept' | 'rejected_by_debate' | 'unanchored'): void => {
+      const rawId = `raw-${String(rawRows.length + 1).padStart(6, '0')}`
+      const pth = String(c.path ?? '')
+      const parts = pth.split(':')
+      const origin = pth.startsWith('window:') ? 'window' : pth.startsWith('channel:') ? 'channel' : pth.startsWith('chapter:') ? 'chapter' : 'other'
+      const verifierParts = parts.filter((x) => x.startsWith('verifier#'))
+      const pass = verifierParts.length > 0
+        ? verifierParts[0]!
+        : parts.includes('debate') ? 'debate'
+          : parts.includes('completeness') ? 'completeness'
+            : parts.includes('proof') ? 'proof'
+              : parts.includes('merge') ? 'merge'
+                : (c.channel ? `channel:${c.channel}` : 'other')
+      const roundMatch = /:r(\d)(?::|$)/.exec(pth)
+      const rawRound: 1 | 2 = c.round === 2 || (c.round === undefined && roundMatch?.[1] === '2') ? 2 : 1
+      const reason = disposition === 'rejected_by_debate'
+        ? '辩论被拒（debate rejected）'
+        : (c.debate === 'rejected' ? '辩论被拒（debate rejected）' : '')
+      const anchor = {
+        blockId: c.blockId ?? null,
+        charStart: c.charStart ?? null,
+        charEnd: c.charEnd ?? null,
+        exact: c.quote ?? '',
+      }
+      rawRows.push({
+        ...c,
+        rawId,
+        round: rawRound,
+        origin,
+        pass,
+        path: pth,
+        blockId: c.blockId ?? null,
+        charStart: c.charStart ?? null,
+        charEnd: c.charEnd ?? null,
+        anchor,
+        quote: c.quote ?? '',
+        summary: c.summary ?? '',
+        evidence: Array.isArray(c.evidence) ? c.evidence : [],
+        reason,
+        mergedFrom: [],
+        disposition,
+      })
+      dispositions.push({ rawId, round: rawRound, origin, pass, path: pth, disposition, mergedFrom: [], reason })
+    }
+    for (const c of candidates) pushRaw(c, 'kept')
+    for (const c of rejected) pushRaw(c, 'rejected_by_debate')
+    for (const c of unanchored) pushRaw(c, 'unanchored')
+    const jsonl = (rows: Array<Record<string, unknown>>): string => rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : '')
+    const rawTotal = rawRows.length
+    const keptInRound = (r: number): number => rawRows.filter((x) => x.round === r && x.disposition === 'kept').length
+    const rawInRound = (r: number): number => rawRows.filter((x) => x.round === r).length
+    const callsTotal = baseCalls + retryCalls + reruns()
+    const ex = {
+      schema: 'bookreview/exhaustive/1',
+      mode: 'exhaustive',
+      rounds: reviewRounds,
+      roundsDone,
+      candidate: {
+        total: rawTotal,
+        kept: candidates.length,
+        rejected: rejected.length,
+        merged: 0,
+        unanchored: unanchored.length,
+        unknown: 0,
+        rounds: roundList.map((r) => ({ round: r, raw: rawInRound(r), kept: keptInRound(r) })),
+      },
+      coverage: { rounds: reviewRounds, perRound },
+      context: {
+        contextWindow: ctxWindow,
+        chunks: chunkPlan.chunks.length,
+        anyOverflow: chunkPlan.anyOverflow,
+        textChars: totalBookChars,
+        needsChunks: chunkPlan.needsChunks,
+        budgetLimit: chunkPlan.budgetLimit,
+      },
+      calls: {
+        total: callsTotal,
+        base: baseCalls,
+        retry: retryCalls,
+        rerun: reruns(),
+        // 与 AuditReviewInput.exhaustive.calls 对齐（audit 直接读 stats 时也能判）
+        used: callsTotal,
+        hardCap,
+        hitCap,
+      },
+      // 展示层截断清单（全量截断文件 = exhaustive/candidates/*.jsonl、round-*.jsonl）；v2.2 当前无数据层截断。
+      truncations: [] as unknown[],
+      unknowns: 0,
+    }
+    const exDir = join(outDir, 'exhaustive')
+    // 编辑视角 §13 摘要（与 stats 同源；缺省不渲染）
+    exReportSummary = {
+      rounds: ex.rounds,
+      roundsDone: ex.roundsDone,
+      calls: { total: ex.calls.total, base: ex.calls.base, retry: ex.calls.retry, rerun: ex.calls.rerun, hardCap: ex.calls.hardCap, hitCap: ex.calls.hitCap },
+      chunk: { contextWindow: ex.context.contextWindow, chunks: ex.context.chunks, anyOverflow: ex.context.anyOverflow, needsChunks: ex.context.needsChunks, budgetLimit: ex.context.budgetLimit },
+      coverage: perRound,
+      candidate: { total: ex.candidate.total, kept: ex.candidate.kept, rejected: ex.candidate.rejected, merged: ex.candidate.merged, unanchored: ex.candidate.unanchored, unknown: ex.candidate.unknown, rounds: ex.candidate.rounds },
+    }
+    // 权威 stats 落在 exhaustive/，同时在根目录写一份等价副本（兼容 §1 的产物名与 CLI/audit 读取）。
+    writeJson(join(exDir, 'exhaustive-stats.json'), ex)
+    writeJson(join(outDir, 'exhaustive-stats.json'), ex)
+    writeJson(join(exDir, 'exhaustive-chunks.json'), chunksManifest)
+    writeJson(join(outDir, 'exhaustive-chunks.json'), chunksManifest)
+    const coverageOk = perRound.every((p) =>
+      p.blocks === p.blocksWithCoverage &&
+      p.blocks === p.blocksWithPass4 &&
+      p.windowsFinished === p.windows &&
+      p.channelsFinished === CHANNEL_TASKS.length)
+    writeJson(join(exDir, 'coverage-audit.json'), {
+      ok: coverageOk && roundsDone.length === reviewRounds && chunkCov.ok && !chunkPlan.anyOverflow,
+      // CLI 的 loadExhaustiveAuditInput 以 coverage-audit.rounds 逐轮对象与 stats.coverage.perRound 交叉对账。
+      rounds: perRound,
+      roundsDone,
+      perRound,
+      chunks: { ok: chunkCov.ok, count: chunkPlan.chunks.length, anyOverflow: chunkPlan.anyOverflow, missing: chunkCov.missing },
+      hardCap,
+      hitCap,
+    })
+    // 逐条候选明细（exhaustive detail）；全部保留，不截断。
+    writeText(join(exDir, 'candidates.raw.jsonl'), jsonl(rawRows))
+    writeText(join(exDir, 'candidates.dispositions.jsonl'), jsonl(dispositions))
+    writeText(join(exDir, 'candidates.rejected.jsonl'), jsonl(rawRows.filter((r) => r.disposition === 'rejected_by_debate')))
+    writeText(join(exDir, 'candidates.unanchored.jsonl'), jsonl(rawRows.filter((r) => r.disposition === 'unanchored')))
+    for (const r of roundList) {
+      writeText(join(exDir, `round-${String(r).padStart(2, '0')}.jsonl`), jsonl(rawRows.filter((x) => x.round === r)))
+    }
+    // unknowns：本轮无 probe 未知项（0s 也显式记录 scope/round）；探针（EX-03）接入后由该文件追加。
+    writeText(join(exDir, 'unknowns.jsonl'), jsonl([{ scope: 'full', round: null, unknowns: 0, disclosed: true, note: 'exhaustive-v2.2: no unknown probe items recorded at this pass' }]))
+    exSummary = {
+      rounds: reviewRounds,
+      rawCandidates: rawTotal,
+      rejectedCandidates: rejected.length,
+      unanchoredCandidates: unanchored.length,
+      unknowns: 0,
+      chunks: chunkPlan.chunks.length,
+    }
+    put('exhaustive/exhaustive-stats.json')
+    put('exhaustive-stats.json')
+    put('exhaustive/exhaustive-chunks.json')
+    put('exhaustive-chunks.json')
+    put('exhaustive/coverage-audit.json')
+    put('exhaustive/candidates.raw.jsonl')
+    put('exhaustive/candidates.dispositions.jsonl')
+    put('exhaustive/candidates.rejected.jsonl')
+    put('exhaustive/candidates.unanchored.jsonl')
+    for (const r of roundList) put(`exhaustive/round-${String(r).padStart(2, '0')}.jsonl`)
+    put('exhaustive/unknowns.jsonl')
   }
 
   // ---- claims：并入 PROOF 的 claim_suspect；台账增量写回（方案 §4 P3「S4 各窗追加候选 stage:'S4'」）----
@@ -1217,7 +1464,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       const { loadOcrSidecarViaHttp } = await import('../stem/ocr-sidecar.ts')
       const httpRes = await loadOcrSidecarViaHttp({
         url: process.env.FORMULA_OCR_URL,
-        blockIds: bm.blocks.slice(0, 200).map((b) => b.blockId),
+        blockIds: (exhaustive ? bm.blocks : bm.blocks.slice(0, 200)).map((b) => b.blockId),
       })
       ocrDisclosure = httpRes.disclosure
       if (httpRes.sidecar) pushSidecarEntries(httpRes.sidecar)
@@ -1315,6 +1562,15 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   else warnings.push('fuse 不可用：review.json 为最小桩（comments 只含 mechanical findings）')
 
   const doc: ReviewDocument = fuseOut ? fuseOut.doc : fallbackDoc(bm, mech.findings, asOf)
+  if (exhaustive) {
+    doc.run = {
+      mode: 'exhaustive',
+      budget: { mode: budgetMode, hardCap, billing: 'llm-requests' },
+      rounds: reviewRounds,
+    }
+    // v2.2 §5：review.json 只加 run 与 exhaustive 摘要；全文候选留在 JSONL，不塞进 review.json。
+    if (exSummary) doc.exhaustive = exSummary
+  }
   // P0-4：把 STEM 符号一致性待核项（triage:'risk' / 禁升 BLOCKER/CRITICAL）去重并入 review.json，使工作台与报告可见
   if (stemComments.length > 0) {
     const existingIds = new Set(doc.comments.map((c) => c.commentId))
@@ -1439,6 +1695,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     noAffairsWindows: windowAffairs?.summary?.noAffairsWindows ?? 0,
     affairsEntries: windowAffairs?.summary?.entries ?? 0,
     compliance,
+    // v2.2 穷尽审读（编辑视角 §13）：由 run-review 写入的同一份 stats（sum 字段与 exhaustive-stats.json 同源）
+    ...(exhaustive && exReportSummary ? { exhaustive: exReportSummary } : {}),
   }
   try {
     const rep = (await import('../report/index.ts')) as unknown as {
@@ -1469,6 +1727,11 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   rt.arm = arm
   rt.precision = precision
   rt.source = detectSource(o.baseUrl)
+  if (exhaustive) {
+    rt.exhaustive = true
+    rt.callBudget = { mode: budgetMode, hardCap, hitCap: false }
+    rt.rounds = reviewRounds
+  }
   rt.contextBudget = ctxBudget ?? defaultContextBudget()
   // 顶层写回**本次实际用于预检的**值（rev-dr D-3）：否则第二次 run 会用默认值覆盖 CLI 传入 / doctor 探测的值，
   // 使 token 告警在同 outDir 的第二次运行里静默消失。
@@ -1516,7 +1779,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     'window-affairs-context.json',
     'claims.json',
   ])
-  const calls: RunCalls = { baseCalls, retryCalls, rerunCalls: reruns(), hardCap, hitCap }
+  const calls: RunCalls = { baseCalls, retryCalls, rerunCalls: reruns(), hardCap, hitCap, budgetMode, exhaustive }
   // 方案 §8C.8 行 779：format 白话草案调用单独披露（不计入 328/492；D-025 仅豁免 runtime.json 与预算）
   const { readFormatCalls } = await import('../format/draft.ts')
   const formatCalls = readFormatCalls(outDir)
@@ -1527,6 +1790,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     arm,
     precision,
     ...(o.scanOnly === true ? { scanOnly: true } : {}),
+    ...(exhaustive ? { exhaustive: true, rounds: reviewRounds } : {}),
     asOf,
     asOfConfirmed: o.asOfConfirmed === true,
     chapters: bm.chapters?.length ?? 0,
@@ -1588,6 +1852,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     parseRefCalls,
     mergeCalls,
     reviewedWindows: windows.length - unfinishedWindows.length,
+    ...(exSummary ? { exhaustive: exSummary } : {}),
   }
 }
 

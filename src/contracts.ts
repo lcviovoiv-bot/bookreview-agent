@@ -129,6 +129,21 @@ export interface ReviewDocument {
   verdict: Verdict
   comments: ReviewComment[]
   stats: ReviewStats
+  /** v2.2 exhaustive 运行元数据（旧模式缺省；只增加，不改变旧字段语义） */
+  run?: {
+    mode: 'standard' | 'exhaustive'
+    budget: { mode: 'cap' | 'unbounded'; hardCap: number | null; billing: string }
+    rounds?: number
+  }
+  /** v2.2 exhaustive 候选账摘要（全量明细在 outDir/exhaustive/*.jsonl；不把巨大 raw 塞进 review.json） */
+  exhaustive?: {
+    rounds: number
+    rawCandidates: number
+    rejectedCandidates: number
+    unanchoredCandidates: number
+    unknowns: number
+    chunks: number
+  }
 }
 
 export interface ReviewStats {
@@ -242,6 +257,10 @@ export interface ModelCandidate {
   basis?: Basis
   /** 候选的 ruleTag（如禁止词合理引用） */
   ruleTag?: string
+  /** v2.2 exhaustive：独立轮次（1/2）；旧模式缺省 */
+  round?: 1 | 2
+  /** v2.2 exhaustive：通道正/逆方向（旧模式） */
+  direction?: '正序' | '逆序'
 }
 
 // ---------------------------------------------------------------- v2.0 Phase 2 单编辑工作流状态机 / 双交付物
