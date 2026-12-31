@@ -2,6 +2,8 @@
 
 > 本文件由 DSH 的 `agent-instructions` 插件在每次会话开始时自动加载。
 > 面向：总控（lead）、工程师（engineer）、审查员（reviewer）三类子代理。所有成员共享同一工作目录与文件系统。
+>
+> **项目根（2026-12-31 起）：`/Users/flunent/BookReview`**。项目已从默认工作区 `~/Documents/deepseek-harness/default-workspace/bookreview` 迁入此处；默认工作区不再有 bookreview 副本，不要在那里重建。迁移记录见 `docs/MIGRATION-2026-12-31.md`。本工作区另并存放一套 Python 脚手架（`src-python/`、`examples/`、`config/`、`.venv/`），已被 `.gitignore` 忽略，不属于 bookreview-agent 仓库。
 
 ## 1. 项目是什么
 
