@@ -253,8 +253,24 @@ function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCan
     while (sfx < maxSfx && slice[slice.length - 1 - sfx] === se.text[se.text.length - 1 - sfx]) sfx++
     const diffOldLen = slice.length - pfx - sfx
     const diffNewLen = se.text.length - pfx - sfx
-    if (pfx + sfx >= 4 && diffOldLen >= 1 && diffOldLen <= 6 && diffNewLen <= 8) {
-      return { blockId: span.blockId, charStart: span.charStart + pfx, charEnd: span.charEnd - sfx }
+    if (diffOldLen >= 1 && diffOldLen <= 6 && diffNewLen <= 8) {
+      const diffOld = slice.slice(pfx, slice.length - sfx)
+      const diffNew = se.text.slice(pfx, se.text.length - sfx)
+      // (a) 半角标点转全角单字符差异（如「之处要抄清;稿面上」→「;」）：直接缩至该标点单字符
+      if (diffOldLen === 1 && diffNewLen === 1 && HALF_TO_FULL_WIDTH_MAP[diffOld] === diffNew && pfx + sfx >= 4) {
+        return { blockId: span.blockId, charStart: span.charStart + pfx, charEnd: span.charEnd - sfx }
+      }
+      // (b) 句级汉字词语局部替换（原引文 ≥9 字且公共上下文 ≥6 字，不切碎 ≤8 字固定专名如「抗日民主统一战线」）：
+      //     若差异仅 1 字（如「既把稿件…→即把稿件…」），顺带保留 1 个紧邻汉字构成双字词锚点（「既把」），避免裸单字高亮
+      if (slice.length >= 9 && pfx + sfx >= 6) {
+        let st = span.charStart + pfx
+        let en = span.charEnd - sfx
+        if (en - st === 1) {
+          if (en < span.charEnd) en += 1
+          else if (st > span.charStart) st -= 1
+        }
+        return { blockId: span.blockId, charStart: st, charEnd: en }
+      }
     }
   }
   return span
@@ -878,6 +894,8 @@ interface ModelPlan extends CommentDraft {
   pathsYes: string[]
   pathsNo: string[]
   disagreementOutcome?: 'upheld' | 'downgraded' | 'unadjudicated'
+  /** 仅当原候选 quote 与簇锚点逐字全等时携带，专供 Step 6.2 与同锚点 2 字词表 hint 合并，绝不落入 advice 评论的 suggestedEdit */
+  semanticExactEdit?: SuggestedEdit | null
 }
 
 /**
@@ -1248,13 +1266,16 @@ function planModelCluster(
     debate: unadjudicated ? 'unadjudicated' : 'upheld',
     ...(ch ? { channel: ch } : {}),
   }
-  // 单候选或同锚点全部候选给出的精确局部替换：保守保留至 ModelPlan，
-  // 供 Step 6.2 与词表 hint 合并时吸收语境消歧结果（严禁跨锚点嫁接）
+  // 仅当 primary 候选原始 quote 与当前簇锚点切片逐字全等时，才把 replace 存入内部字段 semanticExactEdit，
+  // 专供 Step 6.2 与同跨度 2 字词表 hint 合并；advice 评论自身的 suggestedEdit 必须恒为 null（严守 §7.2 矩阵与护栏 #3）
   const pSe = validSuggestedEdit(primary.suggestedEdit)
   const pSlice = blockById(bm, anchor.blockId)?.text.slice(anchor.charStart, anchor.charEnd)
-  const carriedEdit = pSe && pSe.kind === 'replace' && pSlice && (
-    (typeof pSe.note === 'string' && pSe.note.length > 0 ? pSe.note : pSlice) === pSlice
-  ) ? pSe : null
+  const exactQuoteMatchesSlice = Boolean(
+    pSlice &&
+    typeof primary.quote === 'string' &&
+    (typeof pSe?.note === 'string' && pSe.note.length > 0 ? pSe.note === pSlice : primary.quote === pSlice),
+  )
+  const semanticExactEdit = pSe && pSe.kind === 'replace' && exactQuoteMatchesSlice ? pSe : null
 
   const base = {
     anchor: { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd },
@@ -1265,7 +1286,8 @@ function planModelCluster(
     bodyMarkdown,
     evidence,
     basis: primary.basis && typeof primary.basis === 'object' ? { ...primary.basis } : {},
-    suggestedEdit: carriedEdit,
+    suggestedEdit: null,
+    semanticExactEdit,
     advice: adviceText,
     relatedCommentIds: uniq(related),
     source,
@@ -1697,8 +1719,9 @@ function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
           plan.relatedCommentIds = uniq([...plan.relatedCommentIds, ...md.relatedCommentIds])
           if (!plan.advice && md.advice) plan.advice = md.advice
           // 同锚点合并时以模型的语境确认替换文本为准（仅 advice 且无替换文本的提示行不覆盖）
-          if (!plan.suggestedEdit && md.suggestedEdit && plan.ruleTag !== 'banned_word_legit_quote') {
-            plan.suggestedEdit = md.suggestedEdit
+          const mdEdit = md.suggestedEdit ?? md.semanticExactEdit ?? null
+          if (!plan.suggestedEdit && mdEdit && plan.ruleTag !== 'banned_word_legit_quote') {
+            plan.suggestedEdit = mdEdit
           }
           // D-104：词表 2 字 hint（单独命中为 advice / 无 suggestedEdit）一旦获得同锚点模型语境确认给出替换文本，
           // 合并后升为 B 类 confirm 并保留替换建议，避免「词表+模型双命中反而丢失替换词」（禁用词提示行除外）
@@ -1707,8 +1730,8 @@ function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
             plan.triage === 'hint' &&
             plan.ruleTag !== 'banned_word_legit_quote' &&
             plan.suggestedEdit !== null &&
-            md.suggestedEdit !== null &&
-            plan.suggestedEdit.text === md.suggestedEdit.text
+            mdEdit !== null &&
+            plan.suggestedEdit.text === mdEdit.text
           ) {
             plan.actionPolicy = 'confirm'
             plan.confirmState = 'pending'
@@ -1738,20 +1761,8 @@ function isOrthogonalModelToG0(plan: G0Plan, md: ModelPlan): boolean {
           !isWhitespaceOnlyLongtailUnit(u, blkText)
         ) && u.model.category !== 'style' && u.model.category !== 'punctuation')
         : []
-      // D-104：非空白宽幅长尾（跨度 ≥ 窄候选 3 倍且 ≥16 字）不得跨类吞没同簇窄词实质校对/空白长尾
-      const wideLongtailUnits = modelUnits.filter(u =>
-        u.model && isLongtailCandidate(u.model) && (u.charEnd - u.charStart) >= 16 &&
-        modelUnits.some(v => v !== u && v.model && (u.charEnd - u.charStart) >= 3 * (v.charEnd - v.charStart) && v.model.category !== 'style'),
-      )
-      const narrowNonWideUnits = wideLongtailUnits.length > 0
-        ? modelUnits.filter(u => !wideLongtailUnits.includes(u))
-        : []
-
       // D-104：纯空白长尾 + 实质语义候选 → 两组分别独立出卡，防「应为 “重写” → 应为“重写”」吞没「退稿」意见
-      const allowWsSplit = !wideLongtailUnits.some(u =>
-        u.model && !isWhitespaceOnlyLongtailUnit(u, blkText) && u.model.category !== 'punctuation' && u.model.category !== 'style',
-      )
-      if (allowWsSplit && allLtWhitespaceOnly && orthogonalSemUnits.length > 0) {
+      if (allLtWhitespaceOnly && orthogonalSemUnits.length > 0) {
         for (const grpUnits of [modelUnits.filter(u => !orthogonalSemUnits.includes(u)), orthogonalSemUnits]) {
           const grpAnchor: AnchorSpan = {
             blockId: cl.blockId,
@@ -1898,8 +1909,21 @@ function absorbRedundantWideAdvice(list: BuiltComment[]): BuiltComment[] {
 
   // ---- 7) D-098：同锚点近重复合并（保留证据/来源/说明，避免桥接拆分导致同源重复出卡）
   const deduped = absorbAutoDuplicateConfirm(absorbRedundantWideAdvice(mergeNearDuplicateComments(built)))
-  // ---- 8) relatedCommentIds 过滤（只保留真实存在的 commentId，去重、保序）
+  // ---- 8) relatedCommentIds / disagreement 过滤（只保留最终有效视图里的 commentId，去重、保序）
+  // D-106：Step 7 近重复 / 宽 advice / A类同锚点吸收会删除原建卡；若分歧表仍引用被吸收的 commentId，
+  // 会导致 report.md 出现 review.effective.json 外的孤立编号，触发 report-commentids-known 审计失败。
   const allIds = new Set(deduped.map(b => b.comment.commentId))
+  for (const d of ctx.disagreement) {
+    if (d.commentId && !allIds.has(d.commentId)) {
+      // 若该分歧记录原指向的卡已被 Step 7 吸收，尝试重绑到同锚点最终保留卡；否则移除失效引用
+      const rebound = deduped.find(b => {
+        const l = b.comment.location.book
+        return l.blockId && anchorKey(l) === d.anchor
+      })
+      if (rebound) d.commentId = rebound.comment.commentId
+      else delete d.commentId
+    }
+  }
   for (const b of deduped) {
     b.comment.relatedCommentIds = uniq(
       (b.comment.relatedCommentIds ?? []).filter(id => typeof id === 'string' && allIds.has(id) && id !== b.comment.commentId),

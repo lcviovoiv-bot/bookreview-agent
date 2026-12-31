@@ -234,9 +234,17 @@ export function checkEra(bm: BookMap, packs: PackInfo[], ctx: KbCtx): KbPassResu
       }
 
       // place
+      const expectedModern = /^([^\s（(，,；;]+)/.exec(str(entry.pattern).trim())?.[1] ?? ''
       for (const { block } of blocks) {
         for (const hit of scanLiterals(block.text, [literal])) {
           const conflict = placeAdminConflict(entry, block.text, hit.start, hit.end)
+          // D-106：若无行政层级冲突，且原文紧随旧地名后已规范括注「（今××）」并与条目现名一致（如「北平（今北京）」），则不重复告警；
+          // 若未加括注（「北平的秋天最美。」）或括注现名与条目不符（「北平（今南京）」），仍照常产出 place_mention 供核对
+          if (conflict === null) {
+            const tail = block.text.slice(hit.end, hit.end + 16)
+            const mNow = /^[（(]今([^）)\s]+)[）)]/.exec(tail)
+            if (mNow && mNow[1] && (!expectedModern || mNow[1] === expectedModern)) continue
+          }
           out.candidates.push(ruleKCandidate({
             packId: 'M-K1',
             basis,

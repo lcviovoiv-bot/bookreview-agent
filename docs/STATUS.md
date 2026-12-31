@@ -323,3 +323,10 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 原稿：`06_韬奋杯第七届_修改语句题_原稿.txt`（1746 字节，未改动）；代码基线 `5dad007`（D-104），`.env.local` 绑定 DSH 本地网关与 `packs-prod`。
 - 结果：`原稿汇编/01_出版资格考试_编辑加工题/审校结果_06/`（57 文件，含 report.md/html、review.json、review.effective.json、audit.json、audit-review.json、runtime.json、四件套导出）。
 - 指标：bookmap 5 块 / 22 calls / 0 retries / 0 reruns / 14 ran / 30 条批注（BLOCKER 1、MAJOR 13、MINOR 10、SUGGESTION 6）/ 判定「大修」/ 编校差错率 32.9489‱ / `audit-review` 21/21 PASS / `unanchored` 0 / 禁语 clean。
+
+### 2026-12-31：D-106 第六篇穿透核分闭环与第 07–17 篇机械前瞻清障
+
+- 基线：`97b2753`（D-105）；原稿 `06_韬奋杯第七届_修改语句题_原稿.txt`（1746 字节，未改动）。
+- 落地：仲裁 `semanticExactEdit` 隔离 + 标点/汉字术语锚点收缩 + 分歧表失效 `commentId` 重绑/清理；M-K1 已规范括注古今地名豁免；`R-SPACE-CJK-LATIN` / `R-NUM-THOUSAND` / `R-DASH` 前瞻误报清零；三份提示词增句群断句、省港/省澳简称、新四军「陆军」防误删与跨体裁规范；新增 6 条防回归单测。
+- 门禁：`typecheck` PASS；`1258/1258` 单测 PASS；`ci-assert` PASS；`gate.ts` 10 步全 PASS（adversarial 0.148 条/万字）。
+- 第六篇复跑（`审校结果_06/`，57 文件）：bookmap 5 块 / 22 calls / 0 retries / 0 reruns / 25 条批注 / 判定「可进入编校」/ `bad_advice = []` / `unanchored` 0 / 同块重复锚点 0 / `audit-review` 21/21 PASS / 禁语 clean；15 处官方考点基本全覆盖，三类倒扣分误报清零。

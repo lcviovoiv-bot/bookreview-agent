@@ -47,7 +47,7 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     // 相邻边界（如「中A中」）合并为一个 hit，保证一遍应用后幂等。
     // 编号 / 日期习惯写法不拆：第3章、图1-1、2026年、12月、〔注1〕
     // 注意：前缀字（第/图/表/注…）只在「数字在右」方向豁免；后缀字只在「数字在左」方向豁免。
-    const CJK_PREFIX = '共第图表格式卷期页章节条款项版次注式'
+    const CJK_PREFIX = '共第图表格式卷期页章节条款项版次注式例稿题案'
     // 字母编号标签（B2）：第A章、表A.1、图A-1、附录A、式C、注D、卷E、第X节
     const LABEL_PREFIX = CJK_PREFIX + '附录录'
     /**
@@ -63,19 +63,28 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
     }
     const CJK_SUFFIX = '年月日号章节页条卷期项版次倍'
     // D-102 量词与汉字数词位：数字 + 数词位/量词整体不拆（5万 / 3亿 / 近3十年 / 共12章 / 10个 / 3条）
-    const CJK_MEASURE = CJK_SUFFIX + '十百千万亿个份种类篇本部位家只台套组批块张佛像次层页册卷项条名开折成'
+    // D-106 量词与汉字数词位：数字 + 数词位/量词整体不拆（3120人 / 200辆 / 5段 / 7处 / 32场 / 晚8点 / 2例 / 1天）
+    const CJK_MEASURE = CJK_SUFFIX + '十百千万亿人元米吨克天点场处段例辆棵座道笔起户员个份种类篇本部位家只台套组批块张佛像次层页册卷项条名开折成'
     // D-091：中文量词/词素续接（「公里/分钟/小时/多年/的/博士生」等），
     // 数字与这些常见名词性后缀在中文书稿中习惯连写，不按「中文↔数字加空格」拆分。
-    const NUM_SUFFIX = CJK_MEASURE + '世纪年代时代周年级舱舰门余公理钟里分秒博班堂智荷件事岁句多后前初中末度'
+    const NUM_SUFFIX = CJK_MEASURE + '世纪年代时代周年级舱舰门余公理钟里分秒小时小時博班堂智荷件事岁句多后前初中末度'
     // 数量短语左侧常见词素（「建成」「某大学」「此后」「公司」「总数」…）：仅在数字串右侧
     // 紧跟 NUM_SUFFIX 时用于豁免串左端，不放宽独立数字串（「混排123数字」）口径。
-    const NUM_QUANTIFIER_LEFT = '近约超逾达至到自共成学后司数建课报天宫航师员团队伍名个件项场教指战车舰艇连营排班予短降立'
+    const NUM_QUANTIFIER_LEFT = '亡伤为在达于资目晚人約约近超逾至到自共成学后司数建课报天宫航师员团队伍名个件项场教指战车舰艇连营排班予短降立产量'
     const boundaries: number[] = []
     for (let i = 1; i < text.length; i++) {
       const a = text[i - 1]!
       const b = text[i]!
       const cjkAlnum = (isCjk(a) && isAsciiAlnum(b)) || (isAsciiAlnum(a) && isCjk(b))
       if (!cjkAlnum) continue
+      // D-106：公文/新闻隐名脱敏占位符（如「xx市」「XX镇」「x月x日」：纯由 x/X 组成的 1..4 字符占位串紧邻汉字）不加空格
+      if ((isCjk(a) && (b === 'x' || b === 'X')) || ((a === 'x' || a === 'X') && isCjk(b))) {
+        let xs = isAsciiLetter(a) ? i - 1 : i
+        while (xs > 0 && isAsciiAlnum(text[xs - 1]!)) xs--
+        let xe = isAsciiLetter(b) ? i + 1 : i
+        while (xe < text.length && isAsciiAlnum(text[xe]!)) xe++
+        if (/^[xX]{1,4}$/.test(text.slice(xs, xe))) continue
+      }
       // CJK 在左、数字在右：第3章 / 图1-1 / 注1
       if (isCjk(a) && isDigit(b) && CJK_PREFIX.includes(a)) continue
       // B2/M2：字母编号（第A章 / 表A.1 / 图A-1 / 附录A / 式C / 注D / 卷E / 第X节）不拆空格；
@@ -108,12 +117,22 @@ function scanSpaceCjkLatin(text: string, params?: RuleParams): RuleHit[] {
         if (ne - ns === 1 && ne < text.length && '十百千万亿'.includes(text[ne]!) && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1]!)) continue
         // 百分比/千分比：「下降50%」「增长12.5％」——数字串右边是 % / ％，左侧为常见变化/占比词素 → 不拆
         if (ne < text.length && (text[ne] === '%' || text[ne] === '％') && ns > 0 && NUM_QUANTIFIER_LEFT.includes(text[ns - 1])) continue
+        // D-106：左端为数值引导词（为/在/于/达/约…），右端紧跟年份区间符+数字（「在1994—2007年」）或空格+计量单位字母/百分号（「转化为220 V」「大于4 kW」「约为15%」）
         let ls = i
         while (ls > 0 && isDigit(text[ls - 1])) ls--
         let re = i
         while (re < text.length && isDigit(text[re])) re++
         const numStart = ls
         const numEnd = re
+        if (ns > 0 && '为在于达超逾约約近到至共占产'.includes(text[ns - 1]!)) {
+          const rightTail = text.slice(ne, ne + 8)
+          if (/^(?:[—–\-~～]\d|%|\s?[A-Za-z°℃μ][\w·/°℃23]*)/.test(rightTail)) {
+            // 右端为年份区间/百分号/空格+计量单位，且数字串左端为数值引导词 → 同一数量短语整体豁免
+            continue
+          }
+        }
+        // 数值引导词 + 单数字 + 空格 + 西文计量单位（「达3 300MW」「大于4 kW」）：整体不拆
+        if (ns > 0 && '为在于达超逾约約近到至共占产'.includes(text[ns - 1]!) && ne - ns === 1 && /^\s*\d*\s*[A-Za-z°℃μ]/.test(text.slice(ne, ne + 6))) continue
         const multi = numEnd - numStart >= 2
         // 数字串紧邻量词（含单数字「3种」「1名」）：量词侧不拆，与既有 CJK_MEASURE 口径同源
         if (re > ls && re < text.length && (NUM_SUFFIX + '的').includes(text[re])) continue
@@ -358,6 +377,10 @@ function isYearContext(text: string, s: number, e: number): boolean {
   }
   if (isYearBracketContext(text, s, e)) return true
   if (isYearRangeSide(text, s, e)) return true
+  // D-106：英文月份日期与介词年份（如 "June 15, 2020" / "May 2020" / "in 2020"）
+  const enBefore = text.slice(Math.max(0, s - 24), s)
+  if (/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:\d{1,2},\s*)?$/i.test(enBefore)) return true
+  if (/\b(?:in|of|since|from|until|by)\s+$/i.test(enBefore) && !MEASURE_AFTER.test(after)) return true
   // 年份语境词前置：但若后接量词（个/名/册…）则不算（「在 1922 个样本中」）
   const before = text.slice(Math.max(0, s - 8), s)
   if (YEAR_BEFORE.test(before) && !MEASURE_AFTER.test(after)) return true

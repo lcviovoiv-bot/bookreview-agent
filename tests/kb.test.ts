@@ -1291,3 +1291,17 @@ test('D-7 M-K2：position 命中后抑制同块被包含的 org 命中（某大�
   assert.equal(org[0]!.blockId, 'ch01.b002')
   assert.equal(org[0]!.old, '某大学')
 })
+
+test('D-106 M-K1 地名：已规范括注「古地名（今现名）」不重复告警，未括注/错括注仍报 place_mention', () => {
+  const ok = run([mkBlock(0, '1937年7月7日，日军向北平（今北京）西南卢沟桥发动进攻。')], [k1Pack()])
+  assert.equal(ok.findings.filter(f => f.ruleId === 'KB-MK1-PLACE').length, 0)
+
+  const noNote = run([mkBlock(0, '北平的秋天最美。')], [k1Pack()])
+  const p1 = noNote.findings.find(f => f.ruleId === 'KB-MK1-PLACE')!
+  assert.equal(p1.ruleTag, 'place_mention')
+  assert.equal(p1.severity, 'MAJOR')
+
+  const wrongNote = run([mkBlock(0, '北平（今南京）的秋天。')], [k1Pack()])
+  const p2 = wrongNote.findings.find(f => f.ruleId === 'KB-MK1-PLACE')!
+  assert.equal(p2.ruleTag, 'place_mention')
+})

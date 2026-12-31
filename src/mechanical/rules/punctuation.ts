@@ -417,6 +417,16 @@ function scanDash(text: string, params?: RuleParams): RuleHit[] {
         i = j - 1
         continue
       }
+      // D-106：西文/双语标题排版中两侧均留半角空格且至少一侧紧邻英文/数字的单个 em-dash（如 "Part 1 — Title"）不改为中文双破折号
+      if (
+        run === 1 &&
+        i > 0 && j < text.length &&
+        text[i - 1] === ' ' && text[j] === ' ' &&
+        (isAsciiAlnum(prevNonSpace(text, i - 1)) || isAsciiAlnum(nextNonSpace(text, j)))
+      ) {
+        i = j - 1
+        continue
+      }
       hits.push(mkHit('R-DASH', text, i, j, '——', '破折号应为「——」（占两个汉字位）', CAT, d))
     }
     i = j - 1

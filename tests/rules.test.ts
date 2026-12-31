@@ -1275,3 +1275,9 @@ test('D-104 R-TYPO-PAIR：沟画/藩离/返哺/二名多译四词全命中且为
     ['二名多译', '一名多译', 'error'],
   ])
 })
+
+test('D-106 R-NUM-THOUSAND 英文日期年份与 R-DASH 西文标题破折号豁免', () => {
+  assert.deepEqual(scan('R-NUM-THOUSAND', 'She gave a talk on June 15, 2020, in Seattle.'), [])
+  assert.deepEqual(scan('R-DASH', 'Copyediting Quiz, Part 1 — 待编辑句子'), [])
+  assert.equal(scan('R-DASH', '他说—这是对的')[0]?.newText, '——')
+})

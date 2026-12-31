@@ -69,3 +69,17 @@ test('D-102 R-SPACE-CJK-LATIN：汉字数词位（十百千万亿）与概数前
   assert.ok(scan('混排123数字').includes('排1'))
   assert.ok(scan('避免CE那样').some(h => h.includes('免C')))
 })
+
+test('D-106 R-SPACE-CJK-LATIN：量词/编号/xx 占位符/数值引导词+单位全豁免', () => {
+  for (const t of [
+    '中国民众伤亡3120人',
+    '【例1】与【原始稿2】（8段）',
+    'xx市xx县从x月x日开始',
+    '盛会32场、晚8点、2例',
+    '在1994—2007年产量达3 300MW，大于4 kW',
+    '约为15%',
+  ]) {
+    assert.deepEqual(scan(t), [], t)
+  }
+  assert.ok(scan('混排123数字').includes('排1'))
+})

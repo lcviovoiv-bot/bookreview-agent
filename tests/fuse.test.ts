@@ -1925,3 +1925,78 @@ test('D-104 测试 D：2 字词表 hint 与同锚点模型替换合并 origin=bo
   assert.equal(c!.actionPolicy, 'confirm')
   assert.equal(c!.suggestedEdit?.text, '坐落')
 })
+
+test('D-106 测试 A：actionPolicy=advice 严禁携带错位 suggestedEdit，PROOF_BOOK 窄卡保留', () => {
+  const text = '经过十四年艰苦抗战，1945年8月15日，日本宣布投降，9月2日，日本在投降书上签字，抗日战争胜利结束，日本侵华战争造成中国民众伤亡3120人，军队伤亡380万人。'
+  const bm = d104Bm(text)
+  const q = '中国民众伤亡3120人'
+  const pos = text.indexOf(q)
+  const v = cand({
+    path: 'window:ch01-w01:verifier#1', blockId: 'ch01.b001', quote: q,
+    charStart: pos, charEnd: pos + q.length,
+    summary: '重大伤亡数字漏“万”字', bodyMarkdown: '应作3120万人。',
+    category: 'arithmetic', suggestedTriage: 'error', suggestedSeverity: 'CRITICAL',
+    confidence: 'multi_pass', evidence: [{ claim: '数量级', support: '3120人' }],
+    suggestedEdit: { kind: 'replace', text: '中国民众伤亡3120万人', note: q },
+  })
+  const c6 = cand({
+    path: 'window:ch01-w01:C6#1', blockId: 'ch01.b001', quote: text,
+    charStart: 0, charEnd: text.length,
+    summary: '末段总括', bodyMarkdown: '核对全句。', category: 'consistency',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    basis: { ruleId: 'C6', secondAnchor: { blockId: 'ch01.b001', exact: '抗日战争胜利结束' } },
+  })
+  const q2 = '3120人'
+  const p2 = text.indexOf(q2)
+  const proof = cand({
+    path: 'window:ch01-w01:proof#1', blockId: 'ch01.b001', quote: q2,
+    charStart: p2, charEnd: p2 + q2.length,
+    summary: '伤亡统计单位疑漏「万」', bodyMarkdown: '应作3120万人。',
+    category: 'typo', suggestedTriage: 'suspected', suggestedSeverity: 'MINOR',
+    confidence: 'single_pass', candidateType: 'typo', score: 1,
+    suggestedEdit: { kind: 'replace', text: '3120万人', note: q2 },
+  })
+  const out = arbitrate(fuseInput({ bm, candidates: [v, c6, proof] }))
+  assert.equal(out.doc.comments.filter(c => c.actionPolicy === 'advice' && c.suggestedEdit !== null).length, 0)
+  assert.ok(out.doc.comments.some(c => c.suggestedEdit?.text === '3120万人'), 'PROOF_BOOK 窄卡 3120人→3120万人 应保留')
+})
+
+test('D-106 测试 B：narrowAnchorToEditNote 不把 8 字专名「抗日民主统一战线」切成裸单字「主」', () => {
+  const text = '中国共产党主张建立的抗日民主统一战线旗帜下，全国各族人民共同进行抗争。'
+  const bm = d104Bm(text)
+  const q = '抗日民主统一战线'
+  const pos = text.indexOf(q)
+  const c = cand({
+    path: 'window:ch01-w01:verifier#1', blockId: 'ch01.b001', quote: q,
+    charStart: pos, charEnd: pos + q.length,
+    summary: '统一战线术语误写', bodyMarkdown: '应作抗日民族统一战线。',
+    category: 'typo', suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR',
+    confidence: 'single_pass', evidence: [{ claim: '术语', support: q }],
+    suggestedEdit: { kind: 'replace', text: '抗日民族统一战线' },
+  })
+  const out = arbitrate(fuseInput({ bm, candidates: [c] }))
+  assert.ok(out.doc.comments.some(x => x.location.book.quoteSelector?.exact === q), '锚点应保持完整 8 字专名')
+  assert.equal(out.doc.comments.some(x => x.location.book.quoteSelector?.exact === '主'), false)
+})
+
+test('D-106 测试 C：Step 7 吸收重复卡后 disagreement 的 commentId 必须存在于最终有效评论', () => {
+  const q = '一篇文章'
+  const a = at(T1_BLOCK, q)
+  const mk = (i: number, extra: Partial<ModelCandidate> = {}): ModelCandidate =>
+    cand({
+      path: `window:ch01-w01:verifier#${i}`,
+      quote: q, blockId: T1_BLOCK, charStart: a.charStart, charEnd: a.charEnd,
+      summary: '严重逻辑矛盾', category: 'logic',
+      suggestedTriage: 'error', suggestedSeverity: 'CRITICAL', confidence: 'multi_pass',
+      evidence: [{ claim: '与第 2 章结论矛盾', support: '见第 2 章第 1 段' }],
+      basis: { ledgerRef: 'ledger:consistency:001' },
+      debate: 'upheld', reproducibleEvidence: true, ...extra,
+    })
+  const state = JSON.stringify(fuseInput({ candidates: [mk(1), mk(2)] }))
+  const out = arbitrate(JSON.parse(state))
+  const ids = new Set(out.doc.comments.map(c => c.commentId))
+  assert.ok(out.disagreement.length > 0)
+  for (const d of out.disagreement) {
+    if (d.commentId) assert.ok(ids.has(d.commentId), `失效分歧条目编号：${d.commentId}`)
+  }
+})
