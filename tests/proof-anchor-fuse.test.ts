@@ -388,3 +388,30 @@ test('parseDotEnv：支持注释、引号与 export 前缀', () => {
     BOOKREVIEW_MODEL: 'wb-cn/auto',
   })
 })
+
+test('D-116 投票 tie-break：同票时「只删空格的替换」降权，「语义替换」胜出（03 篇 传男不传 女→传女不传男）', () => {
+  const text = '他 说服祖母教他制笔，并打破了张家制笔技艺传男不传 女的传统，成为第五代传人。'
+  const bm = singleBlockBm(text)
+  const q = '传男不传 女'
+  const s = text.indexOf(q)
+  const e = s + q.length
+  const mk = (path: string, t: string, extra: Record<string, unknown> = {}): ModelCandidate => ({
+    path, blockId: 'ch01.b001', quote: q, charStart: s, charEnd: e,
+    summary: 'x', bodyMarkdown: 'b', category: 'consistency',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    evidence: [], suggestedEdit: { kind: 'replace', text: t, note: q }, ...extra,
+  })
+  const out = arbitrate({
+    bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-31',
+    candidates: [
+      mk('window:ch01-w01:r2:verifier#3', '传男不传女'),
+      mk('window:ch01-w01:r2:debate', '传男不传女'),
+      mk('window:ch01-w01:r2:verifier#1', '传女不传男', { suggestedTriage: 'error', suggestedSeverity: 'MAJOR', confidence: 'multi_pass' }),
+      mk('window:ch01-w01:r2:debate', '传女不传男', { suggestedTriage: 'error', suggestedSeverity: 'MAJOR' }),
+      mk('window:ch01-w01:proof', '传女不传男', { candidateType: 'concept', score: 0.75, suggestedSeverity: 'MAJOR' }),
+    ],
+  })
+  const withSe = out.doc.comments.filter((c) => c.suggestedEdit && (c.suggestedEdit.text === '传女不传男' || c.suggestedEdit.text === '传男不传女'))
+  assert.ok(withSe.length >= 1, '应有带 suggestedEdit 的评论')
+  assert.equal(withSe[0]!.suggestedEdit!.text, '传女不传男', '同票应选语义替换（传女不传男），不是删空格（传男不传女）')
+})
