@@ -45,6 +45,7 @@ export type MockTaskKind =
   | 'PARSE_REF'
   | 'LEARN'
   | 'FORMAT_SPEC'
+  | 'PROBE'
   | 'UNKNOWN'
   | 'NONE'
 
@@ -142,6 +143,7 @@ export function taskKindOf(taskName: unknown): MockTaskKind {
   if (n === 'PARSE_REF' || n.startsWith('PARSE_REF_')) return 'PARSE_REF'
   if (n === 'LEARN' || n.startsWith('LEARN_')) return 'LEARN'
   if (n === 'FORMAT_SPEC' || n.startsWith('FORMAT_SPEC_')) return 'FORMAT_SPEC'
+  if (n === 'PROBE' || n.startsWith('PROBE_')) return 'PROBE'
   // 宽松兜底：按「词元」匹配而不是裸子串（VERIFIER_BOOK_PASS1 / PROOF-BOOK / my-verifier 认；
   // VERIFIERX / NOTAVERIFIER 不认）。
   const tokens = n.split(/[^A-Z0-9]+/).filter(Boolean)
@@ -150,6 +152,7 @@ export function taskKindOf(taskName: unknown): MockTaskKind {
   if (has('DEBATE')) return 'DEBATE'
   if (has('COMPLETENESS')) return 'COMPLETENESS'
   if (has('PROOF')) return 'PROOF'
+  if (has('PROBE')) return 'PROBE'
   if (has('MERGE')) return 'MERGE'
   if (has('LEDGER')) return 'LEDGER'
   if (has('LEARN')) return 'LEARN'
@@ -255,6 +258,7 @@ export const MOCK_TASK_SHAPES: Readonly<Record<string, readonly string[]>> = {
   PARSE_REF: ['author', 'title', 'year', 'journal', 'pages', 'type', 'provenance'],
   LEARN: ['patch'],
   FORMAT_SPEC: ['rules'],
+  PROBE: ['questions', 'confirmed_no_issue', 'reason', 'unknowns'],
 }
 
 export function emptyScenario(): MockScenario {

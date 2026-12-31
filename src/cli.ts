@@ -92,7 +92,7 @@ const USAGE = `bookreview v1.7 —— 面向出版社编辑的离线图书审读
 
 通用选项：
   --out <dir>  --book-id <id>  --base-url <url>  --model <name>  --api-key <key>
-  --as-of <YYYY-MM-DD>  --arm A|A+|B  --precision accurate|recall  --resume  --confirm-as-of  --exhaustive  --debug
+  --as-of <YYYY-MM-DD>  --arm A|A+|B  --precision accurate|recall  --resume  --confirm-as-of  --exhaustive  --max-recall  --debug
 `
 
 // ---------------------------------------------------------------- 公共
@@ -715,7 +715,9 @@ function loadExhaustiveAuditInput(outDir: string): ExhaustiveAuditInput {
     rejected: numOr(candRaw.rejected, Number.NaN),
     merged: numOr(candRaw.merged, Number.NaN),
     unanchored: numOr(candRaw.unanchored, Number.NaN),
-    unknown: Math.max(candUnknown, statsUnknowns),
+    // 严格区分「候选账里的 unknown」（raw 科目之一）与「全书 unknown 总数」（覆盖/探针）；
+    // 之前用 max 会把后一种非候选 unknown 塞进候选科目求和，导致 raw 对账失败。
+    unknown: candUnknown,
     ...(candidateRounds ? { rounds: candidateRounds as unknown as ExhaustiveAuditInput['candidates']['rounds'] } : {}),
     ...(mergedFrom.length > 0 ? { mergedFrom } : {}),
   }
@@ -726,7 +728,10 @@ function loadExhaustiveAuditInput(outDir: string): ExhaustiveAuditInput {
   const unknowns: ExhaustiveAuditInput['unknowns'] =
     unknownLines && unknownLines.length > 0
       ? unknownLines.map((rec) => ({
-          disclosed: 1,
+          // 逐条记录 disclosed=1；聚合记录（如 blocks:overflow）保留真实计数，否则审计计数会小于 unknown。
+          disclosed: typeof rec.disclosed === 'number' && Number.isFinite(rec.disclosed) && rec.disclosed >= 0
+            ? Math.floor(rec.disclosed)
+            : 1,
           ...(typeof rec.scope === 'string' ? { scope: rec.scope } : {}),
           ...(typeof rec.round === 'number' ? { round: rec.round } : {}),
         }))
@@ -757,6 +762,9 @@ function loadExhaustiveAuditInput(outDir: string): ExhaustiveAuditInput {
     coverage,
     context,
     candidates,
+    // 非候选 unknown 总数（unfinished windows/channels、coverage、semantic probe）：仅供 unknowns-disclosed 审计，
+    // 不进入 candidate 科目的 raw 对账。
+    ...(Number.isFinite(statsUnknowns) ? { unknown: statsUnknowns } : {}),
     dispositionsTotal,
     unknowns,
     truncations,

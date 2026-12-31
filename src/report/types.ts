@@ -134,6 +134,8 @@ export interface ExhaustiveReportSummary {
   /** 未锚定 / 被辩驳 / 未决的编辑处理提示（人话）。 */
   /** 覆盖/未完成类 unknown 数（来自 unknowns.jsonl，不是候选candidate） */
   unknowns?: number
+  /** v2.2 §4.4 LLM 语义反问探针（每轮每窗）已问 / 已确认 / 未决 / 失败 */
+  probe?: { probes: number; confirmedNoIssue: number; unknowns: number; failed: number }
   editorHints?: { unanchored: string; rejected: string; unknown: string }
 }
 

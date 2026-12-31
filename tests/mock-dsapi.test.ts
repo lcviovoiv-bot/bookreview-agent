@@ -117,6 +117,8 @@ test('scenario: taskKindOf 覆盖全部 TASK 家族与别名', () => {
   assert.equal(taskKindOf('PARSE_REF'), 'PARSE_REF')
   assert.equal(taskKindOf('LEARN'), 'LEARN')
   assert.equal(taskKindOf('FORMAT_SPEC'), 'FORMAT_SPEC')
+  assert.equal(taskKindOf('PROBE'), 'PROBE')
+  assert.equal(taskKindOf('PROBE_WINDOW'), 'PROBE')
   assert.equal(taskKindOf('SOMETHING_ELSE'), 'UNKNOWN')
   assert.equal(taskKindOf(''), 'NONE')
   assert.equal(taskKindOf(null), 'NONE')
@@ -390,6 +392,7 @@ test('http: TASK 分派到各任务的合法 JSON 结构（空池也给合法结
       { task: 'PARSE_REF', check: (j) => assert.equal(j.provenance, 'mock') },
       { task: 'LEARN', check: (j) => assert.deepEqual(j, { patch: [] }) },
       { task: 'FORMAT_SPEC', check: (j) => assert.deepEqual(j, { rules: [] }) },
+      { task: 'PROBE', check: (j) => assert.equal(j.confirmed_no_issue, true) },
     ]
     for (const c of cases) {
       const r = await chat(mock, chatBody(`TASK: ${c.task}\n正文`, { response_format: { type: 'json_object' } }))

@@ -143,10 +143,20 @@ test('CLI review --exhaustive：hardCap=null/hitCap=false；三文件一致；au
       'exhaustive/round-01.jsonl',
       'exhaustive/round-02.jsonl',
       'exhaustive/unknowns.jsonl',
+      'exhaustive/probe.jsonl',
       'exhaustive/coverage-audit.json',
     ]) {
       assert.ok(existsSync(join(outDir, rel)), `缺产出 ${rel}`)
     }
+
+    // EX-06：mock 探针逐轮逐窗产出（probe.jsonl）；confirmed 记录带 reason，未知 unknown 为显式
+    const probeLines = readFileSync(join(outDir, 'exhaustive', 'probe.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+    assert.ok(probeLines.length > 0, 'probe.jsonl 应有每轮每窗探针记录')
+    assert.ok(probeLines.every((p) => Array.isArray(p.questions) && p.questions.length === 5))
+    assert.ok(probeLines.every((p) => p.confirmed_no_issue === true && typeof p.reason === 'string' && p.reason.length > 0 && Array.isArray(p.unknowns) && p.unknowns.length === 0))
+    const stStats = readJson(outDir, 'exhaustive/exhaustive-stats.json')
+    assert.equal((stStats.probe as Record<string, unknown>).probes, probeLines.length)
+    assert.equal(stStats.unknowns, 0)
 
     // audit-review：0 0 退出；旧 21 + 新 7 = 28；7 条全过
     const ar = await runCli(['audit-review', '--out', outDir])
@@ -337,6 +347,65 @@ test('CLI review：审计失败时 exit 3（BOOKREVIEW_TEST_FAIL_AUDIT=1 钩子�
     // 用 review 的产物再做 audit-review：文件完整 7 条全过，exit 0
     const ar = await runCli(['audit-review', '--out', outDir])
     assert.equal(ar.status, 0, `audit-review 应 exit 0；stderr=${ar.stderr.slice(0, 200)}`)
+  } finally {
+    await mock.close()
+    try { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ }
+  }
+})
+
+// ------------------------------------------------------------------ 7) EX-06 语义探针 unknown 全链路
+
+test('CLI 语义探针：unknowns 入 unknowns.jsonl/probe.jsonl；audit 仍 28/28，通过且不吞 unknown', async () => {
+  const questions = [1, 2, 3, 4, 5].map((n) => ({ id: `q${n}`, answer: 'mock：需确认' }))
+  const answer = {
+    questions,
+    confirmed_no_issue: false,
+    reason: '语义探针发现待核项',
+    unknowns: [{ question: 'q2', reason: '隐性遗漏疑点证据不足，需编辑核对' }],
+  }
+  const mock = await startMockDsapi({ port: 0, quiet: true, scenario: { candidates: [], answers: { PROBE: answer } } })
+  const work = tempDir('probe-unknown')
+  const packDir = join(work, 'packs-empty')
+  mkdirSync(packDir, { recursive: true })
+  const doc = join(work, 'doc.md')
+  writeFileSync(doc, TINY_DOC, 'utf8')
+  const outDir = join(work, 'out')
+  try {
+    const r = await runCli(['review', doc, '--out', outDir, '--base-url', mock.baseUrl, '--model', 'mock', '--exhaustive', '--packs', packDir, '--as-of', '2026-12-18', '--confirm-as-of'])
+    assert.equal(r.status, 0, `review 应 exit 0；stderr=${r.stderr.slice(0, 400)}`)
+    const out = parseJsonOut(r.stdout)
+    assert.equal((out.audit as { ok: boolean }).ok, true, 'unknown>0 但证据充分时 audit 应通过')
+    const stats = readJson(outDir, 'exhaustive/exhaustive-stats.json')
+    const p = stats.probe as Record<string, unknown>
+    assert.equal(p.probes, 4, 'TINY_DOC 2 窗 × 2 轮 = 4 次探针')
+    assert.equal(p.confirmedNoIssue, 0)
+    assert.equal(p.unknowns, 4)
+    assert.equal(stats.unknowns, 4)
+    const probeRows = readFileSync(join(outDir, 'exhaustive', 'probe.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+    assert.equal(probeRows.length, 4)
+    const unknownRows = readFileSync(join(outDir, 'exhaustive', 'unknowns.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+    const semantically = unknownRows.filter((u) => u.kind === 'semantic_probe')
+    assert.equal(semantically.length, 4)
+    assert.ok(semantically.every((u) => u.scope === 'ch01-w01' || u.scope === 'ch02-w01'))
+    assert.ok(semantically.every((u) => u.round === 1 || u.round === 2))
+    // §13 的「还欠什么」必须等于总 unknown（不能直接拼 candidate.unknown=0）；语义与未决同源
+    const reportMd = readFileSync(join(outDir, 'report.md'), 'utf8')
+    assert.ok(reportMd.includes('- 还欠什么（未知 / 未决）：**4** 条'), '§13 还欠什么 = 4（总 unknown），不能写成 candidate.unknown=0')
+    assert.ok(reportMd.includes('- 语义反问（§4.4）：每轮每窗 5 问，共 **4** 次；确认无问题 **0** 条，未决 **4** 条，失败/未跑 **0** 条'), '§13 语义反问句与 probe 同源')
+    // audit.json artifacts 也哈希 probe.jsonl / unknowns.jsonl / exhaustive-stats.json，防事后篡改
+    const auditFile = readJson(outDir, 'audit.json')
+    const artifacts = auditFile.artifacts as Record<string, unknown>
+    for (const rel of ['exhaustive/exhaustive-stats.json', 'exhaustive/unknowns.jsonl', 'exhaustive/probe.jsonl']) {
+      assert.equal(typeof artifacts[rel], 'string', `audit.json.artifacts 应包含 ${rel}`)
+    }
+    // audit 不因 unknown>0 而失败；unknown 数披露在审计结果中
+    const ar = await runCli(['audit-review', '--out', outDir])
+    assert.equal(ar.status, 0, `audit-review 应 exit 0；stderr=${ar.stderr.slice(0, 300)}`)
+    const ares = parseJsonOut(ar.stdout)
+    assert.equal(ares.ok, true)
+    const checks = ares.checks as Array<{ id: string; ok: boolean }>
+    assert.equal(checks.length, 28)
+    assert.equal(checks.find((c) => c.id === 'exhaustive-unknowns-disclosed')?.ok, true)
   } finally {
     await mock.close()
     try { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ }

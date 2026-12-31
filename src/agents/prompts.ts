@@ -6,8 +6,8 @@
  * 本模块只负责：定位文件 → 校验 TASK 首行 → 把 `{{变量}}` 单趟替换 → 缺失变量抛 BrError('PROMPT_VAR_MISSING')。
  *
  * 任务键（PromptTask）：
- *   - 11 个命名任务：verifier / debate / completeness / proof / parse-ref / learn / format-spec /
- *     chapter-card / book-card / ledger / merge（也是模板文件名去掉 `.md`）；
+ *   - 12 个命名任务：verifier / debate / completeness / proof / parse-ref / learn / format-spec /
+ *     chapter-card / book-card / ledger / merge / probe（也是模板文件名去掉 `.md`）；
  *   - 9 个全书通道：'C1'..'C9' → channels/c1.md..c9.md，并**强制注入** `{{channel}}` = 'C1'..'C9'；
  *   - 兼容别名：上述任务的 TASK 大写名（'VERIFIER' / 'CHAPTER_CARD' / …）；
  *   - 其余 → BrError('PROMPT_TASK_UNKNOWN')。
@@ -38,6 +38,7 @@ const NAMED_TEMPLATES: readonly { key: string; file: string; task: string }[] = 
   { key: 'book-card', file: 'book-card.md', task: 'BOOK_CARD' },
   { key: 'ledger', file: 'ledger.md', task: 'LEDGER' },
   { key: 'merge', file: 'merge.md', task: 'MERGE' },
+  { key: 'probe', file: 'probe.md', task: 'PROBE' },
 ]
 
 /** 全书 9 通道（C1..C9）的模板键；第一行都是 `TASK: CHANNEL`。 */
@@ -63,18 +64,18 @@ export const PROMPT_TASKS: readonly string[] = [
   ...CHANNEL_TASKS,
 ]
 
-/** 默认的任务键联合（11 个命名任务 + C1..C9）。 */
+/** 默认的任务键联合（12 个命名任务 + C1..C9）。 */
 export type PromptTask =
   | 'verifier' | 'debate' | 'completeness' | 'proof' | 'parse-ref' | 'learn' | 'format-spec'
-  | 'chapter-card' | 'book-card' | 'ledger' | 'merge'
+  | 'chapter-card' | 'book-card' | 'ledger' | 'merge' | 'probe'
   | ChannelTask
 
 /** 兼容别名：模板第一行 TASK 的大写名（如 'VERIFIER' / 'CHAPTER_CARD'）。 */
 export type PromptTaskAlias =
   | 'VERIFIER' | 'DEBATE' | 'COMPLETENESS' | 'PROOF' | 'PARSE_REF' | 'LEARN' | 'FORMAT_SPEC'
-  | 'CHAPTER_CARD' | 'BOOK_CARD' | 'LEDGER' | 'MERGE'
+  | 'CHAPTER_CARD' | 'BOOK_CARD' | 'LEDGER' | 'MERGE' | 'PROBE'
 
-/** v2.0 四路正交透镜模板（不进 PROMPT_TASKS，保持 20 个规范任务契约）。 */
+/** v2.0 四路正交透镜模板（不进 PROMPT_TASKS，保持 21 个规范任务契约）。 */
 export const VERIFIER_LENS_TASKS = ['verifier-lens1', 'verifier-lens2', 'verifier-lens3', 'verifier-lens4'] as const
 export type VerifierLensTask = (typeof VERIFIER_LENS_TASKS)[number]
 
@@ -418,7 +419,7 @@ export function splitPromptSegments(full: string): PromptSegments {
   return { system, shared, task: '', full }
 }
 
-/** 全部可渲染的任务键（11 个命名任务 + C1..C9）。 */
+/** 全部可渲染的任务键（12 个命名任务 + C1..C9）。 */
 export function listPromptTasks(): string[] {
   return [...PROMPT_TASKS]
 }

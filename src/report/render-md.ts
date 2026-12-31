@@ -1027,7 +1027,10 @@ function section13(c: Ctx): string {
   out.push(`- 书稿问题条目 **${c.comments.length}** 条（有效裁决）；原始候选 **${c1.total}** 条，保留 **${c1.kept}**、被辩驳 **${c1.rejected}**、合并 **${c1.merged}**、未锚定 **${c1.unanchored}**、未决 **${c1.unknown}**。`)
   out.push(`- 共 **${ex.rounds}** 轮独立审读完成：${(ex.roundsDone ?? []).join('、') || '—'}。`)
   out.push(`- 调用账：实际 **${ex.calls.total}** 次（base ${ex.calls.base}、retry ${ex.calls.retry}、rerun ${ex.calls.rerun}）；硬上限 \`${ex.calls.hardCap === null ? 'null（不限）' : ex.calls.hardCap}\`，触顶 \`${String(ex.calls.hitCap)}\`。`)
-  out.push(`- 还欠什么（未知 / 未决）：**${ex.unknowns ?? c1.unknown}** 条 —— 未完成的窗口 / 通道 / 覆盖不足块。**未覆盖不等于无问题**，详见 \`exhaustive/unknowns.jsonl\`。`)
+  out.push(`- 还欠什么（未知 / 未决）：**${ex.unknowns ?? c1.unknown}** 条 —— 未完成的窗口 / 通道 / 覆盖不足块 / 语义探针未决项。**未覆盖不等于无问题**，详见 \`exhaustive/unknowns.jsonl\`。`)
+  if (ex.probe) {
+    out.push(`- 语义反问（§4.4）：每轮每窗 5 问，共 **${ex.probe.probes}** 次；确认无问题 **${ex.probe.confirmedNoIssue}** 条，未决 **${ex.probe.unknowns}** 条，失败/未跑 **${ex.probe.failed}** 条（详见 \`exhaustive/probe.jsonl\`）。`)
+  }
   out.push('')
   out.push('### 13.2 每轮覆盖（编辑最关心的：有没有漏）')
   out.push('')
@@ -1060,6 +1063,7 @@ function section13(c: Ctx): string {
   out.push('### 13.4 编辑怎么用')
   out.push('')
   out.push('- 逐条看正文批注（§1–§12）；被辩驳 / 未锚定 / 未决的候选**没有被删**，在 `exhaustive/candidates.rejected.jsonl`、`candidates.unanchored.jsonl`、`unknowns.jsonl` 里可复核。')
+  out.push('- 语义反问：`exhaustive/probe.jsonl` 逐窗记录 5 问的回答与 reason；未决项同时进入 `unknowns.jsonl`。')
   out.push('- 全量候选明细：`exhaustive/candidates.raw.jsonl`、`exhaustive/candidates.dispositions.jsonl`、`exhaustive/round-01.jsonl`、`exhaustive/round-02.jsonl`。')
   out.push('- 逐轮覆盖账本：`exhaustive/exhaustive-stats.json`、`exhaustive/coverage-audit.json`、`exhaustive-chunks.json`。')
   out.push('- 本报告 §0 Verdict 仍是编辑用的四档结论；穷尽披露不改变裁决口径。')

@@ -191,7 +191,7 @@ const MAX_BODY_BYTES = 64 * 1024 * 1024
 const DEFAULT_SCENARIO_URL = new URL('../eval/fixtures/mock-candidates.json', import.meta.url)
 const KNOWN_KINDS: readonly MockTaskKind[] = [
   'VERIFIER', 'DEBATE', 'COMPLETENESS', 'PROOF', 'CHANNEL',
-  'CHAPTER_CARD', 'BOOK_CARD', 'LEDGER', 'MERGE', 'PARSE_REF', 'LEARN', 'FORMAT_SPEC',
+  'CHAPTER_CARD', 'BOOK_CARD', 'LEDGER', 'MERGE', 'PARSE_REF', 'LEARN', 'FORMAT_SPEC', 'PROBE',
 ]
 
 function errText(e: unknown): string {
@@ -352,6 +352,21 @@ function buildAnswer(
       return { answer: { patch: [] } }
     case 'FORMAT_SPEC':
       return { answer: { rules: [] } }
+    case 'PROBE':
+      return {
+        answer: {
+          questions: [
+            { id: 'q1', answer: 'mock：本窗未发现。' },
+            { id: 'q2', answer: 'mock：已检查隐性遗漏。' },
+            { id: 'q3', answer: 'mock：已结合整窗上下文。' },
+            { id: 'q4', answer: 'mock：未逐句套模板。' },
+            { id: 'q5', answer: 'mock：未把不确定。' },
+          ],
+          confirmed_no_issue: true,
+          reason: 'mock：5 个反问均确认无问题',
+          unknowns: [],
+        },
+      }
     default:
       return { answer: { error: 'unknown_task', task: taskName ?? '' } }
   }

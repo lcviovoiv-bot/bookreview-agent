@@ -27,6 +27,7 @@ import type { LlmClient } from '../src/llm/index.ts'
 import { runReviewFromBookMap } from '../src/agents/run-review.ts'
 import { sliceWindows } from '../src/agents/windows.ts'
 import { computeChunks } from '../src/agents/exhaustive-chunks.ts'
+import { PROBE_QUESTIONS } from '../src/agents/exhaustive-probe.ts'
 import { runChannelDetailed } from '../src/agents/channels/index.ts'
 import { CHANNEL_TASKS } from '../src/agents/prompts.ts'
 import type { ChannelContext } from '../src/agents/channels/index.ts'
@@ -112,6 +113,7 @@ interface FakeHooks {
   debate?: (prompt: string, index: number) => Record<string, unknown>[]
   completeness?: (prompt: string, index: number) => Record<string, unknown>[]
   proof?: (prompt: string, index: number) => Record<string, unknown>[]
+  probe?: (prompt: string, index: number) => Record<string, unknown>
 }
 
 function taskOf(prompt: string): string {
@@ -134,6 +136,15 @@ function fakeLlm(hooks: FakeHooks = {}): FakeLlm {
     }
     if (task === 'COMPLETENESS') return { candidates: hooks.completeness ? hooks.completeness(prompt, index) : [] }
     if (task === 'PROOF') return { candidates: hooks.proof ? hooks.proof(prompt, index) : [], claim_suspect: [] }
+    if (task === 'PROBE') {
+      if (hooks.probe) return hooks.probe(prompt, index)
+      return {
+        questions: PROBE_QUESTIONS.map((question, i) => ({ id: `q${i + 1}`, answer: `mock：确认无问题（${i + 1}）` })),
+        confirmed_no_issue: true,
+        reason: 'mock：5 问都确认无问题',
+        unknowns: [],
+      }
+    }
     if (task === 'CHANNEL') {
       const ch = /channel:\s*(C\d)/.exec(prompt)?.[1] ?? 'C?'
       return { candidates: hooks.channel ? hooks.channel(prompt, index, ch) : [] }
@@ -315,8 +326,8 @@ test('exhaustive runReview 2 轮：callBudgetHardCap=1 被忽略、两轮独立�
     assert.equal(r.exhaustive?.rounds, 2)
     assert.equal(r.exhaustive?.chunks, 1)
 
-    // 两轮 ×（S4 7W + S6 11）+ S2 2N+1 + S5 N
-    const expectCalls = 2 * (7 * W + 11) + (2 * N + 1) + N
+    // 两轮 ×（S4 7W + S6 11 + 语义探针 W）+ S2 2N+1 + S5 N
+    const expectCalls = 2 * (7 * W + 11 + W) + (2 * N + 1) + N
     assert.equal(f.calls.length, expectCalls, `两轮总数应为 ${expectCalls}（实际 ${f.calls.length}）`)
     assert.equal(r.calls.baseCalls, expectCalls)
     assert.equal(r.warnings.some((w) => w.includes('触顶')), false, 'exhaustive 不得出现触顶告警')
@@ -441,8 +452,8 @@ test('--resume：先只完成第一轮，再补齐第二轮 → 只跑 r2；再 
       outDir, llm: f1.llm, baseUrl: 'http://127.0.0.1:1', model: 'mock', asOf: '2026-12-18',
       exhaustive: true, exhaustiveRounds: { reviewRounds: 1 },
     })
-    assert.equal(r1.calls.baseCalls, baseCalls1 + s4calls + s5calls + s6calls)
-    assert.equal(f1.calls.length, baseCalls1 + s4calls + s5calls + s6calls)
+    assert.equal(r1.calls.baseCalls, baseCalls1 + s4calls + s5calls + s6calls + W)
+    assert.equal(f1.calls.length, baseCalls1 + s4calls + s5calls + s6calls + W)
     let keys = checkpointKeys(outDir)
     assert.ok(keys.includes(`S4/window/${windows[0]!.windowId}/r1`))
     assert.equal(keys.includes(`S4/window/${windows[0]!.windowId}/r2`), false, '只跑 1 轮时不应有 r2 检查点')
@@ -456,14 +467,14 @@ test('--resume：先只完成第一轮，再补齐第二轮 → 只跑 r2；再 
       outDir, resume: true, llm: f2.llm, baseUrl: 'http://127.0.0.1:1', model: 'mock', asOf: '2026-12-18',
       exhaustive: true, exhaustiveRounds: { reviewRounds: 2 },
     })
-    assert.equal(f2.calls.length, s4calls + s6calls, `补齐第 2 轮只应发生 S4 7W + S6 11 次调用（实际 ${f2.calls.length}）`)
+    assert.equal(f2.calls.length, s4calls + s6calls + W, `补齐第 2 轮只应发生 S4 7W + S6 11 + 探针 W 次调用（实际 ${f2.calls.length}）`)
     assert.ok(
       f2.calls.filter((c) => ['VERIFIER', 'DEBATE', 'COMPLETENESS'].includes(c.task)).every((c) => c.prompt.includes('第二轮')),
       '补跑第 2 轮的 VERIFIER/DEBATE/COMPLETENESS 应带第二轮标记',
     )
     assert.equal(f2.calls.filter((c) => c.task === 'VERIFIER').length, 4 * W)
     assert.equal(f2.calls.filter((c) => c.task === 'CHANNEL').length, s6calls)
-    assert.equal(r2.calls.baseCalls, s4calls + s6calls)
+    assert.equal(r2.calls.baseCalls, s4calls + s6calls + W)
     assert.equal(r2.ran, W + 9, 'S4/S6 的 r2 每窗、每通道都 ran（单轮）')
     keys = checkpointKeys(outDir)
     for (const w of windows) assert.ok(keys.includes(`S4/window/${w.windowId}/r2`), `缺 r2 … ${w.windowId}`)
@@ -504,14 +515,14 @@ test('--resume：先只完成第一轮，再补齐第二轮 → 只跑 r2；再 
       outDir, resume: true, llm: f4.llm, baseUrl: 'http://127.0.0.1:1', model: 'mock', asOf: '2026-12-18',
       exhaustive: true,
     })
-    // 缺 r1：只补跑 r1 的 S4 7W + S6 11；r2 不重跑（S2/S5 命中）
+    // 缺 r1：只补跑 r1 的 S4 7W + S6 11；探针 r1 检查点仍命中，不重跑；r2 不重跑（S2/S5 命中）
     assert.equal(f4.calls.length, s4calls + s6calls, `缺 r1 应只补跑 r1（实际 ${f4.calls.length}）`)
     const r1Again = f4.calls.filter((c) => c.task === 'VERIFIER' && c.prompt.includes('第二轮'))
     assert.equal(r1Again.length, 0, '缺 r1 时第 2 轮 VERIFIER 不得重跑')
     assert.equal(f4.calls.filter((c) => c.task === 'CHANNEL').length, s6calls, '通道只补跑 r1 (11 次)')
     keys = checkpointKeys(outDir)
     assert.ok(keys.includes(`S4/window/${windows[0]!.windowId}/r1`), 'r1 检查点应补回')
-    assert.equal(keys.filter((k) => k.endsWith('/r2')).length, W + 9, 'r2 检查点未受影响')
+    assert.equal(keys.filter((k) => k.endsWith('/r2')).length, W + 9 + W, 'r2 检查点（含探针）未受影响')
   } finally {
     try { rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ }
   }
@@ -550,7 +561,7 @@ test('1000+ 候选：raw 全量、dispositions 逐条对账、candidate 科目�
     // 两轮都跑：S1 全部完成，不因候选多而截断/停止
     assert.equal(r.calls.hardCap, null)
     assert.equal(r.calls.hitCap, false)
-    assert.equal(f.calls.length, 2 * (7 * W + 11) + (2 * N + 1) + N, '候选多不得减少两轮调用')
+    assert.equal(f.calls.length, 2 * (7 * W + 11 + W) + (2 * N + 1) + N, '候选多不得减少两轮调用')
 
     const rawDir = join(outDir, 'exhaustive')
     const raw = jsonlRows(join(rawDir, 'candidates.raw.jsonl'))
@@ -663,6 +674,150 @@ test('exhaustive runReview 小 contextWindow：落盘 exhaustive-chunks.json、�
       if (b.type === 'heading') continue
       assert.ok(channelPrompts.includes(b.text), `块 ${b.blockId} 原文未进入任何通道请求`)
     }
+  } finally {
+    try { rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ }
+  }
+})
+
+// ================================================================ 7) EX-06 语义探针（v2.2 §4.4）
+
+test('LLM 语义探针：每轮每窗 5 问；probe.jsonl/unknowns.jsonl/stats/review 同源对账', async () => {
+  const outDir = tmpOut('semantic')
+  const { bm } = T0
+  const windows = sliceWindows(bm)
+  const W = windows.length
+  const N = bm.chapters.length
+  let probeCount = 0
+  const f = fakeLlm({
+    probe: (prompt) => {
+      probeCount += 1
+      const r = Number(/第 (\d+) 轮/.exec(prompt)?.[1] ?? 1)
+      const scope = /当前范围：([^，]+)，/.exec(prompt)?.[1] ?? ''
+      // 第一轮的第一窗给出一个未决项；其余全部确认（带 reason）
+      if (scope === 'ch01-w01' && r === 1) {
+        return {
+          questions: PROBE_QUESTIONS.map((q, i) => ({ id: `q${i + 1}`, answer: q })),
+          confirmed_no_issue: false,
+          reason: '存在未决项',
+          unknowns: [
+            { scope: 'ch01-w01', round: 1, question: 'q2', quote: bm.blocks[1]!.text, reason: '隐性遗漏证据不足，待核' },
+          ],
+        }
+      }
+      return {
+        questions: PROBE_QUESTIONS.map((q, i) => ({ id: `q${i + 1}`, answer: `确认：${q}` })),
+        confirmed_no_issue: true,
+        reason: '5 确认全覆盖',
+        unknowns: [],
+      }
+    },
+  })
+  try {
+    const r = await runReviewFromBookMap(bm, {
+      outDir, llm: f.llm, baseUrl: 'http://127.0.0.1:1', model: 'mock', asOf: '2026-12-18',
+      exhaustive: true,
+    })
+    // 每轮每窗一次探针次：共 2W 次
+    const probes = f.calls.filter((c) => c.task === 'PROBE')
+    assert.equal(probes.length, 2 * W, `探针 2 轮 × W 窗 = 2W（实际 ${probes.length}）`)
+    for (const c of probes) {
+      for (const q of PROBE_QUESTIONS) assert.ok(c.prompt.includes(q), `PROBE prompt 缺第 5 问之一：${q}`)
+      assert.ok(c.prompt.includes('TASK: PROBE'))
+      assert.ok(c.prompt.includes('confirmed_no_issue'))
+    }
+    // 调用账：probe 也计入 baseCalls（实际 HTTP 计入）
+    assert.equal(f.calls.length, 2 * (7 * W + 11 + W) + (2 * N + 1) + N)
+    // 探针逐窗检查点（probe 与 r1/r2 分开）
+    const keys = checkpointKeys(outDir)
+    for (const w of windows) {
+      for (const round of [1, 2]) assert.ok(keys.includes(`S4/probe/${w.windowId}/r${round}`), `缺探针检查点 S4/probe/${w.windowId}/r${round}`)
+    }
+    // probe.jsonl 5 问回答与 confirmed/unknowns；本 window 的人工回读逐项 const 一致
+    const exDir = join(outDir, 'exhaustive')
+    const probeRows = jsonlRows(join(exDir, 'probe.jsonl'))
+    assert.equal(probeRows.length, 2 * W, 'probe.jsonl 应有每轮每窗一行')
+    assert.ok(probeRows.every((r) => Array.isArray(r.questions) && r.questions.length === 5))
+    assert.ok(probeRows.every((r) => typeof r.confirmed_no_issue === 'boolean' && typeof r.reason === 'string'))
+    const unkRows = probeRows.flatMap((r) => r.unknowns as Array<Record<string, unknown>>)
+    assert.equal(unkRows.length, 1, '至少 4 条 confirmed；1 条语义 unknown')
+    assert.equal(unkRows[0]!.scope, 'ch01-w01')
+    assert.equal(unkRows[0]!.round, 1)
+    assert.equal(unkRows[0]!.kind, 'semantic_probe')
+    assert.equal(unkRows[0]!.question, 'q2')
+    assert.ok(String(unkRows[0]!.detail).includes('待核'))
+    const unknownsRows = jsonlRows(join(exDir, 'unknowns.jsonl'))
+    assert.ok(unknownsRows.some((r) => r.kind === 'semantic_probe' && r.scope === 'ch01-w01' && r.round === 1), '语义 unknown 必须进入 unknowns.jsonl')
+    assert.equal(unknownsRows.filter((r) => r.kind === 'semantic_probe').length, 1)
+
+    const stats = readJson(join(exDir, 'exhaustive-stats.json'))
+    const stProbe = stats.probe as Record<string, unknown>
+    assert.equal(stProbe.questions, 5)
+    assert.equal(stProbe.probes, 2 * W)
+    assert.equal(stProbe.answered, 2 * W)
+    assert.equal(stProbe.confirmedNoIssue, 2 * W - 1)
+    assert.equal(stProbe.unknowns, 1)
+    assert.equal(stProbe.failed, 0)
+    assert.equal(stats.unknowns, 1)
+    // review.json 摘要只带探针计数，不含大 JSON
+    const review = readJson(join(outDir, 'review.json'))
+    const sum = review.exhaustive as Record<string, unknown>
+    assert.equal(sum.unknowns, 1)
+    assert.deepEqual(sum.probe, { probes: 2 * W, confirmedNoIssue: 2 * W - 1, unknowns: 1, failed: 0 })
+    assert.equal(r.exhaustive?.unknowns, 1)
+  } finally {
+    try { rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ }
+  }
+})
+
+test('语义探针失败不被当作无问题：记 unknown、不落 checkpoint，resume 只补探针', async () => {
+  const outDir = tmpOut('probe-fail')
+  const { bm } = T0
+  const windows = sliceWindows(bm)
+  let failOnce = true
+  let failedCalls = 0
+  const f = fakeLlm({
+    probe: (prompt) => {
+      if (failOnce && prompt.includes('当前范围：ch01-w01，第 1 轮')) {
+        failedCalls += 1
+        throw new Error('mock probe transient error')
+      }
+      return {
+        questions: PROBE_QUESTIONS.map((q, i) => ({ id: `q${i + 1}`, answer: q })),
+        confirmed_no_issue: true,
+        reason: '探针成功',
+        unknowns: [],
+      }
+    },
+  })
+  try {
+    await runReviewFromBookMap(bm, {
+      outDir, llm: f.llm, baseUrl: 'http://127.0.0.1:1', model: 'mock', asOf: '2026-12-18',
+      exhaustive: true, exhaustiveRounds: { reviewRounds: 1 },
+    })
+    assert.equal(failedCalls, 2, '一次探针 + 1 次重试')
+    const keys = checkpointKeys(outDir)
+    assert.equal(keys.includes(`S4/probe/${windows[0]!.windowId}/r1`), false, '失败探针不得落 checkpoint')
+    const stats = readJson(join(outDir, 'exhaustive', 'exhaustive-stats.json'))
+    const stProbe = stats.probe as Record<string, unknown>
+    assert.equal(stProbe.failed, 1)
+    assert.equal(stProbe.unknowns, 1)
+    assert.equal(stats.unknowns, 1)
+    const unknownRows = jsonlRows(join(outDir, 'exhaustive', 'unknowns.jsonl'))
+    assert.ok(unknownRows.some((u) => u.kind === 'probe_failed' && u.scope === windows[0]!.windowId), '失败探针必须为 probe_failed unknown')
+    const probeRows = jsonlRows(join(outDir, 'exhaustive', 'probe.jsonl'))
+    assert.ok(probeRows.some((p) => p.ok === false && p.error === 'mock probe transient error'))
+    // 已跑完的 probe 已落点；失败时补齐 remaining 不存在的轮次（仅 1 轮，故 F2 只补 probe）
+    failOnce = false
+    const f2 = fakeLlm()
+    await runReviewFromBookMap(bm, {
+      outDir, resume: true, llm: f2.llm, baseUrl: 'http://127.0.0.1:1', model: 'mock', asOf: '2026-12-18',
+      exhaustive: true, exhaustiveRounds: { reviewRounds: 1 },
+    })
+    assert.equal(f2.calls.length, 1, '其余探针命中 checkpoint，resume 只补失败的探针')
+    assert.equal(f2.calls[0]!.task, 'PROBE')
+    const stats2 = readJson(join(outDir, 'exhaustive', 'exhaustive-stats.json'))
+    assert.equal((stats2.probe as Record<string, unknown>).failed, 0)
+    assert.equal(stats2.unknowns, 0)
   } finally {
     try { rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }) } catch { /* ignore */ }
   }

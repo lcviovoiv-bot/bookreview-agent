@@ -357,16 +357,11 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 对 v2.1（`fd87aad`）逐条对照当前代码；P0 = 覆盖分母（`coveredBy = windows × passesPerWindow`，不是窗口数）、上下文窗口（无调用上限 ≠ 单请求无限长）、`audit-review` 不读新数据、第二轮检查点串 key、`hardCap=null` 全链路类型；P1 = 伪 `maxIssues 300` 截断、`CATEGORIES` 漏 `numbering/arithmetic/coherence`、C1/C2 方向被 `seen` 合并、`audit` 退出码 3/7/8。
 - 新增 `docs/plan/bookreview_穷尽审读升级方案_v2.2.md`（保留 v2.1）；`docs/plan/README.md` 已登记。
 
-### 2026-12-31：穷尽审读 v2.2 实现（编辑视角）
+### 2026-12-31：穷尽审读 v2.2 实现与 EX-06 语义探针（D-110 / D-111）
 
-- 基线 `19423d2`（v2.2 方案）；承接 Antigravity 未提交的半成品并补齐编辑视角。
-- 实现：`src/agents/budget.ts`（`BudgetMode='cap'|'unbounded'`，exhaustive `hardCap=null`、永不计 hitCap）；`src/agents/exhaustive-chunks.ts`（contextWindow 0.82 预算+分块）；`run-review` 两轮独立（`/r1` `/r2` 检查点、round2 提示不带 round1 候选）、全量候选 `exhaustive/candidates.{raw,dispositions,rejected,unanchored}.jsonl` + `round-0N.jsonl` + `unknowns.jsonl`；`channels` C1/C2 正逆不互吞（`direction` 顶层）；`audit` 新增 7 条 `exhaustive-*`；`cli` `--exhaustive/--max-recall`、`audit-review` exit 7。
-- **编辑视角**：报告新增 `§13 穷尽审读披露（编辑版）`（一句话结论 / 每轮覆盖 / 上下文分块 / 编辑怎么用；含未锚定·被辩驳·未决披露；普通模式不渲染、§1–§12 不变）；新增 `review_exhaustive` 全量导出（逐条全列、不做 top-N）；`ci-assert` 增 `exhaustive-editor-view`；`gate --exhaustive` 增 `exhaustive-e2e` 步骤。
-- 门禁：`typecheck` PASS；`1297/1297` 单测 PASS；`ci-assert` 16/16 PASS；`gate.ts --exhaustive`（含 e2e-smoke + exhaustive-e2e）全 PASS（`hardCap=null hitCap=false rounds=2`）。
-- 续做（同日）：`exhaustive-probe.ts` 未知探针（未完成窗口/通道、覆盖不足块 → `unknowns.jsonl` 逐条 scope/round/disclosed）；29 类分类（原 15 + 新 14，`CATEGORIES` / `CATEGORY_LABEL` / `EDITING_CATEGORIES`）；§13 增「还欠什么」行。全量 1302 测试 PASS、ci-assert 16/16。
-
-### 2026-12-31：D-110 v2.2 穷尽审读模式实施
-
-- 发布：`--exhaustive`/`--max-recall`（两轮独立、每轮 4 路透镜、hardCap=null/hitCap=false、contextWindow×0.82 分块、C1/C9 全通道、C1/C2 双方向）；旧 `review` 模式保持原口径与 492 硬上限。
-- 验证：`node tools/typecheck.ts` 0；`node --test tests/*.test.ts` **1293/1293**；`node eval/ci-assert.ts` 15 项；`node eval/gate.ts` 10 步 PASS；`node eval/gate.ts --exhaustive` **11 步 PASS**（新增 `exhaustive-e2e`：review --exhaustive → audit-review → export review_exhaustive）。
-- 产物：`v2.2` 计划 `docs/plan/bookreview_穷尽审读升级方案_v2.2.md`；`review/*.json` 附加 `exhaustive` 元数据及 `exhaustive/` 目录；`review_exhaustive` 导出。审计 7 条新增检查；数据缺口：unknowns 探针（EX-04）以 0 条显式记录占位，未接 LLM 探针；S5 merge 仍为跨轮单 key（见 EX-01 说明）。
+- 发布：`review --exhaustive` 与 `--max-recall` 等价；无调用次数硬上限（`hardCap=null`、`hitCap=false`）、两轮独立审读（每轮 4 路透镜 + DEBATE + COMPLETENESS + PROOF，检查点 `/r1` `/r2` 不串、round2 提示不含第一轮候选）、C1–C9 全通道（C1/C2 正逆不互吞）、`contextWindow×0.82` 分块直读；全量候选数组 `exhaustive/candidates.{raw,dispositions,rejected,unanchored}.jsonl` 与 `round-01/02.jsonl`；29 类分类（原 15 + 新 14）；旧 A/A+/B 与 328/492 原口径不变。
+- **编辑视角**：`§13 穷尽审读披露（编辑版）`（一句话结论 / 每轮覆盖 / 上下文分块 / 语义反问 / 编辑怎么用，含未锚定·被辩驳·未决），`review_exhaustive` 全量导出（`--format review_exhaustive`，逐条全列不做 top-N）；审计 7 条 `exhaustive-*` 与旧 21 条并存，退出码保持 3/7/8。
+- **EX-06 语义探针（D-111）**：新增 `src/agents/prompts/probe.md` 模板（`TASK: PROBE`）；每轮每窗调用 5 个反问（本窗是否无问题 / 漏隐性 / 重复 / 漏项 / 不确定），`confirmed_no_issue=true` 必带非空 `reason`，否则写入 unknowns[]；`S4/probe/<windowId>/r<round>` 检查点、失败不落点重试；输出 `exhaustive/probe.jsonl` 与 `exhaustive/unknowns.jsonl`，`stats`/`review.json`/`exhaustive.unknowns` 合计一致。
+- **验证**：`node tools/typecheck.ts` 0 错；`node --test tests/*.test.ts` **1308/1308** PASS；`node eval/ci-assert.ts` **21/21**；`node eval/gate.ts` 10 步 PASS；`node eval/gate.ts --exhaustive` **11 步 PASS**（`exhaustive-e2e`：mock 24 个探针全过、hardCap=null hitCap=false rounds=2）。
+- **真实 API 实证**：本地网关 `http://127.0.0.1:57892/v1`（`wb-cn/auto`、`packs-prod`）跑 1 章小稿：42 次实际调用（base=42 / retry=0 / rerun=0、hardCap=null、hitCap=false）、2 轮完成、probes=2、confirmed=0、unknowns=13、candidate 38 条；`review` exit 0、`audit-review` 28/28 PASS、`export --format review_exhaustive` exit 0；evidence 在 `/tmp/br-live-exhaustive3-AbNJRe/out`（未随仓库提交）。
+- 遗留如实：S5 merge 仍为跨轮单 key（`S5/merge/<chapterId>`）；其余均按 v2.2 落地。

@@ -91,7 +91,8 @@ import { SCHEMA_VERSION } from '../contracts.ts'
 import { CALL_BUDGET, WINDOW_BUDGET } from '../config/constants.ts'
 import { budgetHardCap, budgetModeFor, isAtCap } from './budget.ts'
 import { chunksToManifest, computeChunks, verifyChunkCoverage } from './exhaustive-chunks.ts'
-import { countExhaustiveUnknowns, deriveExhaustiveUnknowns } from './exhaustive-probe.ts'
+import { countExhaustiveUnknowns, deriveExhaustiveUnknowns, runSemanticProbe } from './exhaustive-probe.ts'
+import type { SemanticProbeResult } from './exhaustive-probe.ts'
 import { RUNTIME_DEFAULTS, defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
 import { charsFitContext, estimateTokens } from '../config/tokens.ts'
 import type { ContextBudget } from '../config/runtime.ts'
@@ -263,6 +264,8 @@ export interface ReviewRunResult {
     unanchoredCandidates: number
     unknowns: number
     chunks: number
+    /** LLM 语义反问探针（v2.2 §4.4） */
+    probe?: { probes: number; confirmedNoIssue: number; unknowns: number; failed: number }
   }
 }
 
@@ -840,6 +843,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   let s4Stopped = false
   /** 本次真正评审完成的窗口 key（命中检查点或跑完），用于区分「上次的产物」与「本次的成果」 */
   const windowKeysReviewed = new Set<string>()
+  /** v2.2 EX-06：每轮每窗的 LLM 语义探针结果（§4.4）；无 LLM 时补记未运行 unknown。 */
+  const semanticProbeResults: SemanticProbeResult[] = []
 
   if (arm === 'B' || arm === 'A+') {
     // S3.5 的时政检索是同步 CPU 长任务（秒级）→ 先进让一轮，让 undici 清掉已被服务端关掉的空闲 socket
@@ -939,6 +944,31 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
             claimSuspects: res.claimSuspects,
           })
         }
+      }
+      // ---- v2.2 EX-06：每轮每窗 LLM 语义反问（§4.4） ----
+      // 5 个反问不计入 ↔ 不能把「不确定」抹成无问题；每窗独立 checkpoint，resume 只补未完成者。
+      if (exhaustive && !s4Stopped && !authFailedNow()) {
+        const probeResults = await mapBounded(windows, STAGE_CONCURRENCY, async (win): Promise<SemanticProbeResult | null> => {
+          if (s4Stopped || authFailedNow()) return null
+          const key = `S4/probe/${win.windowId}/r${round}`
+          const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
+          if (hit.hit) return hit.value as SemanticProbeResult
+          try {
+            const res = await runSemanticProbe(
+              llm, bm, win,
+              windowCtxInput(bm, win, cards, ledger, mech.findings, windowAffairs, true),
+              { round },
+            )
+            if (res.ok) cp.save(key, res)
+            return res
+          } catch (e) {
+            if (!isAuthError(e)) throw e
+            authAbort('S4')
+            s4Stopped = true
+            return null
+          }
+        })
+        for (const pr of probeResults) if (pr) semanticProbeResults.push(pr)
       }
       }
     }
@@ -1283,9 +1313,59 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     const keptInRound = (r: number): number => rawRows.filter((x) => x.round === r && x.disposition === 'kept').length
     const rawInRound = (r: number): number => rawRows.filter((x) => x.round === r).length
     const callsTotal = baseCalls + retryCalls + reruns()
-    // unknowns（EX-03，编辑视角）：未完成窗口/通道、覆盖不足块 → 编辑还欠什么的确定性未知记录
-    const unknownRecords = deriveExhaustiveUnknowns({ unfinishedWindows, unfinishedChannels, coverage })
+    // EX-06：每轮每窗的探针应到齐；缺的（鉴权中止/未跑）也显式记 unknown，不能当成「无问题」。
+    const probeRuns: SemanticProbeResult[] = [...semanticProbeResults]
+    for (const r of roundList) {
+      for (const w of windows) {
+        if (!probeRuns.some((p) => p.windowId === w.windowId && p.round === r)) {
+          probeRuns.push({
+            schema: 'bookreview.exhaustive-probe/1',
+            windowId: w.windowId,
+            round: r,
+            ok: false,
+            confirmed_no_issue: false,
+            reason: '',
+            questions: [],
+            unknowns: [{
+              disclosed: 1,
+              scope: w.windowId,
+              round: r,
+              kind: 'probe_failed',
+              question: '语义探针',
+              detail: `语义探针未完成（${w.windowId}:r${r}）；未确认，不能当作无问题`,
+            }],
+            calls: 0,
+            error: 'probe not run',
+          })
+        }
+      }
+    }
+    const probeUnknowns = probeRuns.flatMap((r) => r.unknowns)
+    const probeRecords = probeRuns.map((r) => ({
+      windowId: r.windowId,
+      round: r.round,
+      ok: r.ok,
+      confirmed_no_issue: r.confirmed_no_issue,
+      reason: r.reason,
+      questions: r.questions,
+      unknowns: r.unknowns,
+      ...(r.error ? { error: r.error } : {}),
+    }))
+    // unknowns（EX-03 + EX-06，编辑视角）：事实性事实 + 语义反问的未决项，一起写入 unknowns.jsonl。
+    const unknownRecords = [
+      ...deriveExhaustiveUnknowns({ unfinishedWindows, unfinishedChannels, coverage }),
+      ...probeUnknowns,
+    ]
     const unknownTotal = countExhaustiveUnknowns(unknownRecords)
+    const probeStats = {
+      questions: 5,
+      probes: probeRuns.length,
+      answered: probeRuns.filter((r) => r.ok).length,
+      confirmedNoIssue: probeRuns.filter((r) => r.ok && r.confirmed_no_issue).length,
+      unknowns: countExhaustiveUnknowns(probeUnknowns),
+      failed: probeRuns.filter((r) => !r.ok).length,
+      calls: probeRuns.reduce((n, r) => n + (r.calls || 0), 0),
+    }
     const ex = {
       schema: 'bookreview/exhaustive/1',
       mode: 'exhaustive',
@@ -1320,6 +1400,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         hardCap,
         hitCap,
       },
+      probe: probeStats,
       // 展示层截断清单（全量截断文件 = exhaustive/candidates/*.jsonl、round-*.jsonl）；v2.2 当前无数据层截断。
       truncations: [] as unknown[],
       unknowns: unknownTotal,
@@ -1329,10 +1410,13 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     exReportSummary = {
       rounds: ex.rounds,
       roundsDone: ex.roundsDone,
+      // §13 编辑披露必须用总 unknown（事实覆盖 + 语义探针未决）；候选科目 candidate.unknown 恒为 0。
+      unknowns: unknownTotal,
       calls: { total: ex.calls.total, base: ex.calls.base, retry: ex.calls.retry, rerun: ex.calls.rerun, hardCap: ex.calls.hardCap, hitCap: ex.calls.hitCap },
       chunk: { contextWindow: ex.context.contextWindow, chunks: ex.context.chunks, anyOverflow: ex.context.anyOverflow, needsChunks: ex.context.needsChunks, budgetLimit: ex.context.budgetLimit },
       coverage: perRound,
       candidate: { total: ex.candidate.total, kept: ex.candidate.kept, rejected: ex.candidate.rejected, merged: ex.candidate.merged, unanchored: ex.candidate.unanchored, unknown: ex.candidate.unknown, rounds: ex.candidate.rounds },
+      probe: { probes: probeStats.probes, confirmedNoIssue: probeStats.confirmedNoIssue, unknowns: probeStats.unknowns, failed: probeStats.failed },
     }
     // 权威 stats 落在 exhaustive/，同时在根目录写一份等价副本（兼容 §1 的产物名与 CLI/audit 读取）。
     writeJson(join(exDir, 'exhaustive-stats.json'), ex)
@@ -1362,7 +1446,9 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     for (const r of roundList) {
       writeText(join(exDir, `round-${String(r).padStart(2, '0')}.jsonl`), jsonl(rawRows.filter((x) => x.round === r)))
     }
-    // unknowns（EX-03，编辑视角）：把未完成窗口/通道、覆盖不足块折成「编辑还欠什么」的确定性未知记录。
+    // 全部语义探针回答（含 confirmed_no_issue 与 reason），逐条可查。
+    writeText(join(exDir, 'probe.jsonl'), jsonl(probeRecords as unknown as Array<Record<string, unknown>>))
+    // unknowns（EX-03 + EX-06，编辑视角）：未完成窗口/通道/覆盖不足块 + 语义探针未决项。
     writeText(join(exDir, 'unknowns.jsonl'), jsonl(unknownRecords as unknown as Array<Record<string, unknown>>))
     exSummary = {
       rounds: reviewRounds,
@@ -1371,6 +1457,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       unanchoredCandidates: unanchored.length,
       unknowns: unknownTotal,
       chunks: chunkPlan.chunks.length,
+      probe: { probes: probeStats.probes, confirmedNoIssue: probeStats.confirmedNoIssue, unknowns: probeStats.unknowns, failed: probeStats.failed },
     }
     put('exhaustive/exhaustive-stats.json')
     put('exhaustive-stats.json')
@@ -1383,6 +1470,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     put('exhaustive/candidates.unanchored.jsonl')
     for (const r of roundList) put(`exhaustive/round-${String(r).padStart(2, '0')}.jsonl`)
     put('exhaustive/unknowns.jsonl')
+    put('exhaustive/probe.jsonl')
   }
 
   // ---- claims：并入 PROOF 的 claim_suspect；台账增量写回（方案 §4 P3「S4 各窗追加候选 stage:'S4'」）----
@@ -1765,7 +1853,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   put('runtime.json')
 
   // ---- audit.json ----
-  const artifacts = hashArtifacts(outDir, [
+  const artifactPaths = [
     'review.json',
     'review.effective.json',
     'report.md',
@@ -1783,7 +1871,21 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     'chapter-affairs-context.json',
     'window-affairs-context.json',
     'claims.json',
-  ])
+  ]
+  if (exhaustive) {
+    artifactPaths.push(
+      'exhaustive/exhaustive-stats.json',
+      'exhaustive/exhaustive-chunks.json',
+      'exhaustive/coverage-audit.json',
+      'exhaustive/candidates.raw.jsonl',
+      'exhaustive/candidates.dispositions.jsonl',
+      'exhaustive/candidates.rejected.jsonl',
+      'exhaustive/candidates.unanchored.jsonl',
+      'exhaustive/unknowns.jsonl',
+      'exhaustive/probe.jsonl',
+    )
+  }
+  const artifacts = hashArtifacts(outDir, artifactPaths)
   const calls: RunCalls = { baseCalls, retryCalls, rerunCalls: reruns(), hardCap, hitCap, budgetMode, exhaustive }
   // 方案 §8C.8 行 779：format 白话草案调用单独披露（不计入 328/492；D-025 仅豁免 runtime.json 与预算）
   const { readFormatCalls } = await import('../format/draft.ts')

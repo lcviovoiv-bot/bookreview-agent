@@ -389,11 +389,52 @@ export function runCiAssert(): CiCheck[] {
     }
     // 6) 编辑三问披露：未锚定 / 被辩驳 / 未决 必须在 §13 有文案
     for (const w of ['未锚定', '被辩驳', '未决']) if (!reportMd.includes(w)) hits.push(`§13 缺「${w}」编辑披露`)
+    // v2.2 §8.2 明确命名的 4 条静态断言（不替代上面的编辑区检查，便于 reviewer 逐项）
+    checks.push({
+      id: 'exhaustive-no-hardcap',
+      ok: /budgetHardCap\(budgetMode/.test(runReview) && /isAtCap\(hardCap/.test(runReview) && /budgetModeFor\(exhaustive\)/.test(runReview),
+      hits: [],
+      detail: 'exhaustive 使用 budgetHardCap(unbounded) + isAtCap(null)',
+    })
+    checks.push({
+      id: 'exhaustive-flags',
+      ok: /--exhaustive/.test(readFileSync(join(ROOT, 'src', 'cli.ts'), 'utf8')) && /--max-recall/.test(readFileSync(join(ROOT, 'src', 'cli.ts'), 'utf8')) && /exhaustive\?: boolean/.test(runReview),
+      hits: [],
+      detail: 'CLI --exhaustive/--max-recall 与 RunReviewOptions.exhaustive 可达',
+    })
+    checks.push({
+      id: 'exhaustive-audit-fields',
+      ok: /ExhaustiveAuditInput/.test(readFileSync(join(ROOT, 'src', 'report', 'audit.ts'), 'utf8')) && /loadExhaustiveAuditInput/.test(readFileSync(join(ROOT, 'src', 'cli.ts'), 'utf8')),
+      hits: [],
+      detail: 'AuditReviewInput.exhaustive 与 CLI 落盘',
+    })
+    checks.push({
+      id: 'exhaustive-no-condensed-context',
+      ok: /computeChunks|buildExhaustive|exhaustive/.test(readFileSync(join(ROOT, 'src', 'agents', 'channels', 'index.ts'), 'utf8')) && /contextWindow/.test(readFileSync(join(ROOT, 'src', 'agents', 'exhaustive-chunks.ts'), 'utf8')),
+      hits: [],
+      detail: 'exhaustive 通道采用 contextWindow 分块（非 32k 微摘要）',
+    })
     checks.push({
       id: 'exhaustive-editor-view',
       ok: hits.length === 0,
       hits,
       detail: hits.length ? `${hits.length} 处` : 'exhaustive 预算/§13/全量导出 均在',
+    })
+    // push(EX-06, v2.2 §4.4): 语义探针 5 问 + 每轮每窗 + 未决不静默 + 独立原件
+    const probeTs = readFileSync(join(ROOT, 'src', 'agents', 'exhaustive-probe.ts'), 'utf8')
+    const probePrompt = readFileSync(join(ROOT, 'src', 'agents', 'prompts', 'probe.md'), 'utf8')
+    const probeHits: string[] = []
+    if (!/runSemanticProbe/.test(probeTs) || !/PROBE_QUESTIONS/.test(probeTs)) probeHits.push('exhaustive-probe.ts 缺语义探针/5 问')
+    if (!/runSemanticProbe/.test(runReview) || !/S4\/probe\//.test(runReview)) probeHits.push('run-review 未按轮按窗接入语义探针')
+    if (!/probe\.jsonl/.test(runReview) || !/unknowns\.jsonl/.test(runReview)) probeHits.push('run-review 缺 probe.jsonl/unknowns.jsonl')
+    if (!/confirmed_no_issue/.test(probeTs) || !/confirmed_no_issue/.test(probePrompt) || !/unknowns/.test(probePrompt)) probeHits.push('probe 缺 confirmed_no_issue/unknowns 契约')
+    if (!/^\s*\d+\.\s/m.test(probePrompt) || !/已核实/.test(probePrompt)) probeHits.push('probe.md 缺 5 问或禁语断言')
+    if (!/语义反问/.test(reportMd)) probeHits.push('§13 缺语义反问披露')
+    checks.push({
+      id: 'exhaustive-semantic-probe',
+      ok: probeHits.length === 0,
+      hits: probeHits,
+      detail: probeHits.length ? `${probeHits.length} 处` : '每轮每窗 5 反问、probe.jsonl、未决公开均接入',
     })
   }
 

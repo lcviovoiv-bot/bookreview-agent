@@ -12,7 +12,7 @@
  *   6. eval             eval/eval.ts --mock（缺失则 SKIP，不算失败）
  *   7. prod-profile     仅 `--prod`：已装知识包全部须为 prod-baseline（dev-mock 硬阻断；v2.0 §3.6 pack-baselines）
  *
- * 用法：`node eval/gate.ts [--skip-e2e] [--skip-eval] [--keep] [--prod] [--packs <dir>]`
+ * 用法：`node eval/gate.ts [--skip-e2e] [--skip-eval] [--keep] [--prod] [--packs <dir>] [--exhaustive | --exhaustive-step]`
  *    `--packs <dir>`：知识包目录（读 `<dir>/installed`），缺省 `packs`（开发期 mock 包）。
  *      仓库内真实 prod-baseline 包在 `packs-prod/`（`tools/kb-ingest/` 灌的，gitignored）：
  *      `node eval/gate.ts --prod --packs packs-prod`。
@@ -307,7 +307,7 @@ if (!argv.has('--skip-phase1')) {
 
 // ---------------------------------------------------------------- 8 exhaustive（v2.2；编辑全量，只加不删）
 
-if (argv.has('--exhaustive')) {
+if (argv.has('--exhaustive') || argv.has('--exhaustive-step')) {
   step('exhaustive-e2e', () => {
     const outDir = mkdtempSync(join(tmpdir(), 'br-gate-ex-'))
     const port = 20000 + (process.pid % 2000)
@@ -333,15 +333,25 @@ if (argv.has('--exhaustive')) {
       const ex = run(['src/cli.ts', 'export', '--out', outDir, '--format', 'review_exhaustive'], { env })
       if (!ex.ok) return { status: 'FAIL', detail: 'export review_exhaustive: ' + tail(ex.err || ex.out) }
 
-      const st = JSON.parse(readFileSync(join(outDir, 'exhaustive-stats.json'), 'utf8')) as { calls?: { hardCap?: unknown; hitCap?: unknown }; rounds?: unknown; coverage?: { perRound?: unknown[] }; candidate?: { total?: number } }
+      const st = JSON.parse(readFileSync(join(outDir, 'exhaustive-stats.json'), 'utf8')) as {
+        calls?: { hardCap?: unknown; hitCap?: unknown }
+        rounds?: unknown
+        coverage?: { perRound?: unknown[] }
+        candidate?: { total?: number }
+        probe?: { probes?: number; answered?: number; confirmedNoIssue?: number; unknowns?: number; failed?: number }
+      }
       const hard = st.calls?.hardCap
       const hit = st.calls?.hitCap
       const rounds = st.rounds
       const perRound = st.coverage?.perRound?.length ?? 0
-      const ok = hard === null && hit === false && rounds === 2 && perRound === 2
+      const probe = st.probe
+      const probeExists = existsSync(join(outDir, 'exhaustive', 'probe.jsonl'))
+      const probeOk = probeExists && typeof probe?.probes === 'number' && probe.probes > 0 &&
+        probe?.answered === probe?.probes && probe?.failed === 0
+      const ok = hard === null && hit === false && rounds === 2 && perRound === 2 && probeOk
       return {
         status: ok ? 'PASS' : 'FAIL',
-        detail: `review --exhaustive + audit-review + export review_exhaustive 全部通过；hardCap=${String(hard)} hitCap=${String(hit)} rounds=${String(rounds)} perRound=${perRound} candidates=${String(st.candidate?.total ?? '?')}`,
+        detail: `review --exhaustive + audit-review + export review_exhaustive 全部通过；hardCap=${String(hard)} hitCap=${String(hit)} rounds=${String(rounds)} perRound=${perRound} candidates=${String(st.candidate?.total ?? '?')} probes=${String(probe?.probes ?? '?')} confirmed=${String(probe?.confirmedNoIssue ?? '?')} unknown=${String(probe?.unknowns ?? '?')}`,
       }
     } finally {
       mock.kill('SIGTERM')

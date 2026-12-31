@@ -96,15 +96,15 @@ function chapterOf(n: number, tag: string): RawBlockLike[] {
 
 // ============================================================ 1) 提示词模板 + renderPrompt
 
-test('模板文件齐全：11 个命名模板 + channels/c1..c9（== listPromptTasks，20 个）', () => {
+test('模板文件齐全：12 个命名模板 + channels/c1..c9（== listPromptTasks，21 个）', () => {
   const tasks = listPromptTasks()
-  assert.equal(tasks.length, 11 + 9)
+  assert.equal(tasks.length, 12 + 9)
   for (const t of tasks) {
     const p = templatePath(t)
     assert.ok(existsSync(p), `模板缺失: ${t} -> ${p}`)
   }
   const files = readdirSync(PROMPTS_DIR).filter((f) => f.endsWith('.md')).sort()
-  const expected = ['book-card.md', 'chapter-card.md', 'completeness.md', 'debate.md', 'format-spec.md', 'learn.md', 'ledger.md', 'merge.md', 'parse-ref.md', 'proof.md', 'verifier.md']
+  const expected = ['book-card.md', 'chapter-card.md', 'completeness.md', 'debate.md', 'format-spec.md', 'learn.md', 'ledger.md', 'merge.md', 'parse-ref.md', 'probe.md', 'proof.md', 'verifier.md']
   assert.deepEqual(files, expected)
   const channelFiles = readdirSync(join(PROMPTS_DIR, 'channels')).filter((f) => f.endsWith('.md')).sort()
   assert.deepEqual(channelFiles, ['c1.md', 'c2.md', 'c3.md', 'c4.md', 'c5.md', 'c6.md', 'c7.md', 'c8.md', 'c9.md'])

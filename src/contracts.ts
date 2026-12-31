@@ -143,6 +143,8 @@ export interface ReviewDocument {
     unanchoredCandidates: number
     unknowns: number
     chunks: number
+    /** v2.2 §4.4：LLM 语义反问计数（每轮每窗 5 问） */
+    probe?: { probes: number; confirmedNoIssue: number; unknowns: number; failed: number }
   }
 }
 
