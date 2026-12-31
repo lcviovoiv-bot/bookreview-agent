@@ -39,8 +39,8 @@ test('覆盖不足块 → 每块一条 unknown；超过 blockLimit 时聚合剩�
   assert.ok(agg && agg.disclosed === 1)
 })
 
-test('probe prompt：TASK: PROBE、5 条反问与 confirmed_no_issue/unknowns 输出契约齐全', () => {
-  assert.equal(PROBE_QUESTIONS.length, 5)
+test('probe prompt：TASK: PROBE、6 条反问（D-114 增 q6 篇法）与 confirmed_no_issue/unknowns 输出契约齐全', () => {
+  assert.equal(PROBE_QUESTIONS.length, 6)
   const seg = renderPromptSegments('probe', { context: '本窗正文：', scope: 'ch01-w01', round: 1 })
   assert.ok(seg.full.startsWith('TASK: PROBE'))
   for (const q of PROBE_QUESTIONS) assert.ok(seg.full.includes(q), `probe prompt 缺少反问：${q}`)

@@ -361,9 +361,10 @@ function buildAnswer(
             { id: 'q3', answer: 'mock：已结合整窗上下文。' },
             { id: 'q4', answer: 'mock：未逐句套模板。' },
             { id: 'q5', answer: 'mock：未把不确定。' },
+            { id: 'q6', answer: 'mock：篇法层面未见可改进空间。' },
           ],
           confirmed_no_issue: true,
-          reason: 'mock：5 个反问均确认无问题',
+          reason: 'mock：6 个反问均确认无问题',
           unknowns: [],
         },
       }

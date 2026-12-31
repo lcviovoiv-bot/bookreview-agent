@@ -25,6 +25,7 @@
  * 运行时：Node 24 原生 TS（仅可擦除语法），只用 node:* 与仓内相对导入（带 .ts）。
  */
 import type { BookMap, ModelCandidate } from '../../contracts.ts'
+import { genreFamilyOf, genreFamilyLabel } from '../../config/constants.ts'
 import type { LlmClient } from '../../llm/index.ts'
 import { isAuthError } from '../../llm/index.ts'
 import type { CitationAudit, MechFinding } from '../../mechanical/types.ts'
@@ -149,6 +150,7 @@ function bookCardText(bc: BookCard | undefined): string {
   const bits: string[] = []
   if (bc.title) bits.push(`书名：${bc.title}`)
   if (bc.genre) bits.push(`体裁：${bc.genre}`)
+  if (bc.genre) bits.push(`判据组：${genreFamilyLabel(genreFamilyOf(bc.genre))}`)
   if (bc.thesis) bits.push(`主旨：${bc.thesis}`)
   if (bc.summary) bits.push(`摘要：${bc.summary}`)
   if (Array.isArray(bc.structure) && bc.structure.length > 0) bits.push(`结构：${bc.structure.join('；')}`)

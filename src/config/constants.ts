@@ -81,4 +81,25 @@ export const CONFIRM_SEVERITY_ROWS: { match: string; description: string; defaul
 export const SEVERITY_ORDER = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'SUGGESTION'] as const
 
 export const DEFAULT_GENRE = '学术专著'
+
+/**
+ * D-114 体裁族（判据组分流）——由书卡 `genre` 的文本（模型自造名，如「公文写作修改方法原稿样本」）
+ * 归一到「判据组」。只决定**提示词里附哪组判据**，不改裁决与红线。
+ *   'rewrite-case' ：改稿案例 / 改结构 / 改稿方法讲义 → 附「篇法审查」判据组
+ *   'default'      ：其余（学术专著 / 论文 / 新闻 / 科技 …）→ 默认判据
+ */
+export type GenreFamily = 'rewrite-case' | 'default'
+
+/** 归一：`genre` 文本 → 体裁族。无匹配 → 'default'。 */
+export function genreFamilyOf(genre: string | undefined | null): GenreFamily {
+  const g = typeof genre === 'string' ? genre.trim() : ''
+  if (g.length === 0) return 'default'
+  if (/改稿|改结构|改逻辑|修改方法|改写法|改稿案例|修改案例/.test(g)) return 'rewrite-case'
+  return 'default'
+}
+
+/** 判据组的人读名（注入 bookCardText，仅提示用）。 */
+export function genreFamilyLabel(family: GenreFamily): string {
+  return family === 'rewrite-case' ? '公文改稿（篇法为主）' : '学术专著（默认）'
+}
 export const DEFAULT_STYLE_GUIDE = 'GB/T 15834 / GB/T 15835 / GB 3100-3102 / GB/T 7714-2015'

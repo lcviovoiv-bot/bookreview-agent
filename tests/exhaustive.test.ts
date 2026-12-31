@@ -681,7 +681,7 @@ test('exhaustive runReview 小 contextWindow：落盘 exhaustive-chunks.json、�
 
 // ================================================================ 7) EX-06 语义探针（v2.2 §4.4）
 
-test('LLM 语义探针：每轮每窗 5 问；probe.jsonl/unknowns.jsonl/stats/review 同源对账', async () => {
+test('LLM 语义探针：每轮每窗 6 问（D-114 增 q6 篇法）；probe.jsonl/unknowns.jsonl/stats/review 同源对账', async () => {
   const outDir = tmpOut('semantic')
   const { bm } = T0
   const windows = sliceWindows(bm)
@@ -736,7 +736,7 @@ test('LLM 语义探针：每轮每窗 5 问；probe.jsonl/unknowns.jsonl/stats/r
     const exDir = join(outDir, 'exhaustive')
     const probeRows = jsonlRows(join(exDir, 'probe.jsonl'))
     assert.equal(probeRows.length, 2 * W, 'probe.jsonl 应有每轮每窗一行')
-    assert.ok(probeRows.every((r) => Array.isArray(r.questions) && r.questions.length === 5))
+    assert.ok(probeRows.every((r) => Array.isArray(r.questions) && r.questions.length === PROBE_QUESTIONS.length))
     assert.ok(probeRows.every((r) => typeof r.confirmed_no_issue === 'boolean' && typeof r.reason === 'string'))
     const unkRows = probeRows.flatMap((r) => r.unknowns as Array<Record<string, unknown>>)
     assert.equal(unkRows.length, 1, '至少 4 条 confirmed；1 条语义 unknown')
@@ -751,7 +751,7 @@ test('LLM 语义探针：每轮每窗 5 问；probe.jsonl/unknowns.jsonl/stats/r
 
     const stats = readJson(join(exDir, 'exhaustive-stats.json'))
     const stProbe = stats.probe as Record<string, unknown>
-    assert.equal(stProbe.questions, 5)
+    assert.equal(stProbe.questions, PROBE_QUESTIONS.length)
     assert.equal(stProbe.probes, 2 * W)
     assert.equal(stProbe.answered, 2 * W)
     assert.equal(stProbe.confirmedNoIssue, 2 * W - 1)

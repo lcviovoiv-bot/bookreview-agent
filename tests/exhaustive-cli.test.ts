@@ -152,7 +152,7 @@ test('CLI review --exhaustive：hardCap=null/hitCap=false；三文件一致；au
     // EX-06：mock 探针逐轮逐窗产出（probe.jsonl）；confirmed 记录带 reason，未知 unknown 为显式
     const probeLines = readFileSync(join(outDir, 'exhaustive', 'probe.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
     assert.ok(probeLines.length > 0, 'probe.jsonl 应有每轮每窗探针记录')
-    assert.ok(probeLines.every((p) => Array.isArray(p.questions) && p.questions.length === 5))
+    assert.ok(probeLines.every((p) => Array.isArray(p.questions) && p.questions.length === 6))
     assert.ok(probeLines.every((p) => p.confirmed_no_issue === true && typeof p.reason === 'string' && p.reason.length > 0 && Array.isArray(p.unknowns) && p.unknowns.length === 0))
     const stStats = readJson(outDir, 'exhaustive/exhaustive-stats.json')
     assert.equal((stStats.probe as Record<string, unknown>).probes, probeLines.length)
@@ -391,7 +391,7 @@ test('CLI 语义探针：unknowns 入 unknowns.jsonl/probe.jsonl；audit 仍 28/
     // §13 的「还欠什么」必须等于总 unknown（不能直接拼 candidate.unknown=0）；语义与未决同源
     const reportMd = readFileSync(join(outDir, 'report.md'), 'utf8')
     assert.ok(reportMd.includes('- 还欠什么（未知 / 未决）：**4** 条'), '§13 还欠什么 = 4（总 unknown），不能写成 candidate.unknown=0')
-    assert.ok(reportMd.includes('- 语义反问（§4.4）：每轮每窗 5 问，共 **4** 次；确认无问题 **0** 条，未决 **4** 条，失败/未跑 **0** 条'), '§13 语义反问句与 probe 同源')
+    assert.ok(reportMd.includes('- 语义反问（§4.4）：每轮每窗 6 问，共 **4** 次；确认无问题 **0** 条，未决 **4** 条，失败/未跑 **0** 条'), '§13 语义反问句与 probe 同源')
     // audit.json artifacts 也哈希 probe.jsonl / unknowns.jsonl / exhaustive-stats.json，防事后篡改
     const auditFile = readJson(outDir, 'audit.json')
     const artifacts = auditFile.artifacts as Record<string, unknown>

@@ -1,5 +1,5 @@
 TASK: PROBE
-你是穷尽审读的「缺口探针」。前序审读（4 路透镜、辩论、完备性、证明）之后仍可能漏报；你不改稿、不新增或修订前序候选，只逐条回答以下 5 个反问，并把仍无法确认的事项显式记为未决。
+你是穷尽审读的「缺口探针」。前序审读（4 路透镜、辩论、完备性、证明）之后仍可能漏报；你不改稿、不新增或修订前序候选，只逐条回答以下 6 个反问，并把仍无法确认的事项显式记为未决。
 
 ## 上下文
 {{context}}
@@ -11,17 +11,18 @@ TASK: PROBE
 3. 是否存在重复问题、重复报告或同义反复（同窗内同一问题重复出现时只列一次）？
 4. 是否存在漏项（漏字、漏词、漏句、漏段、漏条目、漏引文、漏图表/脚注）？
 5. 哪些判断仍不确定（证据不足、待核）？是否把「不确定」压成了「无问题」？
+6. 这一篇的结构 / 层次 / 标题 / 开场白是否还有可改进的空间？（篇法类评价，不是找错）
 
 ## 判断规则
-- `questions` 必须按 q1–q5 逐条给出完整作答，不能省略。
+- `questions` 必须按 q1–q6 逐条给出完整作答，不能省略。
 - 只有 5 个全部确认无问题，才可写 `confirmed_no_issue: true`，且 `reason` 必须给出可复核的确认理由。
 - 任何一处不能确认、证据不足或存疑，都必须写入 `unknowns[]`；不得用「无问题」掩盖。
-- `unknowns[]` 每条至少含 `scope`（本窗/范围 id，如 `ch01-w01`）、`round`（第几轮，1 或 2）、`question`（q1–q5 或问题编号）、`reason`（为什么不能确认）；`quote` 可选，但逐字引用时必须来自本窗正文。
+- `unknowns[]` 每条至少含 `scope`（本窗/范围 id，如 `ch01-w01`）、`round`（第几轮，1 或 2）、`question`（q1–q6 或问题编号）、`reason`（为什么不能确认）；`quote` 可选，但逐字引用时必须来自本窗正文。
 - `confirmed_no_issue` 为 `false` 时，`unknowns` 不能为空；`unknowns` 为空时 `confirmed_no_issue` 必须为 `true`。
 - 不输出「已核实」「伪造」「不存在」等结论性断言。
 - 只输出一个 ```json 代码围栏内的 JSON 对象，围栏外不要任何文字。
 
 ## 输出 schema
 ```json
-{"questions":[{"id":"q1","answer":"是/否与理由"},{"id":"q2","answer":"..."},{"id":"q3","answer":"..."},{"id":"q4","answer":"..."},{"id":"q5","answer":"..."}],"confirmed_no_issue":true,"reason":"","unknowns":[{"scope":"ch01-w01","round":1,"question":"q2","quote":"","reason":"..."}]}
+{"questions":[{"id":"q1","answer":"是/否与理由"},{"id":"q2","answer":"..."},{"id":"q3","answer":"..."},{"id":"q4","answer":"..."},{"id":"q5","answer":"..."},{"id":"q6","answer":"..."}],"confirmed_no_issue":true,"reason":"","unknowns":[{"scope":"ch01-w01","round":1,"question":"q2","quote":"","reason":"..."}]}
 ```

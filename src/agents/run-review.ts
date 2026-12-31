@@ -88,10 +88,10 @@ import type {
   Severity,
 } from '../contracts.ts'
 import { SCHEMA_VERSION } from '../contracts.ts'
-import { CALL_BUDGET, WINDOW_BUDGET } from '../config/constants.ts'
+import { CALL_BUDGET, WINDOW_BUDGET, genreFamilyOf, genreFamilyLabel } from '../config/constants.ts'
 import { budgetHardCap, budgetModeFor, isAtCap } from './budget.ts'
 import { chunksToManifest, computeChunks, verifyChunkCoverage } from './exhaustive-chunks.ts'
-import { countExhaustiveUnknowns, deriveExhaustiveUnknowns, runSemanticProbe } from './exhaustive-probe.ts'
+import { PROBE_QUESTIONS, countExhaustiveUnknowns, deriveExhaustiveUnknowns, runSemanticProbe } from './exhaustive-probe.ts'
 import type { SemanticProbeResult } from './exhaustive-probe.ts'
 import { RUNTIME_DEFAULTS, defaultContextBudget, defaultRuntime, writeRuntime } from '../config/runtime.ts'
 import { charsFitContext, estimateTokens } from '../config/tokens.ts'
@@ -324,6 +324,7 @@ function bookCardText(bc: BookCard | undefined | null): string {
   const bits: string[] = []
   if (bc.title) bits.push(`书名：${bc.title}`)
   if (bc.genre) bits.push(`体裁：${bc.genre}`)
+  if (bc.genre) bits.push(`判据组：${genreFamilyLabel(genreFamilyOf(bc.genre))}`)
   if (bc.thesis) bits.push(`主旨：${bc.thesis}`)
   if (bc.summary) bits.push(`摘要：${bc.summary}`)
   if (Array.isArray(bc.structure) && bc.structure.length > 0) bits.push(`结构：${bc.structure.join('；')}`)
@@ -1358,7 +1359,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     ]
     const unknownTotal = countExhaustiveUnknowns(unknownRecords)
     const probeStats = {
-      questions: 5,
+      questions: PROBE_QUESTIONS.length,
       probes: probeRuns.length,
       answered: probeRuns.filter((r) => r.ok).length,
       confirmedNoIssue: probeRuns.filter((r) => r.ok && r.confirmed_no_issue).length,
@@ -1416,7 +1417,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       chunk: { contextWindow: ex.context.contextWindow, chunks: ex.context.chunks, anyOverflow: ex.context.anyOverflow, needsChunks: ex.context.needsChunks, budgetLimit: ex.context.budgetLimit },
       coverage: perRound,
       candidate: { total: ex.candidate.total, kept: ex.candidate.kept, rejected: ex.candidate.rejected, merged: ex.candidate.merged, unanchored: ex.candidate.unanchored, unknown: ex.candidate.unknown, rounds: ex.candidate.rounds },
-      probe: { probes: probeStats.probes, confirmedNoIssue: probeStats.confirmedNoIssue, unknowns: probeStats.unknowns, failed: probeStats.failed },
+      probe: { questions: probeStats.questions, probes: probeStats.probes, confirmedNoIssue: probeStats.confirmedNoIssue, unknowns: probeStats.unknowns, failed: probeStats.failed },
     }
     // 权威 stats 落在 exhaustive/，同时在根目录写一份等价副本（兼容 §1 的产物名与 CLI/audit 读取）。
     writeJson(join(exDir, 'exhaustive-stats.json'), ex)
