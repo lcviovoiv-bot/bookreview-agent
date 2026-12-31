@@ -8,3 +8,14 @@ state/
 .env.*
 *.log
 .DS_Store
+
+# ── Python 脚手架（Gemini 4 多模型编排，迁移时让位于 TypeScript 仓库）──
+# 与 TS 仓库并存于同一工作区，但不属于 bookreview-agent 仓库
+.venv/
+src-python/
+pyproject.toml
+uv.lock
+examples/
+config/
+README.python-scaffold.md
+.env.example.python-scaffold
