@@ -1,0 +1,197 @@
+{
+  "paper": "05",
+  "title": "05_帮考网_初级理论与实务_编辑加工题_原稿——出版资格·编辑加工题",
+  "source": "01_出版资格考试_编辑加工题/帮考网_初级理论与实务_编辑加工题（含答案）.txt（17 处）",
+  "points": [
+    {
+      "id": "E01",
+      "name": "“来原”应改为“来源”",
+      "keywords": [
+        "来原",
+        "来源"
+      ],
+      "needAll": [
+        "来源"
+      ],
+      "anchorBlock": "ch01.b002"
+    },
+    {
+      "id": "E02",
+      "name": "括号与逗号位置（撰写后括号）",
+      "keywords": [
+        "括号"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b003"
+    },
+    {
+      "id": "E03",
+      "name": "“重写”应改为“退稿”",
+      "keywords": [
+        "退稿"
+      ],
+      "needAll": [
+        "退稿"
+      ],
+      "anchorBlock": "ch01.b004"
+    },
+    {
+      "id": "E04",
+      "name": "“既”应改为“即”",
+      "keywords": [
+        "既",
+        "即"
+      ],
+      "needAll": [
+        "即"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "E05",
+      "name": "“接受出版。”句号应在引号外",
+      "keywords": [
+        "接受出版"
+      ],
+      "needAll": [
+        "接受出版"
+      ],
+      "anchorBlock": "ch01.b006"
+    },
+    {
+      "id": "E06",
+      "name": "删除“待定”那一句",
+      "keywords": [
+        "待定"
+      ],
+      "needAll": [
+        "待定"
+      ],
+      "anchorBlock": "ch01.b006"
+    },
+    {
+      "id": "E07",
+      "name": "“终审者和复审者”应改为“复审者和终审者”",
+      "keywords": [
+        "终审者和复审者"
+      ],
+      "needAll": [
+        "复审者和终审者"
+      ],
+      "anchorBlock": "ch01.b007"
+    },
+    {
+      "id": "E08",
+      "name": "删除“，或把稿件交总编室存档”",
+      "keywords": [
+        "总编室"
+      ],
+      "needAll": [
+        "总编室"
+      ],
+      "anchorBlock": "ch01.b007"
+    },
+    {
+      "id": "E09",
+      "name": "“有时还要”应改为“还要/必须”",
+      "keywords": [
+        "有时"
+      ],
+      "needAll": [
+        "有时"
+      ],
+      "anchorBlock": "ch01.b008"
+    },
+    {
+      "id": "E10",
+      "name": "“编辑校对”应改为“编辑”",
+      "keywords": [
+        "编辑校对"
+      ],
+      "needAll": [
+        "编辑校对"
+      ],
+      "anchorBlock": "ch01.b009"
+    },
+    {
+      "id": "E11",
+      "name": "“字跡”应改为“字迹”",
+      "keywords": [
+        "字跡",
+        "字迹"
+      ],
+      "needAll": [
+        "字迹"
+      ],
+      "anchorBlock": "ch01.b010"
+    },
+    {
+      "id": "E12",
+      "name": "“沟画”应改为“勾画”",
+      "keywords": [
+        "沟画",
+        "勾画"
+      ],
+      "needAll": [
+        "勾画"
+      ],
+      "anchorBlock": "ch01.b010"
+    },
+    {
+      "id": "E13",
+      "name": "“也要用色笔描清”应改为“必须擦去或划去”",
+      "keywords": [
+        "擦去",
+        "划去"
+      ],
+      "needAll": [
+        "擦去"
+      ],
+      "anchorBlock": "ch01.b010"
+    },
+    {
+      "id": "E14",
+      "name": "“分明……等等。”应改“分明，等等。”",
+      "keywords": [
+        "分明"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b010"
+    },
+    {
+      "id": "E15",
+      "name": "“必需”应改为“必须”",
+      "keywords": [
+        "必需"
+      ],
+      "needAll": [
+        "必须"
+      ],
+      "anchorBlock": "ch01.b011"
+    },
+    {
+      "id": "E16",
+      "name": "“剂量单位”应改为“计量单位”",
+      "keywords": [
+        "剂量单位",
+        "计量单位"
+      ],
+      "needAll": [
+        "计量单位"
+      ],
+      "anchorBlock": "ch01.b011"
+    },
+    {
+      "id": "E17",
+      "name": "“二名多译”应改为“一名多译”",
+      "keywords": [
+        "二名多译",
+        "一名多译"
+      ],
+      "needAll": [
+        "一名多译"
+      ],
+      "anchorBlock": "ch01.b011"
+    }
+  ]
+}

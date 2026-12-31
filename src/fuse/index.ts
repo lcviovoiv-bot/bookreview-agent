@@ -9,7 +9,7 @@
  *
  * 也导出定级表 / 调级 / Verdict / stats / 矩阵常量 / 聚类辅助（供 store、report、audit、测试复用）。
  */
-export { arbitrate, buildAuthorNote } from './arbitrate.ts'
+export { arbitrate, buildAuthorNote, isPlaceholderEditText } from './arbitrate.ts'
 export type { AuthorNoteSource } from './arbitrate.ts'
 export type { DisagreementRecord, FuseInput, FuseOutput } from './types.ts'
 export {

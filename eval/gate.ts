@@ -360,6 +360,33 @@ if (argv.has('--exhaustive') || argv.has('--exhaustive-step')) {
   })
 }
 
+// ---------------------------------------------------------------- 9 answer-key（D-116 P1-3；可选披露步，不扳门）
+
+// 用法：`node eval/gate.ts --answer-key-dir <审校结果父目录>`（目录下应有 审校结果_01 ... 审校结果_08）。
+// 没有这个参数 → SKIP（不依赖本机桌面路径，不进 CI）。
+// 这一步只做「对照标准答案」的披露（hit/near/miss + hitRate），FAIL 不倒灌 ok（见下方 ok 计算）。
+if (flagValue('--answer-key-dir')) {
+  step('answer-key', () => {
+    const dir = flagValue('--answer-key-dir')!
+    const rows: string[] = []
+    for (const paper of ['01','02','03','04','05','06','07','08']) {
+      const keyPath = join(ROOT, 'eval', 'answer-key', `${paper}.json`)
+      if (!existsSync(keyPath)) continue
+      // 审校结果目录可能在 dir 下或其子目录下（01–06 / 07–08 分属 two 子目录）：逐层找 `审校结果_<NN>`
+      let outDir = ''
+      const cands = [resolve(dir, `审校结果_${paper}`), resolve(dir, '01_出版资格考试_编辑加工题', `审校结果_${paper}`), resolve(dir, '02_公文改稿_原稿', `审校结果_${paper}`)]
+      for (const c of cands) if (existsSync(join(c, 'review.json'))) { outDir = c; break }
+      if (!outDir || !existsSync(join(outDir, 'review.json'))) continue
+      const r = run([join(ROOT, 'eval', 'answer-key.ts'), '--out', outDir, '--key', keyPath])
+      try {
+        const j = JSON.parse(r.out) as { hit?: number; near?: number; miss?: number; total?: number; hitRate?: number }
+        rows.push(`${paper}:${j.hit}/${j.total}(${((j.hitRate ?? 0) * 100).toFixed(0)}%)`)
+      } catch { rows.push(`${paper}:ERR`) }
+    }
+    return { status: rows.length > 0 ? 'PASS' : 'SKIP', detail: rows.join(' ') || '无可用审校结果（跳过）' }
+  })
+}
+
 // ---------------------------------------------------------------- summary
 
 // rev-cli #13：Phase 1 的 4 项评测不许 SKIP；其余 SKIP（未构建知识包）保留历史口径

@@ -369,6 +369,24 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
     push('anchor-ok', bad.length === 0, bad.length ? `锚点校验失败 ${bad.length} 条：${listPreview(bad)}` : undefined)
   }
 
+  // 6.5) D-116 P0-3：suggestedEdit 不得是「占位式假替换」（调换位置 / 删除 / 互换位置 …）
+  // —— 这类文本是「指令式说明」不是「可回填原文的替换词」；编辑一键确认会把正文改坏（02 篇 c-001-465cee51 实例）。
+  {
+    const PLACEHOLDER_AUDIT_RE =
+      /^(?:请)?(?:调换|互换|对调|移动|挪动|交换|颠倒|重排)(?:位置|次序|顺序|语序|段落)?$|^(?:请)?(?:删除|删去|删掉|去掉|划去)(?:此|该|本|这一)?(?:句|段|词|字|句号|标点)?$/
+    const bad: string[] = []
+    for (const c of comments) {
+      const text = c.suggestedEdit?.text
+      if (typeof text !== 'string') continue
+      if (PLACEHOLDER_AUDIT_RE.test(text.trim())) bad.push(`${c.commentId}(${text})`)
+    }
+    push(
+      'suggestedEdit-not-placeholder',
+      bad.length === 0,
+      bad.length ? `suggestedEdit.text 是占位式假替换 ${bad.length} 条（编辑确认会把正文改坏）：${listPreview(bad)}` : undefined,
+    )
+  }
+
   // 7) verdict 硬规则：存在未修 BLOCKER 时 verdict.level 不得为「可进入编校」
   const recomputed = computeVerdict(doc as Pick<ReviewDocument, 'comments'>)
   const unprocessed = comments.filter(c => {

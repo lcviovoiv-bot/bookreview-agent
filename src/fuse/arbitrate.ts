@@ -327,11 +327,38 @@ function uniqByEvidence(list: readonly Evidence[]): Evidence[] {
   return out
 }
 
+/**
+ * D-116 P0-3：占位式「假替换」守卫。
+ *
+ * 长尾候选（PROOF_BOOK 长尾）偶尔会给出「调换位置」「互换位置」「删除该句」这类**指令式占位文**：
+ * 它们不是可以直接回填原文的替换文本；若照此 apply，会把原文改坏。
+ * 例：02 篇 `c-001-465cee51` 的 `{kind:'replace', text:'调换位置', note:'而另一个谚语'}` ——
+ * 编辑一键确认就会把「而另一个谚语」替换成「调换位置」。
+ *
+ * 判定（纯确定性、闭集、只对 replace 生效）：
+ *  - 文本形如 `<动词><位置/句子/词>` 的指令短语（调换位置 / 互换位置 / 删除 / 删去 / 删除该句 / 移动…）；
+ *  - 或整段是「删除/删去/去掉 + 东西」的说明；
+ *  - 或文本与原文切片的**公共字符数 = 0**（如 而另一个谚语 → 调换位置）且文本长度 ≤ 8 字、
+ *    且不含标点/数字（真替换一般与原词共享汉字或为标点单字）。
+ * 命中 → validSuggestedEdit 返回 null（该条退化为无替换文本的 advice / 仅留 body 说明）。
+ */
+const PLACEHOLDER_EDIT_RE = /^(?:请)?(?:调换|互换|对调|互换|移动|挪动|交换|颠倒|重排)(?:位置|次序|顺序|语序|段落)?$|^(?:请)?(?:删除|删去|删掉|去掉|划去)(?:此|该|本|这一)?(?:句|段|词|字|句号|标点)?$/
+
+export function isPlaceholderEditText(text: string, _note?: string): boolean {
+  const t = text.trim()
+  if (t.length === 0) return false
+  // 闭集：只认「指令式占位」的固定说法；**不**用「与原文零共享字」这类统计启发式
+  // —— 实测 01–06 的真实替换里有「第一←首先」「陈独秀←胡适」「顺应←调理」「要想←能够」「即←既」
+  //    都是零共享字（会误杀），故只保留闭集词表。
+  return PLACEHOLDER_EDIT_RE.test(t)
+}
+
 function validSuggestedEdit(se: unknown): SuggestedEdit | null {
   if (!se || typeof se !== 'object') return null
   const r = se as Record<string, unknown>
   if (r.kind !== 'replace' && r.kind !== 'insert' && r.kind !== 'delete') return null
   if (typeof r.text !== 'string') return null
+  if (isPlaceholderEditText(r.text, typeof r.note === 'string' ? r.note : undefined)) return null
   const out: SuggestedEdit = { kind: r.kind, text: r.text }
   if (typeof r.note === 'string') out.note = r.note
   return out
@@ -1132,10 +1159,27 @@ function planModelCluster(
     let chosenModel = longtails[0]!
     let ownAnchor: AnchorSpan = { blockId: anchor.blockId, charStart: anchor.charStart, charEnd: anchor.charEnd }
     if (ltUnits.length > 0) {
+      // D-116 P0-2：同一 tier 内，先看「suggestedEdit 是否像真替换」（非占位 / 非指令文），
+      // 再比 score。此前只看 score → 「调换位置」(0.95) 压过「另一些…」(0.94)，把对的替换词挤掉。
+      const ltReplacementGood = (u: Unit): number => {
+        const se = validSuggestedEdit(u.model!.suggestedEdit)
+        if (!se) return 1 // 没有 suggestedEdit 的候选不优先
+        if (se.kind === 'replace' && isPlaceholderEditText(se.text, se.note)) return 0
+        // 有可回填的替换文本（replace 且不与原文切片相同）→ 最好
+        const slice = (() => {
+          const blk = blockById(bm, u.blockId)
+          return blk ? blk.text.slice(u.charStart, u.charEnd) : ''
+        })()
+        if (se.kind === 'replace' && se.text.trim().length > 0 && se.text !== slice) return 2
+        return 1
+      }
       const ranked = ltUnits.slice().sort((a, b) => {
         const wa = longtailHitsWordlist(a.model!) ? 1 : 0
         const wb = longtailHitsWordlist(b.model!) ? 1 : 0
         if (wa !== wb) return wb - wa
+        const ga = ltReplacementGood(a)
+        const gb = ltReplacementGood(b)
+        if (ga !== gb) return gb - ga
         const lenA = a.charEnd - a.charStart
         const lenB = b.charEnd - b.charStart
         if (lenA * 3 <= lenB) return -1
@@ -1184,24 +1228,64 @@ function planModelCluster(
       }
       if (blk) {
         const exactText = blk.text.slice(ownAnchor.charStart, ownAnchor.charEnd)
-        const votes = new Map<string, Set<string>>()
-        for (const s of semantics) {
+        // D-116 P0-1：同簇同锚点「多数派替换词」投票不再要求 quote 逐字等于 ownAnchor 切片——
+        // 只要候选的替换文本落在本簇锚点区间内（或 quote 与之重叠），一并计票（含长尾候选）。
+        // 此前：s.quote === exactText 硬等 → 03 篇「传女不传男」的 quote 是 484–490（4 字），
+        // ownAnchor 是 474–502 → 投不出来，好词被静默丢弃。
+        const votes = new Map<string, { labels: Set<string>; minSpan: number; bestScore: number }>()
+        const inCluster = (s: ModelCandidate): boolean => {
+          if (s.debate === 'rejected') return false
+          const cs = typeof s.charStart === 'number' ? s.charStart : null
+          const ce = typeof s.charEnd === 'number' ? s.charEnd : null
+          if (s.blockId !== ownAnchor.blockId || cs === null || ce === null) return false
+          if (ce <= ownAnchor.charStart || cs >= ownAnchor.charEnd) return false // 无重叠
+          return true
+        }
+        for (const s of models) {
+          if (!inCluster(s)) continue
           const lbl = pathLabel(s.path)
           if (isRestatementLabel(lbl)) continue
-          if (s.quote !== exactText) continue
           const se = validSuggestedEdit(s.suggestedEdit)
           if (!se || se.kind !== 'replace' || !se.text.trim() || se.text === exactText) continue
-          const set = votes.get(se.text) ?? new Set<string>()
-          set.add(lbl)
-          votes.set(se.text, set)
+          const span = (typeof s.charEnd === 'number' && typeof s.charStart === 'number') ? s.charEnd - s.charStart : exactText.length
+          const cur = votes.get(se.text) ?? { labels: new Set<string>(), minSpan: Number.POSITIVE_INFINITY, bestScore: 0 }
+          cur.labels.add(lbl)
+          cur.minSpan = Math.min(cur.minSpan, span)
+          cur.bestScore = Math.max(cur.bestScore, typeof s.score === 'number' ? s.score : 0)
+          votes.set(se.text, cur)
         }
         let bestText = ''
         let bestCount = 0
-        for (const [txt, set] of votes) {
-          if (set.size > bestCount) { bestCount = set.size; bestText = txt }
+        let bestSpan = Number.POSITIVE_INFINITY
+        for (const [txt, v] of votes) {
+          if (v.labels.size > bestCount || (v.labels.size === bestCount && v.minSpan < bestSpan)) {
+            bestCount = v.labels.size
+            bestText = txt
+            bestSpan = v.minSpan
+          }
         }
         if (bestCount >= 2 && bestText) {
-          base.suggestedEdit = { kind: 'replace', text: bestText, note: exactText }
+          // note 取「被替换的原文」：优先用该文本得票候选中最窄的那条的 note / quote 切片
+          // （03 篇：484–490『传男不传 女』→ 传女不传男；不能用整段 474–502 切片，否则替换会吞掉整句）。
+          const eligible = models.filter(m => (validSuggestedEdit(m.suggestedEdit)?.text ?? '') === bestText)
+          let note = exactText
+          let narrow = Number.POSITIVE_INFINITY
+          for (const m of eligible) {
+            const se = validSuggestedEdit(m.suggestedEdit)
+            if (se && typeof se.note === 'string' && se.note.length > 0 && exactText.includes(se.note)) {
+              note = se.note
+              narrow = Math.min(narrow, se.note.length)
+              continue
+            }
+            const cs = typeof m.charStart === 'number' ? m.charStart : null
+            const ce = typeof m.charEnd === 'number' ? m.charEnd : null
+            if (cs !== null && ce !== null && cs >= ownAnchor.charStart && ce <= ownAnchor.charEnd && ce > cs) {
+              const sl = blk.text.slice(cs, ce)
+              if (sl.length > 0 && sl.length < narrow) { narrow = sl.length; note = sl }
+            }
+          }
+          // base.anchor 仍为 ownAnchor（不改）；suggestedEdit.note 是「将被替换的原文片段」
+          base.suggestedEdit = { kind: 'replace', text: bestText, note }
         }
       }
     }

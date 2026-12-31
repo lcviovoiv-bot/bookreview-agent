@@ -1,0 +1,151 @@
+{
+  "paper": "04",
+  "title": "04_2020初级_理论与实务_编辑加工题_原稿——出版资格·编辑加工题",
+  "source": "01_出版资格考试_编辑加工题/2020年初级_理论与实务_编辑加工题（含答案）.txt（13 处）",
+  "points": [
+    {
+      "id": "D01",
+      "name": "“3十年来”应改为“三十年来”",
+      "keywords": [
+        "3十",
+        "近30年来",
+        "30年来"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b003"
+    },
+    {
+      "id": "D02",
+      "name": "“升级裂变呢。”应改为问号",
+      "keywords": [
+        "裂变呢"
+      ],
+      "needAll": [
+        "？"
+      ],
+      "anchorBlock": "ch01.b003"
+    },
+    {
+      "id": "D03",
+      "name": "“90年代”应改为“20世纪90年代”",
+      "keywords": [
+        "20世纪90年代"
+      ],
+      "needAll": [
+        "20世纪90年代"
+      ],
+      "anchorBlock": "ch01.b004"
+    },
+    {
+      "id": "D04",
+      "name": "“粘性”应改为“黏性”",
+      "keywords": [
+        "粘性",
+        "黏性"
+      ],
+      "needAll": [
+        "黏性"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "D05",
+      "name": "“两个方面”应改为“三个方面”",
+      "keywords": [
+        "三个方面"
+      ],
+      "needAll": [
+        "三个方面"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "D06",
+      "name": "“CE”应改为“GE”",
+      "keywords": [
+        "CE"
+      ],
+      "needAll": [
+        "GE"
+      ],
+      "anchorBlock": "ch01.b006"
+    },
+    {
+      "id": "D07",
+      "name": "去掉省略号或“等”",
+      "keywords": [
+        "省略号"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b007"
+    },
+    {
+      "id": "D08",
+      "name": "“市场领导者法则”应加书名号",
+      "keywords": [
+        "市场领导者法则"
+      ],
+      "needAll": [
+        "《市场领导者法则》"
+      ],
+      "anchorBlock": "ch01.b008"
+    },
+    {
+      "id": "D09",
+      "name": "“能够”应改为“要想”",
+      "keywords": [
+        "要想"
+      ],
+      "needAll": [
+        "要想"
+      ],
+      "anchorBlock": "ch01.b008"
+    },
+    {
+      "id": "D10",
+      "name": "“其次”应改为“再次”",
+      "keywords": [
+        "再次"
+      ],
+      "needAll": [
+        "再次"
+      ],
+      "anchorBlock": "ch01.b008"
+    },
+    {
+      "id": "D11",
+      "name": "“返哺”应改为“反哺”",
+      "keywords": [
+        "返哺",
+        "反哺"
+      ],
+      "needAll": [
+        "反哺"
+      ],
+      "anchorBlock": "ch01.b009"
+    },
+    {
+      "id": "D12",
+      "name": "“创造性的”应改为“创造性地”",
+      "keywords": [
+        "创造性地"
+      ],
+      "needAll": [
+        "创造性地"
+      ],
+      "anchorBlock": "ch01.b010"
+    },
+    {
+      "id": "D13",
+      "name": "本段与上一段调换位置（总之/最后）",
+      "keywords": [
+        "倒置",
+        "调换",
+        "层次",
+        "顺序"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b010"
+    }
+  ]
+}

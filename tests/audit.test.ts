@@ -868,3 +868,21 @@ test('auditFix：human change 与 skipped 同 commentId 共存属设计行为，
   assert.equal(bad.checks.find(c => c.id === 'fidelity-excludes-skipped')?.ok, false)
 })
 
+
+// ================================================================ D-116 P0-3：占位式假替换检查
+
+test('auditReview：suggestedEdit.text 为占位式「调换位置」→ suggestedEdit-not-placeholder FAIL', () => {
+  const { eff, md, ctx } = baseline()
+  const e2 = structuredClone(eff)
+  const c = e2.comments.find(x => x.suggestedEdit != null)!
+  c.suggestedEdit = { kind: 'replace', text: '调换位置', note: c.suggestedEdit!.note ?? '' }
+  const r = auditReview(reviewInput(e2, md, ctx))
+  assertCheckFails(r, 'suggestedEdit-not-placeholder')
+  assert.ok(checkOf(r, 'suggestedEdit-not-placeholder').detail?.includes(c.commentId))
+})
+
+test('auditReview：正常替换文本不受 suggestedEdit-not-placeholder 影响（baseline 通过）', () => {
+  const { eff, md, ctx } = baseline()
+  const r = auditReview(reviewInput(eff, md, ctx))
+  assert.equal(checkOf(r, 'suggestedEdit-not-placeholder').ok, true)
+})

@@ -48,3 +48,36 @@ test('answer-key：空 comments → 全部 miss（不崩、不假阳）', () => 
   assert.equal(rep.near, 0)
   assert.equal(rep.miss, 7)
 })
+
+// ---------------------------------------------------------------- D-116: 01–07 考点表 + diff-review
+
+import { readdirSync } from 'node:fs'
+import { diffReviewTexts, diffAnswerKeyPoints } from '../tools/diff-review.ts'
+
+test('D-116：01–07 答案考点的 json 存在、id 唯一、条数 = 官方考点数（19/16/12/13/17/15/5）', () => {
+  const expect: Record<string, number> = { '01': 19, '02': 16, '03': 12, '04': 13, '05': 17, '06': 15, '07': 5 }
+  for (const [paper, n] of Object.entries(expect)) {
+    const k = JSON.parse(readFileSync(new URL(`../eval/answer-key/${paper}.json`, import.meta.url), 'utf8')) as AnswerKeyFile
+    assert.equal(k.points.length, n, `answer-key/${paper}.json 应为 ${n} 条`)
+    assert.equal(new Set(k.points.map((p) => p.id)).size, n, `${paper}.json id 须唯一`)
+  }
+  const files = readdirSync(new URL('../eval/answer-key', import.meta.url)).filter((f) => f.endsWith('.json'))
+  assert.ok(files.length >= 8, '01–08 八份答案表都在')
+})
+
+test('D-116：diffReviewTexts 能把「旧有-new无」的文本块判为 lost', () => {
+  const oldC = [{ summary: '甲', bodyMarkdown: '' }, { summary: '乙', bodyMarkdown: '' }]
+  const newC = [{ summary: '甲', bodyMarkdown: '' }]
+  const d = diffReviewTexts(oldC, newC)
+  assert.deepEqual(d.lost, ['乙'])
+  assert.deepEqual(d.gained, [])
+})
+
+test('D-116：diffAnswerKeyPoints 报「旧命中→新未命中」为 lostPoints（复现 02 B12 掉分）', () => {
+  const key = { points: [{ id: 'B12', keywords: ['另一些'] }] }
+  const oldC = [{ summary: '另一些谚语', bodyMarkdown: '' }]
+  const newC = [{ summary: '调换位置', bodyMarkdown: '' }]
+  const d = diffAnswerKeyPoints(oldC, newC, key)
+  assert.deepEqual(d.lostPoints, ['B12'])
+  assert.deepEqual(d.gainedPoints, [])
+})

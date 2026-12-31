@@ -1,0 +1,162 @@
+{
+  "paper": "06",
+  "title": "06_韬奋杯第七届_修改语句题_原稿——编校大赛试题",
+  "source": "01_出版资格考试_编辑加工题/韬奋杯_第七届_参考答案（编辑人员卷）.txt 第四题（15 处）",
+  "points": [
+    {
+      "id": "F01",
+      "name": "“中港、中澳”应改为“湘港、湘澳”",
+      "keywords": [
+        "湘港"
+      ],
+      "needAll": [
+        "湘港"
+      ],
+      "anchorBlock": "ch01.b003"
+    },
+    {
+      "id": "F02",
+      "name": "“民国八十二年”应改为“1993年”",
+      "keywords": [
+        "1993"
+      ],
+      "needAll": [
+        "1993"
+      ],
+      "anchorBlock": "ch01.b004"
+    },
+    {
+      "id": "F03",
+      "name": "“来中国大陆”应改为“来大陆”",
+      "keywords": [
+        "中国大陆"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b004"
+    },
+    {
+      "id": "F04",
+      "name": "“抗日民主统一战线”应改为“抗日民族统一战线”",
+      "keywords": [
+        "抗日民族统一战线"
+      ],
+      "needAll": [
+        "抗日民族统一战线"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F05",
+      "name": "“是……旗帜下”缺介词“在”",
+      "keywords": [
+        "旗帜下"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F06",
+      "name": "“从此开始抗日战争”应改“全面抗战/全国性的抗日战争”",
+      "keywords": [
+        "全面抗战"
+      ],
+      "needAll": [
+        "全面抗战"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F07",
+      "name": "“工农红军主力”应为“中国工农红军主力”等",
+      "keywords": [
+        "工农红军主力"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F08",
+      "name": "八路军/新四军全称（国民革命军陆军第八路军）",
+      "keywords": [
+        "第八路军"
+      ],
+      "needAll": [
+        "第八路军"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F09",
+      "name": "“淮海战役”误列（应删除）",
+      "keywords": [
+        "淮海"
+      ],
+      "needAll": [
+        "淮海"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F10",
+      "name": "“八年”应改为“十四年”",
+      "keywords": [
+        "十四年"
+      ],
+      "needAll": [
+        "十四年"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F11",
+      "name": "“胜利结束，。”应改“胜利结束。”",
+      "keywords": [
+        "胜利结束"
+      ],
+      "needAll": [
+        "胜利结束"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F12",
+      "name": "“3120人”漏“万”",
+      "keywords": [
+        "3120"
+      ],
+      "needAll": [
+        "万"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F13",
+      "name": "“中国人”应改为“中国人民”",
+      "keywords": [
+        "中国人民"
+      ],
+      "needAll": [
+        "中国人民"
+      ],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F14",
+      "name": "1931/1937 抗战起点口径",
+      "keywords": [
+        "1931"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b005"
+    },
+    {
+      "id": "F15",
+      "name": "新四军全称含“陆军”",
+      "keywords": [
+        "陆军"
+      ],
+      "needAll": [],
+      "anchorBlock": "ch01.b005"
+    }
+  ]
+}

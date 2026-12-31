@@ -62,6 +62,7 @@ import {
   computeStats,
   isUnprocessedError,
   matrixRow,
+  isPlaceholderEditText,
 } from '../src/fuse/index.ts'
 import type { DisagreementRecord, FuseInput, FuseOutput } from '../src/fuse/index.ts'
 
@@ -2022,4 +2023,77 @@ test('D-114 O6：非同块的模板问句不合并（不受影响）', () => {
     cand({ path: 'channel:C8', quote: '一篇文章', blockId: T1_BLOCK, summary: '请说明本段所述做法的依据。', category: 'style', suggestedTriage: 'hint', suggestedSeverity: 'SUGGESTION', confidence: 'single_pass' }),
   ] }))
   assert.equal(out0.doc.comments.length, 1)
+})
+
+// ================================================================ D-116：长尾簇 suggestedEdit 保留（P0-1/P0-2/P0-3）
+
+test('D-116 P0-3：suggestedEdit.text 是占位式「调换位置」→ 不得当替换文本出卡（validSuggestedEdit 守卫）', () => {
+  const t = T2_BLOCK
+  const quote = '第二段的『引文』需要核对'
+  const out = arbitrate(fuseInput({ candidates: [
+    cand({
+      path: 'window:ch01-w01:proof', quote, blockId: t,
+      candidateType: 'collocation', score: 0.95,
+      summary: '相邻段调换位置',
+      suggestedEdit: { kind: 'replace', text: '调换位置', note: quote },
+      suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass',
+    }),
+  ] }))
+  for (const c of out.doc.comments) {
+    assert.notEqual(c.suggestedEdit?.text, '调换位置', '占位式假替换不得进 suggestedEdit')
+  }
+})
+
+test('D-116 P0-2：同簇两条长尾，占位 text（score 更高）不得压过「像替换」的候选', () => {
+  const t = T2_BLOCK
+  // 长尾候选 A（占位，score 0.95） 与 长尾候选 B（真替换，score 0.94）同簇
+  const out = arbitrate(fuseInput({ candidates: [
+    cand({
+      path: 'window:ch01-w01:proof', quote: '第二段的『引文』需要核对', blockId: t,
+      candidateType: 'collocation', score: 0.95, summary: '相邻段调换位置',
+      suggestedEdit: { kind: 'replace', text: '调换位置', note: '第二段的『引文』需要核对' },
+      suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass',
+    }),
+    cand({
+      path: 'window:ch01-w01:proof', quote: '第二段的『引文』需要核对', blockId: t,
+      candidateType: 'collocation', score: 0.94, summary: '用词不当',
+      suggestedEdit: { kind: 'replace', text: '第二段的引文需要核对', note: '第二段的『引文』需要核对' },
+      suggestedTriage: 'suspected', suggestedSeverity: 'MAJOR', confidence: 'single_pass',
+    }),
+  ] }))
+  assert.equal(out.doc.comments.length, 1, '同簇只出 1 条')
+  assert.equal(out.doc.comments[0]!.suggestedEdit?.text, '第二段的引文需要核对', '应取「像替换」的那条，不是占位文本')
+})
+
+test('D-116 P0-1：同簇多路语义候选（非 longtail）对同一替换文本得票 ≥2 → 多数派替换词胜出', () => {
+  const t = T2_BLOCK
+  const quote = '第 9 节'
+  // 一条长尾 primary（候选自带别的 text）+ 两路语义候选都投 '第 10 节'
+  const out = arbitrate(fuseInput({ candidates: [
+    cand({
+      path: 'window:ch01-w01:proof', quote: '参见第 9 节', blockId: t,
+      candidateType: 'collocation', score: 0.90, summary: '参见有误',
+      suggestedEdit: { kind: 'replace', text: '参见第 10 节', note: '参见第 9 节' },
+      suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    }),
+    cand({ path: 'window:ch01-w01:r1:verifier#1', quote, blockId: t, summary: '节号有误',
+      suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+      suggestedEdit: { kind: 'replace', text: '第 10 节', note: quote } }),
+    cand({ path: 'window:ch01-w01:r1:debate', quote, blockId: t, summary: '节号有误',
+      suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+      suggestedEdit: { kind: 'replace', text: '第 10 节', note: quote } }),
+  ] }))
+  const c = out.doc.comments.find(x => (x.suggestedEdit?.text ?? '').includes('第 10 节'))
+  assert.ok(c, '多数票替换文本（第 10 节）应出现在最终 suggestedEdit 中')
+})
+
+test('D-116 isPlaceholderEditText：占位指令文判 true（调换位置 等）；真实替换判 false', () => {
+  for (const t of ['调换位置', '互换位置', '删除', '删去', '删除该句', '移动']) assert.equal(isPlaceholderEditText(t), true, t)
+  for (const t of ['影响重大', '第一', '“六经”', '（', '；', '再次', '十四年']) assert.equal(isPlaceholderEditText(t), false, t)
+  // 带 note 也一样（闭集 regex 命中）
+  assert.equal(isPlaceholderEditText('调换位置', '而另一个谚语'), true)
+  // 闭集启发式**不**看「是否零共享字」——「顺应←调理」「第一←首先」「陈独秀←胡适」这类真实替换不得误杀
+  assert.equal(isPlaceholderEditText('顺应', '调理'), false)
+  assert.equal(isPlaceholderEditText('第一', '首先'), false)
+  assert.equal(isPlaceholderEditText('陈独秀', '胡适'), false)
 })

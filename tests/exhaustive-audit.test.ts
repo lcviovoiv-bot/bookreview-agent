@@ -90,12 +90,12 @@ function exFailures(r: AuditResult): string[] {
 
 // ---------------------------------------------------------------- 1) 7 条齐全且全过
 
-test('exhaustive 审计：7 条新检查齐全、合法输入全过；旧 21 条全部保留（共 28 条）', () => {
+test('exhaustive 审计：7 条新检查齐全、合法输入全过；旧 21 条全部保留 + D-116 新 1 条（共 29 条）', () => {
   const withEx = checks(validEx())
   const withoutEx = auditReview({ doc: baseDoc(), reportMd: 'x' })
-  assert.equal(withoutEx.checks.length, 21, '旧模式 reportMd 输入下为 21 条旧检查')
+  assert.equal(withoutEx.checks.length, 22, '旧模式 reportMd 输入下为 22 条（旧 21 + D-116 的 suggestedEdit-not-placeholder）')
   assert.equal(withoutEx.checks.some((c) => c.id.startsWith('exhaustive-')), false, '旧模式不得出现 exhaustive-* 检查')
-  assert.equal(withEx.checks.length, 28, '旧 21 + 新 7 = 28')
+  assert.equal(withEx.checks.length, 29, '旧 21 + D-116 1 + exhaustive 7 = 29')
   const ids = withEx.checks.map((c) => c.id)
   assert.deepEqual(ids.filter((id) => id.startsWith('exhaustive-')), [...EX_IDS], 'exhaustive-* 7 条 id 固定')
   for (const old of withoutEx.checks.map((c) => c.id)) {
@@ -269,7 +269,7 @@ test('exhaustive-no-silent-truncation：anyOverflow=true FAIL；截断记录须�
 
 test('exhaustive 审计：exhaustive=null 视为旧模式，不追加 7 条；不抛错', () => {
   const r = auditReview({ doc: baseDoc(), reportMd: 'x', exhaustive: null })
-  assert.equal(r.checks.length, 21)
+  assert.equal(r.checks.length, 22)
   assert.equal(r.checks.some((c) => c.id.startsWith('exhaustive-')), false)
 })
 
@@ -289,6 +289,6 @@ test('exhaustive 审计：7 条失败互不破坏原 21 条（同时破坏多项
   }
   const r = checks(bad)
   assert.deepEqual(exFailures(r), [...EX_IDS])
-  assert.equal(r.checks.length, 28)
+  assert.equal(r.checks.length, 29)
   assert.equal(r.ok, false)
 })

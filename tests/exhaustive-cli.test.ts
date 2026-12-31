@@ -3,7 +3,7 @@
  *
  * 覆盖（plan §1 / §8.1 / §8.3）：
  *  - `review --exhaustive`：calls.hardCap=null、hitCap=false；audit.json / runtime.json / review.json
- *    三处一致；audit-review.json 28 条（旧 21 + 新 7）全过；集 `--max-recall` 等价；
+ *    三处一致；audit-review.json 29 条（旧 21 + D-116 1 + 新 7）全过；集 `--max-recall` 等价；
  *  - `--exhaustive --arm A` / `--arm A+` 退出 2；
  *  - 缺输入文件（audit.json / exhaustive-stats.json / coverage-audit.json / coverage.json）→
  *    `audit-review` exit 7 且 7 条新检查全 FAIL；
@@ -92,7 +92,7 @@ const SCENARIO = {
 
 // ------------------------------------------------------------------ 1) 主链路：exhaustive review + audit-review
 
-test('CLI review --exhaustive：hardCap=null/hitCap=false；三文件一致；audit 28 条；audit-review exit 0', async () => {
+test('CLI review --exhaustive：hardCap=null/hitCap=false；三文件一致；audit 29 条；audit-review exit 0', async () => {
   const mock = await startMockDsapi({ port: 0, quiet: true, scenario: SCENARIO })
   const work = tempDir('ok')
   const packDir = join(work, 'packs-empty')
@@ -158,13 +158,13 @@ test('CLI review --exhaustive：hardCap=null/hitCap=false；三文件一致；au
     assert.equal((stStats.probe as Record<string, unknown>).probes, probeLines.length)
     assert.equal(stStats.unknowns, 0)
 
-    // audit-review：0 0 退出；旧 21 + 新 7 = 28；7 条全过
+    // audit-review：0 0 退出；旧 21 + D-116 1 + 新 7 = 29；7 条全过
     const ar = await runCli(['audit-review', '--out', outDir])
     assert.equal(ar.status, 0, `audit-review 应 exit 0，stderr=${ar.stderr}`)
     const ares = parseJsonOut(ar.stdout)
     assert.equal(ares.ok, true, `audit-review 应 ok：${JSON.stringify(ares.failures)}`)
     const checks = ares.checks as Array<{ id: string; ok: boolean }>
-    assert.equal(checks.length, 28, '旧 21 + 新 7 = 28')
+    assert.equal(checks.length, 29, '旧 21 + D-116 1 + 新 7 = 29')
     const exIds = checks.filter((c) => c.id.startsWith('exhaustive-')).map((c) => c.id)
     assert.deepEqual(exIds, [
       'exhaustive-no-hitcap',
@@ -234,7 +234,7 @@ test('CLI --exhaustive 与 --arm A｜A+ 冲突时拒绝 exit 2（不发起运行
 
 // ------------------------------------------------------------------ 4) 缺输入 → audit-review exit 7
 
-test('audit-review 缺 exhaustive 输入文件：exit 7，7 条新检查全 FAIL（旧 21 条仍在）', async () => {
+test('audit-review 缺 exhaustive 输入文件：exit 7，7 条新检查全 FAIL（旧 21 + D-116 1 条仍在）', async () => {
   const mock = await startMockDsapi({ port: 0, quiet: true, scenario: { candidates: [] } })
   const work = tempDir('missing')
   const packDir = join(work, 'packs-empty')
@@ -265,7 +265,7 @@ test('audit-review 缺 exhaustive 输入文件：exit 7，7 条新检查全 FAIL
       const ex = checks.filter((x) => x.id.startsWith('exhaustive-'))
       assert.equal(ex.length, 7, `缺 ${c.name} 时仍应有 7 条 exhaustive 检查（实际 ${ex.length}）`)
       for (const x of ex) assert.equal(x.ok, false, `缺 ${c.name}：${x.id} 应 FAIL`)
-      assert.equal(checks.filter((x) => !x.id.startsWith('exhaustive-')).length, 21, '旧 21 条仍保留')
+      assert.equal(checks.filter((x) => !x.id.startsWith('exhaustive-')).length, 22, '旧 21 + D-116 1 条仍保留')
     }
   } finally {
     await mock.close()
@@ -273,7 +273,7 @@ test('audit-review 缺 exhaustive 输入文件：exit 7，7 条新检查全 FAIL
   }
 })
 
-// ------------------------------------------------------------------ 4b) 旧模式兼容：audit-review 仍 exit 0、21 条、无 exhaustive-*
+// ------------------------------------------------------------------ 4b) 旧模式兼容：audit-review 仍 exit 0、22 条、无 exhaustive-*
 
 test('CLI 旧模式（不带 --exhaustive）：audit-review 仍 exit 0 / 21 条 / 无 exhaustive-* 检查', async () => {
   const mock = await startMockDsapi({ port: 0, quiet: true, scenario: { candidates: [] } })
@@ -300,7 +300,7 @@ test('CLI 旧模式（不带 --exhaustive）：audit-review 仍 exit 0 / 21 条 
     const ares = parseJsonOut(ar.stdout)
     assert.equal(ares.ok, true)
     const checks = ares.checks as Array<{ id: string; ok: boolean }>
-    assert.equal(checks.length, 21, '旧模式仍为 21 条旧检查')
+    assert.equal(checks.length, 22, '旧模式仍为 21 条旧检查 + D-116 的 suggestedEdit-not-placeholder = 22')
     assert.equal(checks.some((c) => c.id.startsWith('exhaustive-')), false)
   } finally {
     await mock.close()
@@ -355,7 +355,7 @@ test('CLI review：审计失败时 exit 3（BOOKREVIEW_TEST_FAIL_AUDIT=1 钩子�
 
 // ------------------------------------------------------------------ 7) EX-06 语义探针 unknown 全链路
 
-test('CLI 语义探针：unknowns 入 unknowns.jsonl/probe.jsonl；audit 仍 28/28，通过且不吞 unknown', async () => {
+test('CLI 语义探针：unknowns 入 unknowns.jsonl/probe.jsonl；audit 仍 29/29，通过且不吞 unknown', async () => {
   const questions = [1, 2, 3, 4, 5].map((n) => ({ id: `q${n}`, answer: 'mock：需确认' }))
   const answer = {
     questions,
@@ -404,7 +404,7 @@ test('CLI 语义探针：unknowns 入 unknowns.jsonl/probe.jsonl；audit 仍 28/
     const ares = parseJsonOut(ar.stdout)
     assert.equal(ares.ok, true)
     const checks = ares.checks as Array<{ id: string; ok: boolean }>
-    assert.equal(checks.length, 28)
+    assert.equal(checks.length, 29)
     assert.equal(checks.find((c) => c.id === 'exhaustive-unknowns-disclosed')?.ok, true)
   } finally {
     await mock.close()
