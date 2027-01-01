@@ -225,7 +225,7 @@
 ## 6. 附：审查过程与文件位置
 
 - 审查基线 commit：`6a534ee`（2027-01-01 10:08 检出，工作树干净；本轮审查未改任何源码，只新增本报告）。
-- 完整子报告（临时目录，非仓库）：`/tmp/review-rev-fuse.md`、`/tmp/review-rev-mechanical.md`、`/tmp/review-rev-viewer.md`、`/tmp/review-rev-llm.md`。
+- 完整子报告（已随本报告存档于仓库）：`docs/audit-2027-01-01/review-rev-{fuse,mechanical,viewer,llm}.md`（原临时路径 `/tmp/review-rev-*.md`）。
 - 实验脚本：`/tmp/fuse-probe/`、`/tmp/rev-viewer/`、`/tmp/revllm/`、`/private/tmp/redos*.mjs`、`/tmp/revdoc/`、`/tmp/revedit/`、`/tmp/rev-report/`、`/tmp/rr-exp/`。
 - 门禁日志：lead 本轮全部实跑（typecheck、tests、ci-assert、gate、gate --exhaustive、gate --prod --packs packs-prod、answer-key 逐篇）。
 - 子代理中断说明：审查期间上游模型服务多次 503，run-review / doc / edit / report 四路在收尾阶段失败；其上文标注「lead 复核」的条目均由 lead 重跑其留存脚本确认。
