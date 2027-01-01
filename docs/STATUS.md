@@ -433,3 +433,14 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - 重跑是**抽样**（每篇 42 calls 的 LLM 调用结果不同）→ 不能拿单次重跑论成败；**改动的机制正确性以受控重放（同 raw → 新仲裁）为准**。
 - **最终归档（D-116 收尾）**：`审校结果_02` = D-116 第一次重跑（49 条，audit 29/29，**B12 另一些命中**；B16 随机丢）；`审校结果_03` = D-116 第 3 次重跑（63 条，判定「可进入编校」高，audit 29/29，11/12；C11 仅 suggestedEdit.note 含「都是来自」→ answer-key 的 textOf 不看 note 判 miss；C06 未中）。其余 01/04/05/06/07 为 D-113 原结果（未重跑，`gate --answer-key-dir` 复核 01 18/19、04 13/13、05 17/17、06 15/15、07 5/5）。历史保留：`审校结果_02_D115前` / `审校结果_03_D115前`（D-113 原状）、`审校结果_02_D116第一次`（=现行 02）、`审校结果_02_D116第二次`、`审校结果_03_D116第一次`。
 - **账实**：answer-key 自动口径（`eval/gate.ts --answer-key-dir`）：01 18/19 · 02 15/16 · 03 11/12 · 04 13/13 · 05 17/17 · 06 15/15 · 07 5/5 · 08 5/7。台账：`eval/answer-key-ledger.json` 已补 D-116 7 行。
+
+### 2027-01-01：全仓独立审查（8 路并行 + lead 复核）—— 报告 `docs/AUDIT-FULL-2027-01-01.md`
+
+- 基线：`6a534ee`（工作树干净）；8 路只读审查：fuse / run-review / mechanical / doc / edit / report / viewer / llm。审查期间上游模型多次 503，run-review/doc/edit/report 四路收尾中断，其留存实验脚本由 lead 重跑复核。
+- **门禁实测**：typecheck 0 错；`node --test tests/*.test.ts` **1332/1332**；`ci-assert` 21/21；`gate.ts` 默认 **10 步全 PASS**；`gate.ts --exhaustive` **11 步全 PASS**；**`gate.ts --prod --packs packs-prod` FAIL（exit 1）**。
+- **结论：FAIL**。2 BLOCKER + 1 CRITICAL + 多条 MAJOR（详见报告 §3）：
+  - [BLOCKER] `arbitrate.ts` 多数投票把宽句替换词写进窄锚点 span（D-116 P0-1 回归，`参见参见第 11 节`）；note 收窄锚点却不同步收窄 `suggestedEdit.text`。
+  - [CRITICAL] `protectedSpans` 邮箱正则 O(n²) ReDoS（`shared.ts:20`、`lexicon.ts:223`；40k 字符 989ms，50k 长串 1.5s）。
+  - [MAJOR] `--prod` 门禁 FAIL：`packs-prod/installed` 同 packId 双版本（旧 dev-mock M-K2-1.0.0 与新 prod 1.0.1）+ M-K3 安装态为 dev-mock（17,294 现行有效）+ 缺 M-K2N；`installPack` 不清旧文件、gate 不按 index.json 取当前版本。
+  - [MAJOR] 聚类顺序敏感（`clusterByAnchor` 贪心非传递闭包）、`passes/agreed` 恒等、channel 计入 3 路门槛；确定性层 5 条误报/非幂等；docx 块级 `mc:AlternateContent` 丢内容；exhaustive 降路不进 unknown 且 resume 不补跑、`blocksWithPass4` 与覆盖同表达式；viewer CSRF/baseUrl 端口/上传无上限/0.0.0.0 无鉴权/坏行重写账本；LLM 截断当成功、凭据回显进 runtime.json、guardUrl 不比 protocol、sha 绑定缺 signature、内存 trust 不验链。
+- 本轮只读审查、未改源码；报告与修复优先级见 `docs/AUDIT-FULL-2027-01-01.md`（§5）。
