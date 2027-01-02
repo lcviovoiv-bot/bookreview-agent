@@ -945,6 +945,12 @@ export async function runMockCli(argv: string[]): Promise<number> {
     }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
+    // Windows 无 POSIX 信号：父进程 child.kill('SIGTERM') 直接 TerminateProcess（exit code=null），
+    // 不会触发上面的 SIGTERM 处理器。stdin 行指令 SIGTERM 提供跨平台优雅关闭通道。
+    process.stdin.on('data', (chunk: Buffer) => {
+      if (chunk.toString('utf8').split(/\r?\n/).some((line) => line.trim() === 'SIGTERM')) stop()
+    })
+    process.stdin.unref()
   })
 }
 

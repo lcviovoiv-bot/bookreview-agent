@@ -12,8 +12,10 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { test } from 'node:test'
+import { before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+
+import { buildMockPacks } from '../tools/build-mock-packs.ts'
 
 import {
   ADVERSARIAL_FP_PER_10K_MAX,
@@ -31,6 +33,12 @@ import { PERF_REDUCTION_MIN, instrumentLlm, reusablePrefixBytes } from '../eval/
 import { findPoisonSamples } from '../tools/make-eval-fixtures.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+
+// packs/ 是 gitignored 运行时产物；新检出/部署环境缺 trust.json 时先幂等生成开发期小样包，
+// 保证 Tier-1 的 K 层参与校验不依赖手工预置步骤（与 eval/gate.ts 的构建顺序一致）。
+before(async () => {
+  if (!existsSync(join(ROOT, 'packs', 'trust.json'))) await buildMockPacks(join(ROOT, 'packs'))
+})
 
 test('Tier-1：12 类高误报语料齐全且每类都有语料', () => {
   assert.equal(CATEGORIES.length, 12)
