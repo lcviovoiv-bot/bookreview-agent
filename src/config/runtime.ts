@@ -190,6 +190,8 @@ export function normalizeRuntime(v: unknown): RuntimeInfo {
     contextBudget: normalizeBudget(o.contextBudget),
   }
   if (o.precision === 'accurate' || o.precision === 'recall') info.precision = o.precision
+  // D-117（F-16）：probeOk 只接受布尔（旧实现让非布尔值原样进 info → 类型说谎）
+  if (typeof o.probeOk === 'boolean') info.probeOk = o.probeOk
   if (Array.isArray(o.warnings)) info.warnings = o.warnings.filter((w): w is string => typeof w === 'string')
   if (typeof o.parseRefCalls === 'number' && Number.isFinite(o.parseRefCalls)) info.parseRefCalls = Math.max(0, Math.floor(o.parseRefCalls))
   if (o.tokenEstimate && typeof o.tokenEstimate === 'object' && !Array.isArray(o.tokenEstimate)) {
@@ -221,7 +223,7 @@ export function normalizeRuntime(v: unknown): RuntimeInfo {
   }
   // 其它未知附加字段原样保留（向前兼容）
   for (const k of Object.keys(o)) {
-    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate' || k === 'parseRefCalls' || k === 'prefixCache') continue
+    if (k === 'precision' || k === 'warnings' || k === 'tokenEstimate' || k === 'parseRefCalls' || k === 'prefixCache' || k === 'probeOk') continue
     if (!(k in info)) (info as unknown as Record<string, unknown>)[k] = o[k]
   }
   return info

@@ -413,6 +413,13 @@ function walkContainer(el: XmlNode, ctx: WalkCtx, out: RawBlock[], st: DocxState
       const sc = childByLocal(c, 'sdtContent')
       if (sc) walkContainer(sc, ctx, out, st)
     } else if (ln === 'sdtContent' || ln === 'customXml') walkContainer(c, ctx, out, st)
+    else if (ln === 'AlternateContent') {
+      // D-117（F-13）：块级 mc:AlternateContent（Word 文本框 / 图形 / 兼容回退的常见包法）——
+      // mc:Choice 与 mc:Fallback 是同一内容的两种表示，只取第一个分支（与 scanSubtree 的文本框口径一致），
+      // 否则该子树内所有块（表格/段落）全部丢失。旧实现 walkContainer 不认 AlternateContent → 整段内容消失。
+      const first = c.children.find(x => x.name !== '#text')
+      if (first) walkContainer(first, ctx, out, st)
+    }
     else if (ln === 'ins' || ln === 'del' || ln === 'moveFrom' || ln === 'moveTo') walkContainer(c, { inTextbox: ctx.inTextbox, revision: true }, out, st)
   }
 }

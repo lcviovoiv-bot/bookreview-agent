@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path'
 
 import type { ActionRecord, BookMap, EffectiveDocument, ReviewComment } from '../contracts.ts'
 import { applyAction, appendAction } from '../store/effective.ts'
+import { readActionsLenient } from '../store/actions.ts'
 import { OutLayout } from '../store/run-dir.ts'
 import { stamp } from '../util/date.ts'
 import { BrError } from '../util/errors.ts'
@@ -294,9 +295,21 @@ export async function exportFromActions(input: ExportFromActionsInput): Promise<
   let doc = effective
   let batchId: string | undefined
   if (input.autoAdoptA) {
-    const ids = doc.comments
+    let ids = doc.comments
       .filter(c => c.actionPolicy === 'auto' && !!c.suggestedEdit && c.editorState !== 'adopted' && c.editorState !== 'dismissed')
       .map(c => c.commentId)
+    // D-117（F-18）：若 outDir/actions.jsonl 里已有覆盖这些 commentId 的 batch_adopt（重复导出 / 传入陈旧 effective），
+    // 不再重复追加同批动作（旧实现每次导出都追加一条 batch_adopt → 账本出现重复批次）。
+    try {
+      const ledPath = join(outDir, OutLayout.actions)
+      if (existsSync(ledPath)) {
+        const already = new Set<string>()
+        for (const a of readActionsLenient(ledPath).actions as unknown as Array<Record<string, unknown>>) {
+          if (a && a.action === 'batch_adopt' && Array.isArray(a.commentIds)) for (const id of a.commentIds) already.add(String(id))
+        }
+        ids = ids.filter((id) => !already.has(id))
+      }
+    } catch { /* 读账本失败不影响导出（按原口径追加） */ }
     if (ids.length > 0) {
       batchId = `batch-${ts}`
       const written = appendAction(join(outDir, OutLayout.actions), {

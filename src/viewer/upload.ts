@@ -50,8 +50,11 @@ export const USER_PROMPT_TAGS: readonly { id: string; label: string; text: strin
   { id: 'gbt7714', label: '严查 GB/T 7714', text: '请严格按 GB/T 7714 核查参考文献题录的著录格式与正文引用配对。' },
 ]
 
-/** 单个上传文件的字节上限（解码后）；0 表示不限制单文件大小。 */
-export const MAX_UPLOAD_BYTES = 0
+/**
+ * 单个上传文件的字节上限（解码后）。D-117（F-15）：此前为 0（不限制）→ 单个 POST 可无限堆内存（64 MiB 上传 RSS +472 MB）。
+ * 取 64 MiB：足够容纳数十万字书稿的 docx / pdf，也不会让 base64 请求体（≈86 MiB）击穿内存。
+ */
+export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 
 export interface SavedUpload {
   /** 落盘绝对路径 */

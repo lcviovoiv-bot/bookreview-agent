@@ -80,16 +80,24 @@ export interface ZipReadEntry { name: string; data: Buffer }
 
 /** Read every entry of a ZIP archive (stored + deflate). Throws on unsupported method. */
 export function zipRead(buf: Buffer): ZipReadEntry[] {
+  // D-117（F-16）：所有按中央目录/本地头字段的读取都做边界检查（畸形/截断 zip 一律抛清晰 Error，不读越界）
+  const need = (p: number, len: number, what: string): void => {
+    if (!Number.isInteger(p) || p < 0 || len < 0 || p + len > buf.length) throw new Error(`zip: truncated ${what} (need ${len} bytes at ${p}, have ${buf.length})`)
+  }
   // locate EOCD from the end
   let eocd = -1
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  if (buf.length >= 22) {
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+    }
   }
   if (eocd < 0) throw new Error('zip: end of central directory not found')
+  need(eocd, 22, 'EOCD')
   const count = buf.readUInt16LE(eocd + 10)
   let p = buf.readUInt32LE(eocd + 16)
   const out: ZipReadEntry[] = []
   for (let n = 0; n < count; n++) {
+    need(p, 46, 'central directory entry')
     if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('zip: bad central directory')
     const method = buf.readUInt16LE(p + 10)
     const csize = buf.readUInt32LE(p + 20)
@@ -97,12 +105,16 @@ export function zipRead(buf: Buffer): ZipReadEntry[] {
     const extraLen = buf.readUInt16LE(p + 30)
     const commentLen = buf.readUInt16LE(p + 32)
     const localOff = buf.readUInt32LE(p + 42)
+    need(p + 46, nameLen, 'central file name')
     const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8')
     p += 46 + nameLen + extraLen + commentLen
     if (name.endsWith('/')) continue
+    need(localOff, 30, 'local file header')
+    if (buf.readUInt32LE(localOff) !== 0x04034b50) throw new Error(`zip: bad local header for ${name}`)
     const lNameLen = buf.readUInt16LE(localOff + 26)
     const lExtraLen = buf.readUInt16LE(localOff + 28)
     const start = localOff + 30 + lNameLen + lExtraLen
+    need(start, csize, `entry data for ${name}`)
     const body = buf.subarray(start, start + csize)
     let data: Buffer
     if (method === 0) data = Buffer.from(body)

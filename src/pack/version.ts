@@ -35,9 +35,18 @@ export function compareVersions(a: string, b: string): number {
   const vb = splitVersion(b)
   const n = Math.max(va.core.length, vb.core.length)
   for (let i = 0; i < n; i++) {
-    const x = Number(va.core[i] ?? '0')
-    const y = Number(vb.core[i] ?? '0')
-    if (x !== y) return x < y ? -1 : 1
+    const xs = va.core[i] ?? '0'
+    const ys = vb.core[i] ?? '0'
+    // D-117（F-16）：数字段按数值比；非数字段退回字典序（旧实现 Number('x')=NaN 会让 NaN!==NaN 恒真 → 返回 1「新的大」）
+    const xn = /^\d+$/.test(xs)
+    const yn = /^\d+$/.test(ys)
+    if (xn && yn) {
+      const x = Number(xs)
+      const y = Number(ys)
+      if (x !== y) return x < y ? -1 : 1
+    } else if (xs !== ys) {
+      return xs < ys ? -1 : 1
+    }
   }
   // core 相等 → 预发布后缀：有后缀 < 无后缀
   if (va.pre.length === 0 && vb.pre.length === 0) return 0

@@ -23,7 +23,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { sha256 } from '../util/hash.ts'
 import { zipRead } from '../util/zip.ts'
-import { currentPublicKey, verifySignature, ED25519_SIG_BASE64_LEN } from './trust.ts'
+import { currentPublicKey, verifySignature, validateTrustChain, ED25519_SIG_BASE64_LEN } from './trust.ts'
 import { isPackId } from './types.ts'
 import type { PackEntry, PackManifest, PackOrigin, TrustFile } from './types.ts'
 import { compareVersions, isValidVersion } from './version.ts'
@@ -156,14 +156,23 @@ export function verifyPackBytes(buf: Buffer, trust: TrustFile, file = '<memory>'
     const actual = sha256(members.get(name)!)
     if (declared !== actual) return fail(`sha256 mismatch for ${name}: manifest ${declared} != actual ${actual}`, 'SHA')
   }
+  // D-117（F-16）：manifest.sha 只允许绑定三个内容成员（entries / index / origins）。
+  // manifest.json 不能对自己声明 sha（旧实现静默跳过）；signature.bin 由「对 manifest 原始字节验签」绑定，
+  // 也不得出现在 sha 表里（否则循环自证）。表里出现其它名字 → 拒。
+  const SHA_BOUND = new Set<string>([MEMBER_ENTRIES, MEMBER_INDEX, MEMBER_ORIGINS])
   for (const [name, declared] of Object.entries(manifest.sha)) {
-    if (name === MEMBER_MANIFEST) continue
+    if (name === MEMBER_MANIFEST) return fail(`manifest.sha must not declare '${MEMBER_MANIFEST}' (manifest cannot hash itself)`, 'SHA')
+    if (name === MEMBER_SIGNATURE) return fail(`manifest.sha must not declare '${MEMBER_SIGNATURE}' (signature is bound by signing the manifest)`, 'SHA')
     const data = members.get(name)
     if (!data) return fail(`manifest.sha declares unknown member '${name}'`)
+    if (!SHA_BOUND.has(name)) return fail(`manifest.sha declares non-content member '${name}'`)
     if (sha256(data) !== declared) return fail(`sha256 mismatch for ${name}`, 'SHA')
   }
 
   // 签名：trust.current 公钥对 manifest.json 原始字节验签
+  // D-117（F-16）：传入的内存 trust 对象同样要走「旧钥签新钥」链校验（此前只有 loadTrust 读盘时校验）
+  const chainErrors = validateTrustChain(trust)
+  if (chainErrors.length > 0) return fail(`trust chain invalid: ${chainErrors.join('；')}`, 'SIGNATURE')
   let pub: string
   try {
     pub = currentPublicKey(trust)

@@ -33,6 +33,7 @@ import { createHash } from 'node:crypto'
 
 import { BrError, errMsg } from '../util/errors.ts'
 import { logger } from '../util/logger.ts'
+import { stripUrlCredentials } from '../util/url.ts'
 import type { ChatMessage, ChatResult, ChatUsage, LlmOptions, LlmStats } from './types.ts'
 import { CONTINUE_MAX, buildContinueMessages, spliceContinue } from './continue.ts'
 import { extractJson, repairJson } from './json-repair.ts'
@@ -105,8 +106,12 @@ export function isAuthError(e: unknown): boolean {
 export function isResponseFormatError(text: string): boolean {
   const t = (text ?? '').toLowerCase()
   if (t === '') return false
-  // 1) 直接点到 response_format / json_object / json mode / json schema（不认裸 "format" / 裸 "json"）
-  if (/response[_\s-]?format|json[_\s-]?(?:object|mode|schema)/.test(t)) return true
+  // 1) 直接点到 response_format；json_object / json mode / json schema 须与「不支持 / 未知 / 非法」同现
+  //    （D-117 F-16：旧正则把任意 400 里的 "json object" 都当 response_format 问题 → 粘性关闭 JSON 模式。
+  //     如 "maximum context length ... expected a json object"、"request body is a json_object but invalid" 不应命中。）
+  if (/response[_\s-]?format/.test(t)) return true
+  if (/no\s+json[\s_-]?mode|without\s+json[\s_-]?mode/.test(t)) return true
+  if (/json[_\s-]?(?:object|mode|schema)/.test(t) && /(?:not\s+supported|does\s+not\s+support|unsupported|unknown|unrecognized|not\s+allowed|not\s+available)/.test(t)) return true
   // 2) 「未知/非法参数」类：字段名必须紧跟 response_format / json_object 一类
   //    （`Invalid parameter: temperature ...`、`Unrecognized request argument supplied: reasoning_effort` 等不命中）
   if (/(?:unknown|unrecognized|unexpected|extra|invalid|unsupported|not\s+supported)\s+(?:request\s+)?(?:parameter|argument|field|key|option|property)\s*[:=]?\s*["'`]?(?:response[_\s-]?format|json[_\s-]?(?:object|mode|schema)|responseformat)/.test(t)) return true
@@ -298,13 +303,18 @@ export class LlmClient {
     if (!opts || typeof opts.baseUrl !== 'string' || opts.baseUrl.trim() === '') {
       throw new BrError('LLM_BAD_BASE_URL', 'LlmClient: baseUrl 必填')
     }
+    // D-117（F-07）：baseUrl 的 userinfo 不透传——Node fetch 会拒绝带 credentials 的 URL；
+    // 这里剥掉后再构造请求 URL，认证仍走 Authorization 头。
+    const cleanBase = stripUrlCredentials(opts.baseUrl)
     let u: URL
-    try { u = new URL(opts.baseUrl) } catch { throw new BrError('LLM_BAD_BASE_URL', `LlmClient: baseUrl 不是合法 URL：${opts.baseUrl}`) }
+    try { u = new URL(cleanBase) } catch { throw new BrError('LLM_BAD_BASE_URL', `LlmClient: baseUrl 不是合法 URL：${opts.baseUrl}`) }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') {
       throw new BrError('LLM_BAD_BASE_URL', `LlmClient: baseUrl 只允许 http(s)：${opts.baseUrl}`)
     }
+    u.username = ''
+    u.password = ''
     this.base = u
-    this.baseUrl = stripTrailingSlash(opts.baseUrl)
+    this.baseUrl = stripTrailingSlash(cleanBase)
     this.model = opts.model
     this.apiKey = opts.apiKey
     this.timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS
@@ -346,8 +356,11 @@ export class LlmClient {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') {
       throw new BrError('LLM_URL_REJECTED', `拒绝访问非 http(s) URL：${raw}`)
     }
-    if (u.host !== this.base.host) {
-      throw new BrError('LLM_URL_REJECTED', `拒绝访问非配置主机的 URL：${raw}（仅允许 ${this.base.host}）`)
+    if (u.host !== this.base.host || u.protocol !== this.base.protocol) {
+      throw new BrError('LLM_URL_REJECTED', `拒绝访问非配置主机/协议的 URL：${raw}（仅允许 ${this.base.protocol}//${this.base.host}）`)
+    }
+    if (u.username !== '' || u.password !== '') {
+      throw new BrError('LLM_URL_REJECTED', `拒绝带 userinfo 的请求 URL：${raw}`)
     }
     return u
   }
@@ -570,7 +583,9 @@ export class LlmClient {
       let value: unknown = undefined
       let accepted = false
       const strict = extractJson(result.content)
-      if (strict !== null) { value = strict; accepted = true }
+      // D-117（F-06）：finishReason 仍为 length（续写 4 次后仍截断）→ 输出不可信：即使恰好是合法 JSON 也不接受。
+      // 旧实现 strict 分支不看 truncated → 半截但「看起来合法」的 JSON（如 {"candidates":[]} 缺项）被静默当成功。
+      if (!truncated && strict !== null) { value = strict; accepted = true }
       else if (!truncated) {
         const repaired = repairJson(result.content)
         if (repaired !== null) {

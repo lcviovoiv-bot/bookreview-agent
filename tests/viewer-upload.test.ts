@@ -236,10 +236,10 @@ test('进度口径：expectedCheckpoints（arm B = 3N + W + 12）/ phaseOf / cou
   assert.equal(phaseOf('/definitely/not/here'), '准备中')
 })
 
-test('D-050：/api/review 的 baseUrl 覆盖只允许回环（防 apiKey 被导向外域）', async () => {
-  // 服务端会带着环境变量里的 BOOKREVIEW_API_KEY 向 baseUrl 发 POST——若允许任意外域，
-  // 本机任何进程都能借 /api/review 把 key 导向外部主机。
-  await withServer({}, async (_srv, _dir, post) => {
+test('D-050/D-117：/api/review 的 baseUrl 覆盖只允许「回环 + 与已配置端点同协议同端口」（防 apiKey 被导向任意本地端口/外域）', async () => {
+  // 服务端会带着环境变量里的 BOOKREVIEW_API_KEY 向 baseUrl 发 POST——
+  // 若允许任意外域，key 可被导向外部主机；若只查回环不查端口，key 可被导向任意本机端口（F-04）。
+  await withServer({ baseUrl: 'http://127.0.0.1:9/v1' }, async (_srv, _dir, post) => {
     const up = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
     assert.equal(up.status, 200)
     const rejected = [
@@ -249,18 +249,20 @@ test('D-050：/api/review 的 baseUrl 覆盖只允许回环（防 apiKey 被导�
       'http://10.0.0.5:8000/v1',
       'file:///etc/passwd',
       'not-a-url',
+      'http://127.0.0.1:10/v1', // 回环但不同端口 → 拒（F-04）
+      'http://127.0.0.1:1/v1',
     ]
     for (const baseUrl of rejected) {
       const r = await post('/api/review', { fileName: up.json.fileName, arm: 'A', baseUrl })
       assert.equal(r.status, 400, `${baseUrl} 应被拒`)
-      // 非法 URL 走 LLM_BAD_BASE_URL（URL 解析失败），其余走 BASE_URL_NOT_ALLOWED（非回环）
-      const want = baseUrl === 'not-a-url' ? 'LLM_BAD_BASE_URL' : 'BASE_URL_NOT_ALLOWED'
+      // 非法 URL 走 LLM_BAD_BASE_URL（URL 解析失败），其余走 BASE_URL_NOT_ALLOWED（非回环 / 非同源端口）
+      const want = baseUrl === 'not-a-url' || baseUrl.startsWith('file:') ? 'LLM_BAD_BASE_URL' : 'BASE_URL_NOT_ALLOWED'
       assert.equal(r.json.error.code, want, `${baseUrl} → ${want}`)
     }
-    // 回环仍可用（这里不真跑审阅，只确认不被这道闸门拦下）
+    // 已配置端点的同端口回环别名仍可用（这里不真跑审阅，只确认不被这道闸门拦下）
     for (const baseUrl of ['http://127.0.0.1:9/v1', 'http://localhost:9/v1', 'http://[::1]:9/v1']) {
       const r = await post('/api/review', { fileName: up.json.fileName, arm: 'A', baseUrl })
-      assert.equal(r.status, 202, `${baseUrl} 回环应被接受（实得 ${r.status} ${r.json.error?.code ?? ''}）`)
+      assert.equal(r.status, 202, `${baseUrl} 同端口回环应被接受（实得 ${r.status} ${r.json.error?.code ?? ''}）`)
     }
   })
 })
@@ -298,7 +300,8 @@ test('XSS：书名 / 正文含 <script> / onerror 载荷时页面不产生第三
 })
 
 test('作业状态机：done / error 之后再提交都能起新作业，且不丢当前已载入的书', async () => {
-  await withServer({}, async (srv, _dir, post) => {
+  // baseUrl 固定为不可达回环端点（arm A 0 次 LLM 调用仍能完成；arm B 失败用例覆盖 override 同源口径）
+  await withServer({ baseUrl: 'http://127.0.0.1:1/v1' }, async (srv, _dir, post) => {
     const up = await post('/api/upload', { fileName: 'sample-book.docx', contentBase64: b64docx() })
     const wait = async (): Promise<any> => {
       for (let i = 0; i < 80; i++) { const j = (await post('/api/review/status', {})).json.job; if (j?.status !== 'running') return j; await new Promise((r) => setTimeout(r, 150)) }

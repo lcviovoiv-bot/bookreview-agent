@@ -16,6 +16,7 @@ import { BrError, errMsg } from '../util/errors.ts'
 import { nowIso } from '../util/date.ts'
 import { logger } from '../util/logger.ts'
 import { defaultRuntime, type RuntimeInfo, type RuntimeSource } from '../config/runtime.ts'
+import { stripUrlCredentials, redactUrlCredentialsInText } from '../util/url.ts'
 import { THINKING_HIGH } from '../config/constants.ts'
 import { pickChoice } from './client.ts'
 
@@ -156,7 +157,10 @@ function tokensOf(usage: unknown, text: string): { p: number; c: number } {
  * 运行 doctor：探测 → 归一化 RuntimeInfo。
  * 永不抛（任何异常都被 catch 成 warnings 并回退默认值）。
  */
-export async function runDoctor(baseUrl: string, model: string, apiKey?: string, opts: DoctorOpts = {}): Promise<RuntimeInfo> {
+export async function runDoctor(rawBaseUrl: string, model: string, apiKey?: string, opts: DoctorOpts = {}): Promise<RuntimeInfo> {
+  // D-117（F-07）：baseUrl 的 userinfo（http://user:pass@host）不得落进 runtime.json / 日志 / 报错文本；
+  // 同时 Node fetch 不接受带 credentials 的 URL → 统一剥掉后探测（认证走 Authorization 头）。
+  const baseUrl = stripUrlCredentials(rawBaseUrl)
   const info = defaultRuntime(baseUrl, model)
   const warnings: string[] = []
   // rev-cli #9：端点是否至少有一次 chat 探针拿到 2xx（结构化 probeOk，供 cmdDoctor 判退出码）
@@ -319,9 +323,10 @@ export async function runDoctor(baseUrl: string, model: string, apiKey?: string,
   }
   info.probedAt = nowIso()
   info.probeOk = probeOk
-  if (warnings.length > 0) {
-    info.warnings = warnings
-    for (const w of warnings) logger.warn(`doctor: ${w}`)
+  const safeWarnings = warnings.map(redactUrlCredentialsInText)
+  if (safeWarnings.length > 0) {
+    info.warnings = safeWarnings
+    for (const w of safeWarnings) logger.warn(`doctor: ${w}`)
   }
   return info
 }

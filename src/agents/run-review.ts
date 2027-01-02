@@ -844,6 +844,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   let s4Stopped = false
   /** 本次真正评审完成的窗口 key（命中检查点或跑完），用于区分「上次的产物」与「本次的成果」 */
   const windowKeysReviewed = new Set<string>()
+  /** D-117（F-14）：exhaustive 下「降路」的窗口 key（某路 VERIFIER 重试后仍失败）——该轮不算 4 路覆盖完成，resume 可重跑 */
+  const degradedWindowKeys = new Set<string>()
   /** v2.2 EX-06：每轮每窗的 LLM 语义探针结果（§4.4）；无 LLM 时补记未运行 unknown。 */
   const semanticProbeResults: SemanticProbeResult[] = []
 
@@ -889,7 +891,9 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
             })
             // v2.2 轮次元数据（仅 exhaustive 才有意义）
             if (exhaustive) for (const c of res.candidates) c.round = roundNo
-            cp.save(key, res)
+            // D-117（F-14）：exhaustive 下「降路」结果不落完成检查点 → --resume 会重跑该窗（旧实现把 partial 当完成，
+            // resume 重跑 0 次、coverage 却仍声称 4 路 100%）。非 exhaustive 维持旧口径（partial 仍作已评审）。
+            if (!exhaustive || res.partial !== true) cp.save(key, res)
             return { kind: 'review', win, key, res }
           }
           // arm A+：只 PROOF（每窗 1 次）
@@ -908,7 +912,18 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       })
       for (const oc of outcomes) {
         if (oc === null) continue
-        windowKeysReviewed.add(oc.key)
+        if (oc.kind === 'review' || oc.kind === 'reviewHit') {
+          if (oc.res.partial === true) {
+            degradedWindowKeys.add(oc.key)
+            warnings.push(`窗口 ${oc.win.windowId}${exhaustive ? `（第 ${round} 轮）` : ''} 降路（partial）→ 本次不计为 4 路覆盖完成${exhaustive ? '，--resume 可重跑' : ''}`)
+            // exhaustive：降路窗口不算「本次完成」（进 unfinishedWindows / unknowns，resume 重跑）；非 exhaustive 维持旧口径
+            if (!exhaustive) windowKeysReviewed.add(oc.key)
+          } else {
+            windowKeysReviewed.add(oc.key)
+          }
+        } else {
+          windowKeysReviewed.add(oc.key)
+        }
         if (oc.kind === 'reviewHit' || oc.kind === 'proofHit') skipped += 1
         else ran += 1
         if (oc.kind === 'review' || oc.kind === 'reviewHit') {
@@ -1101,8 +1116,8 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
   // ---- S6 全书 9 通道（arm B） ----
   const unfinishedChannels: string[] = []
   const unfinishedWindows: string[] = []
-  // S4：因触顶未评审的窗口（s4Stopped）与 S6：因触顶未跑的通道，一并披露（§12.3）
-  if (s4Stopped || authAborted || (arm === 'B' && isAtCap(hardCap, used()))) {
+  // S4：因触顶未评审的窗口（s4Stopped）/ 降路窗口（exhaustive，D-117 F-14）与 S6：因触顶未跑的通道，一并披露（§12.3）
+  if (s4Stopped || authAborted || (arm === 'B' && isAtCap(hardCap, used())) || degradedWindowKeys.size > 0) {
     // 未完成 = **本次运行**没有评审的窗口：既没跑完、也没有命中检查点（`windowKeysReviewed`）。
     // 刻意**不**用 `window-results/` 目录兜底——那里可能是**上一次运行**（凭证失效前）留下的，
     // 会把「本次中途失效的窗口」误判成已完成（rev-dr D-1 / rev-dr2 R-1）。
@@ -1247,7 +1262,16 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         round: r,
         blocks: coverage.blocks.filter((b) => !excludedIds.has(b.blockId)).length,
         blocksWithCoverage: coverage.blocks.filter((b) => !excludedIds.has(b.blockId) && b.windows.length >= 1).length,
-        blocksWithPass4: coverage.blocks.filter((b) => !excludedIds.has(b.blockId) && b.windows.length >= 1).length,
+        // D-117（F-14）：blocksWithPass4 不再与 Coverage 同一表达式——要求该块在本轮至少有一个「未降路（非 partial）」窗口；
+        // 旧实现两列同一表达式（都只是 windows.length>=1），"4 路覆盖" 名不副实。
+        blocksWithPass4: coverage.blocks.filter((b) => {
+          if (excludedIds.has(b.blockId) || b.windows.length < 1) return false
+          return b.windows.some((w) => {
+            const wid = typeof w === 'string' ? w : (w as { windowId?: string }).windowId ?? ''
+            if (wid === '') return false
+            return !degradedWindowKeys.has(`S4/window/${wid}${exhaustive ? `/r${r}` : ''}`) && !degradedWindowKeys.has(`S4/window/${wid}`)
+          })
+        }).length,
         windows: windows.length,
         windowsFinished: windows.length - usesW.length,
         channelsFinished: CHANNEL_TASKS.length - usesC.length,

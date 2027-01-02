@@ -65,6 +65,14 @@ export function resolveQuote(
   if (!hit) return null
   // 防御：locateQuote 的结果必须落在块内且非空
   if (hit.start < 0 || hit.end > blockText.length || hit.end <= hit.start) return null
+  // D-117（F-13）：命中边界不得切半代理对（emoji 等）——`'😀'.slice(0,1)` 这类单个代理码元 exact 不再被当作独立命中
+  const splitsSurrogate = (idx: number): boolean => {
+    if (idx <= 0 || idx >= blockText.length) return false
+    const a = blockText.charCodeAt(idx - 1)
+    const b = blockText.charCodeAt(idx)
+    return a >= 0xd800 && a <= 0xdbff && b >= 0xdc00 && b <= 0xdfff
+  }
+  if (splitsSurrogate(hit.start) || splitsSurrogate(hit.end)) return null
   // NFKC / 空白折叠回定位的命中必须整码位对齐：原文 slice 等于 exact，或二者 NFKC 后相等
   const got = blockText.slice(hit.start, hit.end)
   if (got !== exact && nfkc(got) !== nfkc(exact) && got.replace(/[ \t\r\n]+/g, ' ') !== exact.replace(/[ \t\r\n]+/g, ' ')) return null

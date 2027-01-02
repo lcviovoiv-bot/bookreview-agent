@@ -80,6 +80,14 @@ export function assertCanEnter(
   opts: { formatEnabled?: boolean } = {},
 ): void {
   if (!STAGE_ORDER.includes(stage)) throw new BrError('WORKFLOW_STAGE_UNKNOWN', `未知阶段：${String(stage)}`)
+  // D-117（F-15）：直线流程不允许回退到更早阶段，也不允许重新进入已完成的阶段（recheck 可重复进入）。
+  // 旧实现只查前置 → `review→fix→upload`、`export` 之后回 `review` 都被放行（阶段可任意倒退/跳级）。
+  const curIdx = STAGE_ORDER.indexOf(state.currentStage)
+  const tgtIdx = STAGE_ORDER.indexOf(stage)
+  if (curIdx >= 0 && tgtIdx >= 0 && state.currentStage !== stage) {
+    if (tgtIdx < curIdx) throw new BrError('WORKFLOW_STAGE_ORDER', `阶段不可回退：当前 ${state.currentStage}，请求进入 ${stage}`)
+    if (stage !== 'recheck' && done(state, stage)) throw new BrError('WORKFLOW_STAGE_ORDER', `阶段 ${stage} 已完成，不得重复进入（当前 ${state.currentStage}）`)
+  }
   if (stage === 'format') {
     // 硬门：format 必须在 fix 之后（§3.5 ③）。先判 fix，再判开关——顺序错是最该被拒的原因。
     if (!state.fixDone || !done(state, 'fix')) {

@@ -205,7 +205,20 @@ if (argv.has('--prod')) {
           ? { status: 'FAIL', detail: `--packs ${pk.rel} 无效：${pk.rel}/installed 不存在` }
           : { status: 'SKIP', detail: `${pk.rel}/installed 不存在（未构建知识包）${hint}` }
       }
-      const files = readdirSync(installed).filter((f) => f.endsWith('.bpkg'))
+      // D-117（F-08）：只取 `installed/index.json` 当前记录的版本（同 packId 的历史版本 .bpkg 残留不再当候选——
+      // 旧实现枚举目录全部 .bpkg，旧 dev-mock 包会把整体判 FAIL）；index 缺失/损坏/空 → 退回目录枚举（保持旧口径）。
+      let files: string[] = []
+      const idxFile = join(installed, 'index.json')
+      if (existsSync(idxFile)) {
+        try {
+          const idx = JSON.parse(readFileSync(idxFile, 'utf8')) as { installed?: Record<string, { file?: unknown }> }
+          const current = Object.values(idx.installed ?? {})
+            .map((r) => (r && typeof r.file === 'string' ? r.file : ''))
+            .filter((f) => f.length > 0 && f.endsWith('.bpkg') && existsSync(join(installed, f)))
+          if (current.length > 0) files = current
+        } catch { /* fall through to readdir */ }
+      }
+      if (files.length === 0) files = readdirSync(installed).filter((f) => f.endsWith('.bpkg'))
       if (files.length === 0) {
         return pk.explicit
           ? { status: 'FAIL', detail: `--packs ${pk.rel} 无效：${pk.rel}/installed 下无 .bpkg` }
@@ -240,7 +253,9 @@ if (argv.has('--prod')) {
       }
       const r = checkProdProfileWithWaivers(candidates, ledger, basename(pk.dir))
       const presentIds = new Set(candidates.map((c) => c.manifest.packId))
-      const requiredProdPacks = ['M-K1', 'M-K2', 'M-K2N', 'M-K3', 'M-K4']
+      // D-117（F-08）：必备生产包 = 4 个有首版底线的基线包（M-K1/M-K2/M-K3/M-K4）。
+      // M-K2N 是时政增量包（审签驱动、无首版底线；D-098 起 packs-prod 以 M-K2 五类名录替代并清除 M-K2N 开发包噪声）→ 不作必备。
+      const requiredProdPacks = ['M-K1', 'M-K2', 'M-K3', 'M-K4']
       const missingPacks = requiredProdPacks.filter((id) => !presentIds.has(id as PackManifest['packId']))
       if (missingPacks.length > 0) {
         r.blockers.push(`缺少必备知识包：${missingPacks.join('、')}`)

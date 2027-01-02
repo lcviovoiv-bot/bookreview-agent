@@ -766,19 +766,73 @@ export function parsePdf(buf: Buffer): DocParseResult {
     blocks,
     diagnostics: { pages, scannedPages, fontDamage, notes },
   }
-  // Info 字典里的 /Title（简单字面量）
-  const tm = /\/Title\s*(\((?:\\.|[^\\)])*\)|<[0-9a-fA-F\s]+>)/.exec(raw)
-  if (tm) {
-    const t = tm[1]!.charAt(0) === '(' ? readLiteralString(tm[1]!, 0).bytes : readHexString(tm[1]!, 0).bytes
-    let s = cp1252(t)
-    if (t.length >= 2 && t[0] === 0xfe && t[1] === 0xff) {
-      s = ''
-      for (let i = 2; i + 1 < t.length; i += 2) s += String.fromCharCode((t[i]! << 8) | t[i + 1]!)
-    }
-    s = s.replace(/\0/g, '').trim()
-    if (s) result.title = s
-  }
+  // D-117（F-13）：Info 字典里的 /Title —— 只在「trailer /Info N 0 R 指向的对象」或「trailer 字典本身」里找；
+  // 旧实现全串扫 /Title 会把正文流 / XMP / 任意 /XTitle 的 /Title 当书标题（误报）。
+  const title = extractInfoTitle(raw)
+  if (title) result.title = title
   return result
+}
+
+/** 读 /Title 值（字面量或十六进制）→ 文本。 */
+function decodePdfTitle(rawVal: string): string {
+  const t = rawVal.charAt(0) === '(' ? readLiteralString(rawVal, 0).bytes : readHexString(rawVal, 0).bytes
+  let s = cp1252(t)
+  if (t.length >= 2 && t[0] === 0xfe && t[1] === 0xff) {
+    s = ''
+    for (let i = 2; i + 1 < t.length; i += 2) s += String.fromCharCode((t[i]! << 8) | t[i + 1]!)
+  }
+  return s.replace(/\0/g, '').trim()
+}
+
+const TITLE_VAL_RE = /\/Title\s*(\((?:\\.|[^\\)])*\)|<[0-9a-fA-F\s]+>)/
+const TRAILER_INFO_RE = /\/Info\s+(\d+)\s+(\d+)\s+R/
+
+/** 取 trailer 后的第一个 << … >> 字典原文（简单括号配对；不处理字符串里的尖括号，遇到即截断——够用于 key 查找）。 */
+function trailerDictOf(raw: string): string {
+  const ti = raw.lastIndexOf('trailer')
+  if (ti < 0) return ''
+  const start = raw.indexOf('<<', ti)
+  if (start < 0) return ''
+  let depth = 0
+  for (let i = start; i < raw.length - 1; i++) {
+    if (raw[i] === '<' && raw[i + 1] === '<') { depth++; i++; continue }
+    if (raw[i] === '>' && raw[i + 1] === '>') { depth--; i++; if (depth === 0) return raw.slice(start, i + 1) }
+  }
+  return ''
+}
+
+/** 从 Info 字典取 /Title：优先 trailer /Info 引用的对象；其次 trailer 字典本身；再退回「含 Info 典型键的对象」。 */
+function extractInfoTitle(raw: string): string | null {
+  const tryFrom = (chunk: string): string | null => {
+    const m = TITLE_VAL_RE.exec(chunk)
+    if (!m) return null
+    const s = decodePdfTitle(m[1]!)
+    return s.length > 0 ? s : null
+  }
+  const ref = TRAILER_INFO_RE.exec(raw)
+  if (ref) {
+    const objRe = new RegExp(`(?:^|[\\r\\n\\s])${ref[1]}\\s+${ref[2]}\\s+obj\\b([\\s\\S]*?)endobj`)
+    const m = objRe.exec(raw)
+    if (m) {
+      const t = tryFrom(m[1]!)
+      if (t) return t
+    }
+  }
+  const trailer = trailerDictOf(raw)
+  if (trailer) {
+    const t = tryFrom(trailer)
+    if (t) return t
+  }
+  // 无 trailer 对象引用（如 xref 流 / 内联 Info）：仅认含典型 Info 键的对象里的 /Title
+  const objRe = /(?:^|[\r\n\s])\d+\s+\d+\s+obj\b([\s\S]*?)endobj/g
+  let m: RegExpExecArray | null
+  while ((m = objRe.exec(raw)) !== null) {
+    const body = m[1]!
+    if (!/(?:\/Producer|\/Author|\/Creator|\/CreationDate)/.test(body)) continue
+    const t = tryFrom(body)
+    if (t) return t
+  }
+  return null
 }
 
 /** 便利：文本层直接按 txt 规则解析出块（用于纯文本型 PDF 的快速路径 / 测试）。 */

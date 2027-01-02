@@ -433,13 +433,24 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
         if (c.severity in sevExp) sevExp[c.severity] += 1
         if (c.actionPolicy in polExp) polExp[c.actionPolicy] += 1
       }
+      // D-117（F-17）：stats 字段必须是真数字（旧实现 Number('33')===33 → 字符串数字也能过）；
+      // 并且条目枚举（triage / severity / actionPolicy）必须是合法枚举值（非法值会让计数对不上却无人发现）。
+      const isNumVal = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
       const cmpMap = (name: string, exp: Record<string, number>): void => {
         const got = (st[name] ?? {}) as Record<string, unknown>
+        if (got === null || typeof got !== 'object' || Array.isArray(got)) { issues.push(`${name} 应为对象`); return }
         for (const k of Object.keys(exp)) {
-          if (Number(got[k] ?? 0) !== exp[k]) issues.push(`${name}.${k} 应为 ${exp[k]} 实际 ${String(got[k])}`)
+          if (!isNumVal(got[k])) issues.push(`${name}.${k} 应为数字（实际 ${JSON.stringify(got[k])}）`)
+          else if (got[k] !== exp[k]) issues.push(`${name}.${k} 应为 ${exp[k]} 实际 ${String(got[k])}`)
         }
       }
-      if (Number(st.total) !== comments.length) issues.push(`stats.total 应为 ${comments.length} 实际 ${String(st.total)}`)
+      if (!isNumVal(st.total)) issues.push(`stats.total 应为数字（实际 ${JSON.stringify(st.total)}）`)
+      else if (st.total !== comments.length) issues.push(`stats.total 应为 ${comments.length} 实际 ${String(st.total)}`)
+      for (const c of comments) {
+        if (!(c.triage in triExp)) issues.push(`条目 ${String(c.commentId)} triage 非法：${String(c.triage)}`)
+        if (!(c.severity in sevExp)) issues.push(`条目 ${String(c.commentId)} severity 非法：${String(c.severity)}`)
+        if (!(c.actionPolicy in polExp)) issues.push(`条目 ${String(c.commentId)} actionPolicy 非法：${String(c.actionPolicy)}`)
+      }
       cmpMap('byTriage', triExp)
       cmpMap('bySeverity', sevExp)
       cmpMap('byPolicy', polExp)

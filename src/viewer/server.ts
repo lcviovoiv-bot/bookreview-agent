@@ -8,6 +8,7 @@
  *  - 有效视图 = `replay(snapshot, actions, fuse 注入实现)`（与 run-review 同源）；
  *  - 所有响应带 `cache-control: no-store`；请求体 ≤ 1 MB，非法 JSON → 400。
  */
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { networkInterfaces, tmpdir } from 'node:os'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -335,14 +336,17 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     } as unknown as AnyActionRecord
     // 干跑：状态机错误（BATCH_FORBIDDEN / SEEN_INVALID / OVERRIDE_FORBIDDEN …）在此抛出，不污染 actions.jsonl
     replay(state.snapshot, [...state.actions, draft], REPLAY_OPTS)
+    // D-117（F-15）：先复核 review.json 只读快照未被改动（在任何写盘**之前**）再追加动作 / 写 effective；
+    // 旧实现写完 effective 才复核 → 前提被破坏时状态已被污染。
+    if (sha256(readFileSync(paths.review, 'utf8')) !== state.reviewSha256) {
+      throw new BrError('INTERNAL', 'review.json 只读快照在载入后被改动（拒绝写入有效视图）')
+    }
     const rec = appendAction(paths.actions, { ...input, source: 'ui' } as never)
-    state.actions = readActionsLenient(paths.actions).actions
+    const lenient = readActionsLenient(paths.actions)
+    state.actions = lenient.actions
+    if (lenient.warning) state.warning = lenient.warning
     state.effective = replay(state.snapshot, state.actions, REPLAY_OPTS)
     writeJson(paths.effective, state.effective)
-    // review.json 只读快照：写完 effective 复核 sha256，变了即视为内部错误
-    if (sha256(readFileSync(paths.review, 'utf8')) !== state.reviewSha256) {
-      throw new BrError('INTERNAL', 'review.json 在写入有效视图期间被改动')
-    }
     const changed = changedCommentIds(prevComments, state.effective.comments)
     return { rec, effective: state.effective, patch: localUpdatePayload(viewerState(), changed) }
   }
@@ -465,11 +469,24 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     const wantBase = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
     let baseUrl = llmBaseUrl
     if (wantBase !== '') {
-      let host = ''
-      try { host = new URL(wantBase).host } catch { throw new BrError('LLM_BAD_BASE_URL', `baseUrl 不是合法 URL：${wantBase}`) }
-      const loopback = /^127\.0\.0\.1(:\d+)?$/.test(host) || /^localhost(:\d+)?$/i.test(host) || /^\[::1\](:\d+)?$/.test(host)
-      if (!loopback) {
+      let wantU: URL
+      try { wantU = new URL(wantBase) } catch { throw new BrError('LLM_BAD_BASE_URL', `baseUrl 不是合法 URL：${wantBase}`) }
+      if (wantU.protocol !== 'http:' && wantU.protocol !== 'https:') throw new BrError('LLM_BAD_BASE_URL', `baseUrl 只允许 http(s)：${wantBase}`)
+      const host = wantU.host
+      const loopbackHost = (h: string): boolean => /^127\.0\.0\.1$/.test(h) || /^localhost$/i.test(h) || h === '[::1]' || h === '::1'
+      if (!loopbackHost(wantU.hostname)) {
         throw new BrError('BASE_URL_NOT_ALLOWED', `浏览器只能覆盖回环端点（127.0.0.1 / localhost / [::1]），收到 ${host}；其它主机请在起服务时用 --base-url 指定`)
+      }
+      // D-117（F-04）：只允许覆盖为「起服务时配置的端点」同协议 + 同端口（回环别名 localhost/127.0.0.1/[::1] 视为等价）。
+      // 旧实现只查 host 是否回环 → 任意本机端口都行 → 服务端会带着 BOOKREVIEW_API_KEY 向任意本地服务 POST 密钥。
+      let cfg: URL | null = null
+      try { cfg = new URL(llmBaseUrl) } catch { cfg = null }
+      if (cfg) {
+        const sameHost = wantU.host === cfg.host
+        const sameLoopbackPort = wantU.protocol === cfg.protocol && wantU.port === cfg.port && loopbackHost(cfg.hostname)
+        if (!sameHost && !sameLoopbackPort) {
+          throw new BrError('BASE_URL_NOT_ALLOWED', `浏览器只能覆盖为已配置端点 ${cfg.protocol}//${cfg.host}（收到 ${wantU.protocol}//${wantU.host}）；其它端点请在起服务时用 --base-url 指定`)
+        }
       }
       baseUrl = wantBase
     }
@@ -847,6 +864,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         return
       }
       case '/api/learned/config': {
+        // D-117（F-15）：词表/规则是跨书稿持久状态 → 未载入书稿时不允许改（无门槛改库会污染后续所有书稿）
+        requireLoaded()
         // 必须显式给 boolean（旧写法 `body.autoLearn !== false` 会把空 body {} 当「开启」落盘，误操作无反馈）
         if (typeof body.autoLearn !== 'boolean') throw bad('BAD_INPUT', 'autoLearn 必填布尔值')
         const config = saveLearnedConfig({ autoLearn: body.autoLearn }, learnedDir)
@@ -854,6 +873,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         return
       }
       case '/api/learned/add': {
+        requireLoaded()
         const kind = body.kind === 'guideline' ? 'guideline' : 'lexicon'
         const sourceBook = loaded ? state.bm.title : (typeof body.sourceBook === 'string' ? body.sourceBook : undefined)
         const rule = kind === 'lexicon'
@@ -877,6 +897,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         return
       }
       case '/api/learned/delete': {
+        requireLoaded()
         const id = typeof body.id === 'string' ? body.id : ''
         if (!id) throw bad('BAD_INPUT', '缺少规则 id')
         const deleted = deleteLearnedRule(id, learnedDir)
@@ -935,6 +956,11 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     }
   }
 
+  // D-117（F-15）：LAN 模式（--host 0.0.0.0 / ::）暴露到内网 → 必须带访问令牌。
+  // 令牌在 listen 之后生成并拼进 serve 打印的 URL；本机回环访问（127.0.0.1 默认）不启用。
+  const host = opts.host ?? '127.0.0.1'
+  const isAny = host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0'
+  let lanToken = ''
   const sockets = new Set<Socket>()
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -942,6 +968,17 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       const path = url.pathname
       const method = (req.method ?? 'GET').toUpperCase()
       try {
+        // D-117（F-15）：LAN 模式下所有请求（页面 + /api/*）都要带令牌（?token= / x-bookreview-token / cookie）。
+        // 旧实现 `--host 0.0.0.0` 无任何鉴权 → 同网段任何人可读全量并任意写。
+        if (lanToken) {
+          const provided = url.searchParams.get('token') ?? String(req.headers['x-bookreview-token'] ?? '')
+          const cookieOk = String(req.headers.cookie ?? '').split(';').some((c) => c.trim() === `bttp=${lanToken}`)
+          if (provided !== lanToken && !cookieOk) {
+            send(res, 401, 'application/json; charset=utf-8', errBody('AUTH_REQUIRED', '需要访问令牌：请使用 serve 打印的带 token 的地址打开'))
+            return
+          }
+          if (provided === lanToken) res.setHeader('set-cookie', `bttp=${lanToken}; HttpOnly; SameSite=Strict; Path=/`)
+        }
         if (method === 'GET') {
           if (path === '/') {
             const html = opts.ui === 'prototype' ? renderPrototypeHtml() : renderWorkspaceHtml(viewerState())
@@ -1167,9 +1204,20 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           return
         }
         if (method !== 'POST') { send(res, 405, 'application/json; charset=utf-8', errBody('METHOD_NOT_ALLOWED')); return }
-        // P1-2 CSRF 防护：若浏览器带了 Origin，只放行同 Host 或本机回环源
+        // P1-2 CSRF 防护（D-117 加强）：
+        //  • 带 Origin：必须与请求 Host 同源（原有口径）；
+        //  • 不带 Origin：若 content-type 是「简单请求」类型（text/plain / urlencoded / multipart / 缺省），
+        //    视为可能的跨站表单 / fetch(no-cors)（它们带不了自定义头也过不了预检）→ 拒；
+        //    application/json 只能由同源 JS 或本地脚本发出（跨站要预检），放行。
         const origin = req.headers.origin
-        if (typeof origin === 'string' && origin.length > 0) {
+        const ctype = String(req.headers['content-type'] ?? '').toLowerCase()
+        if (typeof origin !== 'string' || origin.length === 0) {
+          const simpleType = ctype === '' || ctype.startsWith('text/plain') || ctype.startsWith('application/x-www-form-urlencoded') || ctype.startsWith('multipart/form-data')
+          if (simpleType) {
+            send(res, 403, 'application/json; charset=utf-8', errBody('CSRF_ORIGIN_MISSING', '拒绝未带 Origin 的简单类型 POST 请求（可能是跨站表单）'))
+            return
+          }
+        } else {
           let okOrigin = false
           try {
             const oh = new URL(origin).host
@@ -1199,17 +1247,25 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     s.on('close', () => sockets.delete(s))
   })
 
-  const host = opts.host ?? '127.0.0.1'
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(opts.port ?? 0, host, () => resolve())
-  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(opts.port ?? 0, host, () => resolve())
+    })
+  } catch (e) {
+    if ((e as { code?: string }).code === 'EADDRINUSE') {
+      throw new BrError('PORT_IN_USE', `端口 ${String(opts.port)} 已被占用：请换一个 --port，或先停掉占用该端口的进程`)
+    }
+    throw e
+  }
   const port = (server.address() as AddressInfo).port
   // host 为 0.0.0.0 / :: 时浏览器不能直接访问 `http://0.0.0.0:port`（部分系统会拒），
   // 统一给出回环地址作为 url，并另给局域网地址（手机在同一内网可直接打开）。
-  const isAny = host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0'
+  // D-117（F-15）：LAN 模式生成访问令牌并拼进 URL（?token=…），页面/接口请求需带令牌（cookie 由首页响应种下）。
+  if (isAny) lanToken = randomBytes(16).toString('hex')
+  const tokenQuery = lanToken ? `?token=${lanToken}` : ''
   // 注意：模板里必须写 `${host}` 形式（ci-assert 的 no-external-url 白名单只认这个占位符）
-  const url = `http://${host}:${port}/`
+  const url = `http://${host}:${port}/${tokenQuery}`
   // 派生自 url（不新写 `http://` 字面，避免 ci-assert 的 no-external-url 误报）
   const lanUrls = isAny ? lanAddresses().map((ip) => url.replace('0.0.0.0', ip)) : []
 
