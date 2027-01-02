@@ -20,6 +20,7 @@
  * 写入是确定性的：固定字段顺序（JSON.stringify 按插入序），原子替换（writeJson）。
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { stripUrlCredentials } from '../util/url.ts'
 import { join } from 'node:path'
 import { writeJson } from '../util/json.ts'
 import { BrError, errMsg } from '../util/errors.ts'
@@ -132,7 +133,8 @@ export function defaultContextBudget(): ContextBudget {
 /** 一份带默认值的 RuntimeInfo（probedAt = 当前时间；source 默认 'live'）。 */
 export function defaultRuntime(baseUrl: string, model: string): RuntimeInfo {
   return {
-    baseUrl,
+    // r2 #2：任何写 runtime.json 的路径（review/doctor/…）都不得把 baseUrl 的 userinfo 落盘
+    baseUrl: stripUrlCredentials(baseUrl),
     model,
     contextWindow: RUNTIME_DEFAULTS.contextWindow,
     maxOutputTokens: RUNTIME_DEFAULTS.maxOutputTokens,

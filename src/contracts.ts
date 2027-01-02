@@ -72,6 +72,8 @@ export interface SuggestedEdit {
 export interface SourceInfo {
   passes?: number
   agreed?: number
+  /** D-117：窗口级独立审读路数（不含通道候选 / 无 path 候选）——≥3 路升级还须 ≥2 路窗口级 */
+  windowPasses?: number
   debate?: 'upheld' | 'rejected' | 'unadjudicated'
   channel?: string
 }

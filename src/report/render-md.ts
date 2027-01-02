@@ -894,7 +894,7 @@ function section12(c: Ctx): string {
         '已完成的阶段产物已落盘——**修复凭证后用 `--resume` 续跑**即可补齐（被中断的窗口不会落检查点）。')
     } else if (ctx.hitCap === true || unfinishedWins.length > 0 || unfinished.length > 0) {
       const cap = typeof ctx.hardCap === 'number' ? `（硬上限 ${ctx.hardCap} 次）` : ''
-      out.push(`> **调用账触顶${cap}或通道失败**：上表「未完成」项**未纳入本次评审**，覆盖账本的切片覆盖率不代表已审覆盖率。` +
+      out.push(`> **调用账触顶${cap} / 降路或通道失败**：上表「未完成」项**未计为本次评审完成**（降路窗口已产出的候选仍保留；未完成 ≠ 无问题），覆盖账本的切片覆盖率不代表已审覆盖率。` +
         (unfinishedMerges.length > 0 || unfinishedWins.length > 0 || unfinished.length > 0
           ? '这不是书稿质量结论，而是预算/通道降级；请减少章节窗口或提高调用预算后重跑，切勿按「无问题」处理。'
           : ''))

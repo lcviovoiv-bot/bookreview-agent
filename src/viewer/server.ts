@@ -95,7 +95,7 @@ export interface ViewerServerOptions {
   /** UI 渲染模式：'prototype'（原型版三页签两栏工作台）或 'classic'（默认兼容既有单测） */
   ui?: 'prototype' | 'classic'
 }
-export interface ViewerServer { url: string; port: number; host: string; /** host=0.0.0.0 时的内网访问地址（手机同网可开） */ lanUrls: string[]; close(): Promise<void> }
+export interface ViewerServer { url: string; port: number; host: string; /** LAN 模式下带访问令牌的可直接打开地址（?token=…）；回环模式下等于 url */ openUrl: string; /** LAN 模式下的内网访问地址（带令牌；手机同网可开） */ lanUrls: string[]; close(): Promise<void> }
 
 const MAX_BODY = 1024 * 1024
 /** 上传体上限（MAX_UPLOAD_BYTES <= 0 时不限制单文件大小）。 */
@@ -121,7 +121,16 @@ function errBody(code: string, message?: string): string {
 }
 
 function send(res: ServerResponse, status: number, type: string, body: string): void {
-  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
+  // D-117（F-15）：基线安全响应头。页面/脚本/样式为内联（无外链 CDN）→ CSP 只放行同源 + 内联；
+  // 禁 iframe 嵌入（防点击劫持）、禁 MIME 嗅探、不外带 Referer。
+  res.writeHead(status, {
+    'content-type': type,
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+  })
   res.end(body)
 }
 const sendJson = (res: ServerResponse, status: number, v: unknown): void =>
@@ -482,7 +491,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       let cfg: URL | null = null
       try { cfg = new URL(llmBaseUrl) } catch { cfg = null }
       if (cfg) {
-        const sameHost = wantU.host === cfg.host
+        // r2 #5：同 host 还须同协议（旧实现 sameHost 只比 host:port → https 基址可被降级为 http 明文）
+        const sameHost = wantU.protocol === cfg.protocol && wantU.host === cfg.host
         const sameLoopbackPort = wantU.protocol === cfg.protocol && wantU.port === cfg.port && loopbackHost(cfg.hostname)
         if (!sameHost && !sameLoopbackPort) {
           throw new BrError('BASE_URL_NOT_ALLOWED', `浏览器只能覆盖为已配置端点 ${cfg.protocol}//${cfg.host}（收到 ${wantU.protocol}//${wantU.host}）；其它端点请在起服务时用 --base-url 指定`)
@@ -608,7 +618,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             }
           } catch { /* 自动学习失败不影响主流程 */ }
         }
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(autoLearned ? { autoLearned } : {}) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(autoLearned ? { autoLearned } : {}), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/batch_adopt': {
@@ -620,7 +630,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           if (c.actionPolicy !== 'auto') throw bad('BATCH_FORBIDDEN', `批量修改只接受 A 类条目（${c.commentId} 的 actionPolicy=${c.actionPolicy}）`)
         }
         const { rec, effective, patch } = applyInput(actionInputFrom({ ...body, action: 'batch_adopt', commentIds: ids }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/undo': {
@@ -632,7 +642,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           target = t
         }
         const { rec, effective, patch } = applyInput(actionInputFrom({ targetActionId: target, action: 'undo' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/edit': {
@@ -644,14 +654,14 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const autoLearned = alBefore && alAfter
           ? maybeAutoLearnPair(alBefore, alAfter, { source: 'auto-edit', sourceBook: state.bm.title }, learnedDir)
           : null
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(autoLearned ? { autoLearned } : {}) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(autoLearned ? { autoLearned } : {}), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/seen': {
         const c = findComment(body.commentId)
         if (c.triage !== 'risk') throw bad('SEEN_INVALID', `seen 仅适用于 risk 待核条目（${c.commentId} 的 triage=${c.triage}）`)
         const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'seen' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/override_severity': {
@@ -663,7 +673,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const chk = canOverrideSeverity(view, next)
         if (!chk.ok) throw bad('OVERRIDE_FORBIDDEN', chk.reason ?? '不允许调级')
         const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'override_severity', severityOverride: next, reason }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/mark_needs_fix': {
@@ -672,7 +682,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           throw bad('MARK_NEEDS_FIX_INVALID', 'mark_needs_fix 仅适用于初始 hint 的 rule_k 禁用词合理引用行')
         }
         const { rec, effective, patch } = applyInput(actionInputFrom({ commentId: c.commentId, action: 'mark_needs_fix' }))
-        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()) })
+        sendJson(res, 200, { ok: true, actionId: rec.actionId, seq: rec.seq, effective, ui: patch.ui, cards: patch.cards, blocks: patch.blocks, revisedView: revisedView(viewerState()), ...(state.warning ? { actionsWarning: state.warning } : {}) })
         return
       }
       case '/api/q0': {
@@ -956,10 +966,13 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
     }
   }
 
-  // D-117（F-15）：LAN 模式（--host 0.0.0.0 / ::）暴露到内网 → 必须带访问令牌。
-  // 令牌在 listen 之后生成并拼进 serve 打印的 URL；本机回环访问（127.0.0.1 默认）不启用。
+  // D-117（F-15）：LAN 模式 = 绑定地址不是回环（0.0.0.0 / :: / 具体内网 IP）→ 对外暴露，必须带访问令牌。
+  // r2 #1：旧实现只在 `isAny`（0.0.0.0 / ::）时生成令牌 → `--host 172.x.x.x` 完全不鉴权；现按「非回环即 LAN」判定。
+  // 令牌在 listen 之后生成并拼进 serve 打印的 openUrl / lanUrls；回环访问（127.0.0.1 默认）不启用。
   const host = opts.host ?? '127.0.0.1'
   const isAny = host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0'
+  const hostIsLoopback = (h: string): boolean => h === 'localhost' || h === '::1' || h === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) || h === '127.0.0.1'
+  const lanMode = !hostIsLoopback(host)
   let lanToken = ''
   const sockets = new Set<Socket>()
   const server: Server = createServer((req, res) => {
@@ -968,10 +981,21 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
       const path = url.pathname
       const method = (req.method ?? 'GET').toUpperCase()
       try {
+        // r2 #4：回环模式校验 Host 头主机必须回环（防 DNS rebinding：evil.example 解析到 127.0.0.1 后
+        // 浏览器发的 Origin 与 Host 都是 evil.example，仅比「Origin.host===Host」会放行 → 可读全量书稿并写动作）。
+        if (!lanMode) {
+          let reqHost = ''
+          try { reqHost = new URL(`http://${String(req.headers.host ?? '')}`).hostname } catch { reqHost = '' }
+          if (!hostIsLoopback(reqHost)) {
+            send(res, 403, 'application/json; charset=utf-8', errBody('HOST_NOT_ALLOWED', `非回环 Host：${String(req.headers.host ?? '')}`))
+            return
+          }
+        }
         // D-117（F-15）：LAN 模式下所有请求（页面 + /api/*）都要带令牌（?token= / x-bookreview-token / cookie）。
-        // 旧实现 `--host 0.0.0.0` 无任何鉴权 → 同网段任何人可读全量并任意写。
         if (lanToken) {
-          const provided = url.searchParams.get('token') ?? String(req.headers['x-bookreview-token'] ?? '')
+          const q = url.searchParams.get('token')
+          // r2 #10：`?token=`（空串）时回退到 header（旧写法 `??` 对空串不回退 → 有合法 header 也 401）
+          const provided = q && q.length > 0 ? q : String(req.headers['x-bookreview-token'] ?? '')
           const cookieOk = String(req.headers.cookie ?? '').split(';').some((c) => c.trim() === `bttp=${lanToken}`)
           if (provided !== lanToken && !cookieOk) {
             send(res, 401, 'application/json; charset=utf-8', errBody('AUTH_REQUIRED', '需要访问令牌：请使用 serve 打印的带 token 的地址打开'))
@@ -1262,17 +1286,24 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   // host 为 0.0.0.0 / :: 时浏览器不能直接访问 `http://0.0.0.0:port`（部分系统会拒），
   // 统一给出回环地址作为 url，并另给局域网地址（手机在同一内网可直接打开）。
   // D-117（F-15）：LAN 模式生成访问令牌并拼进 URL（?token=…），页面/接口请求需带令牌（cookie 由首页响应种下）。
-  if (isAny) lanToken = randomBytes(16).toString('hex')
+  if (lanMode) lanToken = randomBytes(16).toString('hex')
   const tokenQuery = lanToken ? `?token=${lanToken}` : ''
-  // 注意：模板里必须写 `${host}` 形式（ci-assert 的 no-external-url 白名单只认这个占位符）
-  const url = `http://${host}:${port}/${tokenQuery}`
+  // r2 #3：IPv6 绑定地址（`::`）在 URL 里必须加方括号（旧实现拼出 `http://:::PORT/` 畸形 URL）
+  const hostPart = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  // 注意：模板里必须写 `${hostPart}` 形式（ci-assert 的 no-external-url 白名单只认 host / hostPart 占位符）
+  const url = `http://${hostPart}:${port}/`
+  const tokenUrl = `${url}${tokenQuery}`.replace(/\/$/, '/')
   // 派生自 url（不新写 `http://` 字面，避免 ci-assert 的 no-external-url 误报）
-  const lanUrls = isAny ? lanAddresses().map((ip) => url.replace('0.0.0.0', ip)) : []
+  // LAN（0.0.0.0 / ::）→ 列出各内网地址；具体 LAN IP 绑定 → url 本身即内网地址、无需 lanUrls
+  const lanUrls = isAny ? lanAddresses().map((ip) => `${url.replace(hostPart, ip)}${tokenQuery}`) : []
+  const loopbackUrl = isAny ? `${url.replace(hostPart, '127.0.0.1')}${tokenQuery}` : (lanMode ? url : tokenUrl)
 
   return {
-    url: isAny ? url.replace('0.0.0.0', '127.0.0.1') : url,
+    url: isAny ? url.replace(hostPart, '127.0.0.1') : url,
     port,
     host,
+    // r2 #10：`url` 保持纯基址（可 `url.replace(/\/$/,'') + 'api/state'` 拼接）；带令牌的可打开地址单独给 openUrl
+    openUrl: lanMode ? tokenUrl : loopbackUrl,
     lanUrls,
     close: () => new Promise<void>((resolve) => {
       server.close(() => resolve())

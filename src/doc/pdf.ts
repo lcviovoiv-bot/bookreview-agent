@@ -773,9 +773,8 @@ export function parsePdf(buf: Buffer): DocParseResult {
   return result
 }
 
-/** 读 /Title 值（字面量或十六进制）→ 文本。 */
-function decodePdfTitle(rawVal: string): string {
-  const t = rawVal.charAt(0) === '(' ? readLiteralString(rawVal, 0).bytes : readHexString(rawVal, 0).bytes
+/** 把 PDF 字符串字节（cp1252 / UTF-16BE BOM）→ 文本。 */
+function decodeTitleBytes(t: Uint8Array): string {
   let s = cp1252(t)
   if (t.length >= 2 && t[0] === 0xfe && t[1] === 0xff) {
     s = ''
@@ -784,7 +783,6 @@ function decodePdfTitle(rawVal: string): string {
   return s.replace(/\0/g, '').trim()
 }
 
-const TITLE_VAL_RE = /\/Title\s*(\((?:\\.|[^\\)])*\)|<[0-9a-fA-F\s]+>)/
 const TRAILER_INFO_RE = /\/Info\s+(\d+)\s+(\d+)\s+R/
 
 /** 取 trailer 后的第一个 << … >> 字典原文（简单括号配对；不处理字符串里的尖括号，遇到即截断——够用于 key 查找）。 */
@@ -803,10 +801,22 @@ function trailerDictOf(raw: string): string {
 
 /** 从 Info 字典取 /Title：优先 trailer /Info 引用的对象；其次 trailer 字典本身；再退回「含 Info 典型键的对象」。 */
 function extractInfoTitle(raw: string): string | null {
+  // D-117（r2 #4 补）：用平衡括号的字面量读取器取 /Title 值（旧正则遇到嵌套括号标题如 (Report (Draft) Final) 会截断）
   const tryFrom = (chunk: string): string | null => {
-    const m = TITLE_VAL_RE.exec(chunk)
+    const m = /\/Title\s*/.exec(chunk)
     if (!m) return null
-    const s = decodePdfTitle(m[1]!)
+    const at = m.index + m[0].length
+    const ch = chunk.charAt(at)
+    let s = ''
+    if (ch === '(') {
+      s = decodeTitleBytes(readLiteralString(chunk, at).bytes)
+    } else if (ch === '<') {
+      const hm = /^<[0-9a-fA-F\s]+>/.exec(chunk.slice(at))
+      if (!hm) return null
+      s = decodeTitleBytes(readHexString(hm[0], 0).bytes)
+    } else {
+      return null
+    }
     return s.length > 0 ? s : null
   }
   const ref = TRAILER_INFO_RE.exec(raw)

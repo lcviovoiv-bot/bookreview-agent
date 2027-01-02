@@ -876,7 +876,10 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
         const suffix = exhaustive ? `/r${round}` : ''
         const key = (arm === 'B' ? `S4/window/${win.windowId}` : `S4/proof/${win.windowId}`) + suffix
         const hit = cp.resume ? cp.load(key) : ({ hit: false } as const)
-        if (hit.hit) {
+        // D-117（F-14 补，r2 #2）：exhaustive 下旧版遗留的 partial 检查点视为 miss → 重跑并覆盖；
+        // 否则 --resume 命中旧 partial 检查点后既不重跑也不更新，coverage 永久失败（无法自愈）。
+        const stalePartialHit = hit.hit && exhaustive && arm === 'B' && (hit.value as WindowReviewResult).partial === true
+        if (hit.hit && !stalePartialHit) {
           return arm === 'B'
             ? { kind: 'reviewHit', win, key, res: hit.value as WindowReviewResult }
             : { kind: 'proofHit', win, key, res: hit.value as ProofResult }
@@ -1129,6 +1132,10 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
       }
     }
   }
+  // D-117（r2 #1 补）：exhaustive 的 unfinishedWindows 是「按轮」条目（wid:r1 / wid:r2，最多 2×W），
+  // reviewedWindows 必须按窗口去重计——旧式 `windows.length - unfinishedWindows.length` 会得到负数（W=2 全降路 → -2）。
+  const unfinishedWindowIds = new Set(unfinishedWindows.map((u) => u.replace(/:r\d+$/, '')))
+  const reviewedWindowsCount = Math.max(0, windows.length - unfinishedWindowIds.size)
   if (arm === 'B') {
     const channelCtx: ChannelContext = {
       bookCard: cards?.bookCard ?? { title: bm.title },
@@ -1241,7 +1248,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     if (unfinishedChannels.length > 0) warnings.push(`未完成通道: ${unfinishedChannels.join(', ')}`)
   }
   if (unfinishedWindows.length > 0) {
-    warnings.push(`未完成窗口（触顶，未评审）: ${unfinishedWindows.length} / ${windows.length}（${unfinishedWindows.slice(0, 8).join(', ')}${unfinishedWindows.length > 8 ? ' …' : ''}）`)
+    warnings.push(`未完成窗口（降路 / 触顶 / 中止，未计为 4 路覆盖完成）: ${unfinishedWindows.length} / ${windows.length}（${unfinishedWindows.slice(0, 8).join(', ')}${unfinishedWindows.length > 8 ? ' …' : ''}）`)
   }
 
   // ---- v2.2 exhaustive：全量候选文件 + 每轮覆盖/候选账（v2.2 新增）----
@@ -1797,7 +1804,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     unfinishedChannels,
     unfinishedWindows,
     unfinishedMergeChapters,
-    reviewedWindows: windows.length - unfinishedWindows.length,
+    reviewedWindows: reviewedWindowsCount,
     totalWindows: windows.length,
     authAborted,
     hitCap,
@@ -1948,7 +1955,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     refLlmComparisons,
     unfinishedChannels,
     unfinishedWindows,
-    reviewedWindows: windows.length - unfinishedWindows.length,
+    reviewedWindows: reviewedWindowsCount,
     totalWindows: windows.length,
     artifacts,
     warnings,
@@ -1983,7 +1990,7 @@ async function runStages(bmInput: BookMap, o: StagesOpts): Promise<ReviewRunResu
     authAborted,
     parseRefCalls,
     mergeCalls,
-    reviewedWindows: windows.length - unfinishedWindows.length,
+    reviewedWindows: reviewedWindowsCount,
     ...(exSummary ? { exhaustive: exSummary } : {}),
   }
 }

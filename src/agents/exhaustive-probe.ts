@@ -60,7 +60,7 @@ export function deriveExhaustiveUnknowns(input: ProbeInput): ExhaustiveUnknownRe
       scope: w.replace(/:r\d+$/, ''),
       round,
       kind: 'unfinished_window',
-      detail: `窗口 ${w} 未完成（该轮未评审）——未覆盖不等于无问题`,
+      detail: `窗口 ${w} 未完成（降路或未评审，未达 4 路覆盖）——未覆盖不等于无问题`,
     })
   }
   for (const ch of input.unfinishedChannels ?? []) {

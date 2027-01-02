@@ -432,7 +432,8 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       if (next === '.' && isDigit(text[e + 1])) continue
       if (prev === '.' && isDigit(text[s - 2])) continue
       // D-117（F-12）：概数 / 约数（「共 1500 多人」「2500 余人」「3000 来字」）习惯不加千分位，不报
-      if (/^\s*(?:多|余|来|几|左右|上下)/.test(text.slice(e, e + 6))) continue
+      // r2 #6 修正：概数词须后接量词/单位/标点/句末才算概数——避免把「1500 多米诺骨牌」「3000 几何题」「5000 来稿」「3000 余杭区」误豁免
+      if (/^\s*(?:多|余|来|几|左右|上下)(?=$|[\s，。；：、！？]|(?:人|个|名|位|次|年|月|日|天|小时|元|册|项|条|本|部|篇|种|类|件|台|套|组|张|页|字|吨|公斤|公里|%|％|岁|周|期|届|章|节|卷|份|家|只|块|颗|辆|间|层|句|段|倍|度|级|左右|上下|余|多))/.test(text.slice(e, e + 8))) continue
       // 年份豁免（B1）：4 位 1000–2100（含历史年份），且处于年份语境（后接 年/届/级、括号夹注、年份区间、于/自/在… 前导）
       const yearLike = digits.length === 4 && Number(digits) >= 1000 && Number(digits) <= 2100
       if (yearLike && isYearContext(text, s, e)) continue

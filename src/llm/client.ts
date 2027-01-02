@@ -111,7 +111,9 @@ export function isResponseFormatError(text: string): boolean {
   //     如 "maximum context length ... expected a json object"、"request body is a json_object but invalid" 不应命中。）
   if (/response[_\s-]?format/.test(t)) return true
   if (/no\s+json[\s_-]?mode|without\s+json[\s_-]?mode/.test(t)) return true
-  if (/json[_\s-]?(?:object|mode|schema)/.test(t) && /(?:not\s+supported|does\s+not\s+support|unsupported|unknown|unrecognized|not\s+allowed|not\s+available)/.test(t)) return true
+  // r2 #6：否定词表补全（doesn't support / isn't supported / unavailable / not enabled / disabled），并认 json output mode
+  if (/json[\s_-]+(?:output[\s_-]+)?(?:object|mode|schema)/.test(t)
+    && /(?:not\s+supported|does\s+not\s+support|doesn'?t\s+support|isn'?t\s+supported|unsupported|unknown|unrecognized|not\s+allowed|not\s+available|unavailable|not\s+enabled|disabled)/.test(t)) return true
   // 2) 「未知/非法参数」类：字段名必须紧跟 response_format / json_object 一类
   //    （`Invalid parameter: temperature ...`、`Unrecognized request argument supplied: reasoning_effort` 等不命中）
   if (/(?:unknown|unrecognized|unexpected|extra|invalid|unsupported|not\s+supported)\s+(?:request\s+)?(?:parameter|argument|field|key|option|property)\s*[:=]?\s*["'`]?(?:response[_\s-]?format|json[_\s-]?(?:object|mode|schema)|responseformat)/.test(t)) return true

@@ -16,7 +16,8 @@ export function stripUrlCredentials(raw: string): string {
     u.password = ''
     return u.toString()
   } catch {
-    return raw
+    // r2 #2：非法 URL（new URL 抛错）也至少按文本规则剥掉 userinfo（doctor 对非法 baseUrl 仍会落盘它）
+    return redactUrlCredentialsInText(raw)
   }
 }
 
@@ -26,5 +27,6 @@ export function stripUrlCredentials(raw: string): string {
  */
 export function redactUrlCredentialsInText(text: string): string {
   if (typeof text !== 'string' || text.length === 0) return text
-  return text.replace(/(https?:\/\/)([^/\s:@]+)(?::[^/\s@]*)?@/gi, '$1')
+  // r2 #8：userinfo 字符类排除 ? 与 #，避免把 `http://host:8000?email=editor@example.com` 的 query 当 userinfo 剥掉
+  return text.replace(/(https?:\/\/)([^/\s:@?#]+)(?::[^/\s@?#]*)?@/gi, '$1')
 }

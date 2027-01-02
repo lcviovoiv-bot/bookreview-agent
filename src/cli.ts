@@ -259,7 +259,7 @@ async function cmdServe(a: Args): Promise<number> {
     createViewerServer: (o: {
       outDir: string; host?: string; port?: number; allowEmpty?: boolean
       baseUrl?: string; model?: string; apiKey?: string; packsDir?: string; ui?: 'prototype' | 'classic'
-    }) => Promise<{ url: string; port: number; host?: string; lanUrls?: string[]; close(): Promise<void> }>
+    }) => Promise<{ url: string; openUrl?: string; port: number; host?: string; lanUrls?: string[]; close(): Promise<void> }>
   }>(pathToFileURL(resolve(REPO_ROOT, 'src/viewer/index.ts')).href)
   const port = num(a.flags.port)
   const o = commonOpts(a)
@@ -278,7 +278,7 @@ async function cmdServe(a: Args): Promise<number> {
     packsDir: o.packsDir,
     ui: str(a.flags.ui) === 'classic' ? 'classic' : 'prototype',
   })
-  process.stdout.write(`serve: ${srv.url}${allowEmpty ? '（新建审阅：浏览器里上传书稿）' : ''}\n`)
+  process.stdout.write(`serve: ${srv.openUrl ?? srv.url}${allowEmpty ? '（新建审阅：浏览器里上传书稿）' : ''}\n`)
   if (Array.isArray((srv as { lanUrls?: string[] }).lanUrls) && (srv as { lanUrls?: string[] }).lanUrls!.length > 0) {
     for (const u of (srv as { lanUrls?: string[] }).lanUrls!) process.stdout.write(`内网: ${u}（手机与电脑同一 Wi-Fi 时直接打开）\n`)
   }

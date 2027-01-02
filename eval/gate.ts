@@ -17,7 +17,7 @@
  *      仓库内真实 prod-baseline 包在 `packs-prod/`（`tools/kb-ingest/` 灌的，gitignored）：
  *      `node eval/gate.ts --prod --packs packs-prod`。
  *      不带 `--packs` 且 `packs/installed` 全是 dev-mock → 仍然 FAIL（开发期默认装 mock 是事实，不放宽）。
- *      prod-profile 步骤按 `spec/waivers.json` 的未到期 `packId` 豁免（W-004 = M-K2）放过并披露；
+ *      prod-profile 步骤按 `spec/waivers.json` 的未到期 `packId` 豁免（现 W-005 = M-K3，D-117）放过并披露；
  *      `assertProdProfile` / `checkPackBaselines` 底线守卫本身一字未改。
  * 输出：每步一行 `PASS|FAIL|SKIP <step> <ms>ms <detail>`，末尾 JSON 汇总。
  */

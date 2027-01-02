@@ -428,10 +428,11 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
       const triExp: Record<string, number> = { error: 0, suspected: 0, hint: 0, risk: 0 }
       const sevExp: Record<string, number> = { BLOCKER: 0, CRITICAL: 0, MAJOR: 0, MINOR: 0, SUGGESTION: 0 }
       const polExp: Record<string, number> = { auto: 0, confirm: 0, advice: 0, risk: 0 }
+      // r2 #7：用 Object.hasOwn 判枚举（`in` 会命中原型链上的 __proto__/constructor，`__proto__` 会被静默漏检）
       for (const c of comments) {
-        if (c.triage in triExp) triExp[c.triage] += 1
-        if (c.severity in sevExp) sevExp[c.severity] += 1
-        if (c.actionPolicy in polExp) polExp[c.actionPolicy] += 1
+        if (Object.hasOwn(triExp, String(c.triage))) triExp[c.triage] += 1
+        if (Object.hasOwn(sevExp, String(c.severity))) sevExp[c.severity] += 1
+        if (Object.hasOwn(polExp, String(c.actionPolicy))) polExp[c.actionPolicy] += 1
       }
       // D-117（F-17）：stats 字段必须是真数字（旧实现 Number('33')===33 → 字符串数字也能过）；
       // 并且条目枚举（triage / severity / actionPolicy）必须是合法枚举值（非法值会让计数对不上却无人发现）。
@@ -447,9 +448,9 @@ function runAuditReview(input: AuditReviewInput): AuditResult {
       if (!isNumVal(st.total)) issues.push(`stats.total 应为数字（实际 ${JSON.stringify(st.total)}）`)
       else if (st.total !== comments.length) issues.push(`stats.total 应为 ${comments.length} 实际 ${String(st.total)}`)
       for (const c of comments) {
-        if (!(c.triage in triExp)) issues.push(`条目 ${String(c.commentId)} triage 非法：${String(c.triage)}`)
-        if (!(c.severity in sevExp)) issues.push(`条目 ${String(c.commentId)} severity 非法：${String(c.severity)}`)
-        if (!(c.actionPolicy in polExp)) issues.push(`条目 ${String(c.commentId)} actionPolicy 非法：${String(c.actionPolicy)}`)
+        if (!Object.hasOwn(triExp, String(c.triage))) issues.push(`条目 ${String(c.commentId)} triage 非法：${String(c.triage)}`)
+        if (!Object.hasOwn(sevExp, String(c.severity))) issues.push(`条目 ${String(c.commentId)} severity 非法：${String(c.severity)}`)
+        if (!Object.hasOwn(polExp, String(c.actionPolicy))) issues.push(`条目 ${String(c.commentId)} actionPolicy 非法：${String(c.actionPolicy)}`)
       }
       cmpMap('byTriage', triExp)
       cmpMap('bySeverity', sevExp)

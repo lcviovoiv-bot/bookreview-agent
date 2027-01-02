@@ -413,6 +413,10 @@ function walkContainer(el: XmlNode, ctx: WalkCtx, out: RawBlock[], st: DocxState
       const sc = childByLocal(c, 'sdtContent')
       if (sc) walkContainer(sc, ctx, out, st)
     } else if (ln === 'sdtContent' || ln === 'customXml') walkContainer(c, ctx, out, st)
+    else if (ln === 'txbxContent') {
+      // D-117（r2 #6 补）：块级容器里直接出现的 w:txbxContent（如 AlternateContent/Choice 的直接子节点）→ 文本框内容照常输出
+      walkContainer(c, { inTextbox: true, revision: ctx.revision }, out, st)
+    }
     else if (ln === 'AlternateContent') {
       // D-117（F-13）：块级 mc:AlternateContent（Word 文本框 / 图形 / 兼容回退的常见包法）——
       // mc:Choice 与 mc:Fallback 是同一内容的两种表示，只取第一个分支（与 scanSubtree 的文本框口径一致），

@@ -263,3 +263,50 @@ test('D-117 F-16：LlmClient 拒绝降协议（https 基址打 http 同主机）
   const c2 = new LlmClient({ baseUrl: 'https://127.0.0.1:9/v1', model: 'm', fetchImpl: (async () => new Response('{}')) as typeof fetch })
   assert.throws(() => c2.guardUrl('http://127.0.0.1:9/v1/chat/completions'), (e: unknown) => (e as { code?: string }).code === 'LLM_URL_REJECTED')
 })
+
+// ---------------------------------------------------------------- r2 复审补充（D-117 第二轮）
+
+test('D-117 r2：PROOF 局部改法（right 只替换 wrong）不得被「整句改写」启发式误判（句尾/句首/共享后缀）', () => {
+  const cases: Array<[string, string, string, string]> = [
+    ['该书出版于2020年，深受读者欢迎。', '该书出版于2020年，深受读者欢迎。', '深受读者欢迎。', '广受读者欢迎。'],
+    ['许多人认为，他之所以能取得成功的原因在于勤奋。', '他之所以能取得成功的原因在于勤奋。', '他之所以能取得成功的原因', '他之所以能取得成功'],
+    ['这一现象值得学术界进一步研究。', '这一现象值得学术界进一步研究。', '值得学术界进一步研究', '值得学界进一步研究'],
+  ]
+  for (const [text, quote, wrong, right] of cases) {
+    const bm = singleBlockBm(text)
+    const out = arbitrate({ bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-18', candidates: [LONGTAIL(text, quote, right, wrong)] })
+    const c = out.doc.comments.find((x) => x.suggestedEdit?.kind === 'replace')!
+    assert.ok(c, `应有替换建议：${text}`)
+    const loc = c.location.book
+    assert.equal(text.slice(loc.charStart, loc.charEnd), wrong, '锚点应收缩到 wrong（note）')
+    const at0 = text.indexOf(wrong)
+    const expected = text.slice(0, at0) + right + text.slice(at0 + wrong.length)
+    const after = text.slice(0, loc.charStart) + c.suggestedEdit!.text + text.slice(loc.charEnd)
+    assert.equal(after, expected, `替换后应保留上下文：${text}`)
+  }
+})
+
+test('D-117 r2：agreed 按独立路数去重（同路多条候选不抬高），且无 path 候选不算窗口级路', () => {
+  const T = '作者在此把该结论表述为普遍规律，并在后文引用。'
+  const bm = singleBlockBm(T)
+  const q = '该结论表述为普遍规律'
+  const mk = (path: string | undefined, sev: string) => ({
+    blockId: 'ch01.b001', ...at(T, q), ...(path !== undefined ? { path } : {}), quote: q, summary: '过度概括', category: 'logic',
+    suggestedTriage: 'error', suggestedSeverity: sev, confidence: 'multi_pass', evidence: [{ claim: 'x', support: 'y' }],
+  }) as unknown as ModelCandidate
+  // 同一路 verifier#1 吐 2 条 CRITICAL + verifier#2 1 条 CRITICAL + proof 1 条 CRITICAL → passes=3、agreed 最多 3
+  const out = arbitrate({
+    bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-18',
+    candidates: [mk('window:ch01-w01:r1:verifier#1', 'CRITICAL'), mk('window:ch01-w01:r1:verifier#1', 'CRITICAL'), mk('window:ch01-w01:r1:verifier#2', 'CRITICAL'), mk('window:ch01-w01:r1:proof', 'CRITICAL')],
+  })
+  const c = out.doc.comments[0]!
+  assert.equal(c.source?.passes, 3)
+  assert.ok((c.source?.agreed ?? 99) <= 3, `agreed 不得按候选条数计（得到 ${String(c.source?.agreed)}）`)
+  // 1 路窗口 + 2 路通道 + 1 条无 path 候选 → 窗口级路数仍只有 1 → 降 suspected
+  const out2 = arbitrate({
+    bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-18',
+    candidates: [mk('window:ch01-w01:r1:verifier#1', 'CRITICAL'), mk('channel:C3', 'CRITICAL'), mk('channel:C8', 'CRITICAL'), mk(undefined, 'CRITICAL')],
+  })
+  assert.equal(out2.doc.comments[0]!.triage, 'suspected', '无 path 候选不算窗口级路 → 仍 <2 路窗口级')
+  assert.equal(out2.doc.comments[0]!.source?.windowPasses, 1)
+})

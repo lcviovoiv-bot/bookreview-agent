@@ -54,7 +54,9 @@ function isEnglishQuote(text: string, open: number, close: number, content: stri
   if (hasCjk(content)) return false
   // D-117（F-12）：引号内是纯英文单词（字母/空格，如 "hello" / "in situ"）→ 英文引文；即使出现在中文句子里
   // （他说 "hello" 这个词）也不改成弯引号。含数字/斜杠的编号式引文（"GB/T 7714" / "1.44MB"）仍按中文语境改弯引号。
-  if (/^[A-Za-z][A-Za-z ]*$/.test(content)) return true
+  // 纯英文单词/短句（字母（含重音）、撇号、连字符、常见标点；不含数字/斜杠等编号式）→ 英文引语。
+  // r2 #7 修正：旧口径只认「字母+空格」→ "don't" / "e-mail" / "Hello, world" / "café" 仍被改弯引号。
+  if (!/[0-9]/.test(content) && /^[A-Za-z\u00c0-\u024f][\p{L}\p{M}'\u2019\-,.!?;: ]*$/u.test(content)) return true
   const prev = prevNonSpace(text, open)
   const next = nextNonSpace(text, close)
   if (isCjk(prev) || isCjk(next)) return false
@@ -223,23 +225,20 @@ function scanBracketHalf2Full(text: string, params?: RuleParams): RuleHit[] {
   }
   if (pairs.length === 0) return []
 
-  const parentOf = (idx: number): number => {
-    const p = pairs[idx]!
-    let best = -1
-    let bestLen = Infinity
-    for (let k = 0; k < pairs.length; k++) {
-      if (k === idx) continue
-      const q = pairs[k]!
-      if (q.o < p.o && p.c < q.c) {
-        const len = q.c - q.o
-        if (len < bestLen) {
-          bestLen = len
-          best = k
-        }
-      }
+  // D-117（r2 #4）：parentOf 原为每个配对 O(P) 扫全部配对（O(P²)，3 万层括号 4.5s）→ 改一次栈扫描 O(P log P)。
+  // pairs 由括号栈配对生成（properly nested）；按 `o` 升序、`c` 降序处理：栈顶即最近的外层包含对。
+  const parentIdx = new Array<number>(pairs.length).fill(-1)
+  {
+    const ord = pairs.map((_, i) => i).sort((a, b) => pairs[a]!.o - pairs[b]!.o || pairs[b]!.c - pairs[a]!.c)
+    const st: number[] = []
+    for (const idx of ord) {
+      const p = pairs[idx]!
+      while (st.length > 0 && pairs[st[st.length - 1]!]!.c <= p.o) st.pop()
+      parentIdx[idx] = st.length > 0 ? st[st.length - 1]! : -1
+      st.push(idx)
     }
-    return best
   }
+  const parentOf = (idx: number): number => parentIdx[idx] ?? -1
 
   // 2) 外层优先判定（父级为中文语境时内层一并转 → 一遍收敛）
   const order = pairs.map((_, i) => i).sort((a, b) => pairs[a]!.o - pairs[b]!.o || pairs[b]!.c - pairs[a]!.c)
@@ -461,42 +460,43 @@ const HALF_TO_FULL: Record<string, string> = {
 const HALF_PUNCT_CHARS = ',.;:!?'
 
 /**
- * 中文语境判定：从 i 往左 / 往右跳过空白与相邻的半角标点，遇到汉字 / 中文标点即算中文语境。
- * 这样 `中文!;`、`那么,:`、`他问:为什么?!` 一次全部改完（幂等）。
+ * 中文语境判定（D-117 / r2 #4 修正为 O(n)）：对每个位置 i，从 i 往左 / 往右跳过空白与相邻的半角标点，
+ * 遇到汉字 / 中文标点即算中文语境。旧实现对每个半角标点各自左右扫（长半角标点串上 O(n²)：`'!?'.repeat(20000)` 26 秒）；
+ * 现一次线性预处理（left[i] 用 left[j] 的已算结果跳过相邻半角标点，right[i] 同理）。
  */
-function hasChineseNearby(text: string, i: number): boolean {
+function chineseNearbyFlags(text: string): boolean[] {
+  const n = text.length
   const isSpace = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\u00a0'
-  let j = i - 1
-  for (;;) {
+  const left = new Array<boolean>(n + 1).fill(false)
+  for (let i = 0; i < n; i++) {
+    let j = i - 1
     while (j >= 0 && isSpace(text[j]!)) j--
-    if (j < 0) break
+    if (j < 0) { left[i] = false; continue }
     const ch = text[j]!
-    if (isCjk(ch) || isCjkPunct(ch)) return true
-    if (HALF_PUNCT_CHARS.includes(ch)) {
-      j--
-      continue
-    }
-    break
+    if (isCjk(ch) || isCjkPunct(ch)) left[i] = true
+    else if (HALF_PUNCT_CHARS.includes(ch)) left[i] = left[j]!
+    else left[i] = false
   }
-  let k = i + 1
-  for (;;) {
-    while (k < text.length && isSpace(text[k]!)) k++
-    if (k >= text.length) break
+  const right = new Array<boolean>(n + 1).fill(false)
+  for (let i = n - 1; i >= 0; i--) {
+    let k = i + 1
+    while (k < n && isSpace(text[k]!)) k++
+    if (k >= n) { right[i] = false; continue }
     const ch = text[k]!
-    if (isCjk(ch) || isCjkPunct(ch)) return true
-    if (HALF_PUNCT_CHARS.includes(ch)) {
-      k++
-      continue
-    }
-    break
+    if (isCjk(ch) || isCjkPunct(ch)) right[i] = true
+    else if (HALF_PUNCT_CHARS.includes(ch)) right[i] = right[k]!
+    else right[i] = false
   }
-  return false
+  const flags = new Array<boolean>(n).fill(false)
+  for (let i = 0; i < n; i++) flags[i] = left[i]! || right[i]!
+  return flags
 }
 
 function scanPunctWidth(text: string, params?: RuleParams): RuleHit[] {
   if (isReferenceBlock(params)) return []
   const spans = protectedSpans(text)
   const refSpans = looseRefLineSpans(text)
+  const nearCjk = chineseNearbyFlags(text)
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
 
@@ -532,10 +532,22 @@ function scanPunctWidth(text: string, params?: RuleParams): RuleHit[] {
     if (ch === '.' && (isAsciiLetter(l) || isAsciiLetter(r))) continue
     if (ch === ':' && isAsciiLetter(l) && isAsciiLetter(r)) continue
     // D-117（F-12）：中英双语混排的标点（右侧紧跟/隔空格接 ASCII 字母，如 中文:English / 中文, English / 中文! English）
-    // 保持半角，不判为中文句内标点（避免把双语写法的排版约定误改）
-    if (r !== undefined && isAsciiLetter(r)) continue
-    // 中文语境（可跨过相邻半角标点）
-    if (!hasChineseNearby(text, i)) continue
+    // 保持半角，不判为中文句内标点（避免把双语写法的排版约定误改）。
+    // r2 #8 修正：右邻是一串半角标点（,! / !? / ;?）时，看整条链之后的第一个非标点字符——是 ASCII 字母则
+    // 整条链都保留半角（旧实现只跳过第一个 → 链上其余仍被转全角 → 混合标点 `中文，!English`）。
+    {
+      let j = i + 1
+      let guard = 0
+      while (guard++ < 256) {
+        while (j < text.length && isWhitespace(text[j]!)) j++
+        if (j >= text.length) break
+        if (HALF_TO_FULL[text[j]!] !== undefined) { j++; continue }
+        break
+      }
+      if (j < text.length && isAsciiLetter(text[j]!)) continue
+    }
+    // 中文语境（可跨过相邻半角标点；O(1) 预计算表）
+    if (!nearCjk[i]) continue
     hits.push(mkHit('R-PUNCT-WIDTH', text, i, i + 1, full, `中文句内标点「${ch}」应使用全角「${full}」`, CAT, d))
   }
   return finalizeHits(text, applyExcludes(text, hits, params))

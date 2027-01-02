@@ -210,6 +210,8 @@ export function checkNumbering(bm: BookMap): MechFinding[] {
   }
   for (const [unit, list] of streams) {
     const isChapterStream = unit === '章' || unit === '回' || unit === 'Chapter'
+    // r2 #10：提示措辞按编号单位区分（卷/篇/部/回 不再一律说「章」）
+    const un = unit === 'Chapter' ? '章' : unit
     let prevChapter: number | null = null
     for (const c of list) {
       const old = c.block.text.slice(c.charStart, c.charEnd)
@@ -219,20 +221,20 @@ export function checkNumbering(bm: BookMap): MechFinding[] {
           out.push(
             mkFinding({
               checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
-              message: `章编号未从 1 起：首个编号章为「${c.token}」（第 ${c.num} 章）`,
+              message: `${un}编号未从 1 起：首个编号${un}为「${c.token}」（第 ${c.num} ${un}）`,
               category: CAT, severity: 'MAJOR', triage: 'error',
-              detail: { kind: 'chapter', expected: 1, actual: c.num },
+              detail: { kind: 'chapter', unit, expected: 1, actual: c.num },
             }),
           )
         }
       } else if (c.num !== prevChapter + 1) {
-        const what = c.num === prevChapter ? `与上一章编号重复（仍为第 ${c.num} 章）` : c.num < prevChapter ? `编号回退（上一章为第 ${prevChapter} 章）` : `跳号：上一章为第 ${prevChapter} 章，缺少第 ${prevChapter + 1} 章`
+        const what = c.num === prevChapter ? `与上一${un}编号重复（仍为第 ${c.num} ${un}）` : c.num < prevChapter ? `编号回退（上一${un}为第 ${prevChapter} ${un}）` : `跳号：上一${un}为第 ${prevChapter} ${un}，缺少第 ${prevChapter + 1} ${un}`
         out.push(
           mkFinding({
             checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
-            message: `章编号不连续：${what}`,
+            message: `${un}编号不连续：${what}`,
             category: CAT, severity: 'MAJOR', triage: 'error',
-            detail: { kind: 'chapter', expected: prevChapter + 1, actual: c.num },
+            detail: { kind: 'chapter', unit, expected: prevChapter + 1, actual: c.num },
           }),
         )
       }

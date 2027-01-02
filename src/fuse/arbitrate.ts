@@ -230,23 +230,23 @@ function isWhitespaceOnlyLongtailUnit(u: Unit, blockText: string): boolean {
 
 
 /**
- * D-117（F-02 修复）：`suggestedEdit.text` 是「整句改写」而不是「note 子串的替换文」时返回 true。
+ * D-117（F-02）／r2-BLOCKER 修正：`suggestedEdit.text` 是「整句改写」而不是「note 子串的替换文」时返回 true。
  *
- * 判定（纯确定性）：文本与原切片共享的公共前后缀覆盖原切片的大部分（≥4 字且 ≥60%），
- * 即 text 基本是把整句换个说法写出来（如 绪论部分→导论部分 并保留其余上下文），
- * 此时锚点应保留整句 span（text 替换整句）；不能把锚点收窄到 note 子串再把整句 text 贴进去。
+ * 判据（纯确定性、相对 note 的上下文）：设 slice = prefix + note + suffix（note 为 slice 内唯一子串）。
+ * 若 text 仍带着 note 之外的**实质上下文**（≥2 字的 prefix 且 text 以之开头，或 ≥2 字的 suffix 且 text 以之结尾），
+ * 则 text 是把整句换个说法写出来 → 锚点应保留整句（text 替换整句）。
+ * 否则（如 PROOF 的 right 只改 wrong 这个词：`深受读者欢迎。`→`广受读者欢迎。`）→ 按 note 收缩锚点，text 只替换 note。
+ *
+ * 注：旧实现用「slice 与 text 的全局公共前后缀 ≥3」判定 —— 对「句尾 wrong、right 与整句共享后缀」的真实 PROOF 形态
+ * 会误判为整句改写（锚点不收窄 → 确认后整句被 right 顶替、上下文丢了），r2 复审已实测；现改按 note 相对上下文判。
  */
-function isWideSliceRewrite(slice: string, text: string): boolean {
-  if (typeof slice !== 'string' || typeof text !== 'string') return false
-  if (slice.length < 4 || text.length === 0 || slice === text) return false
-  let pfx = 0
-  const lim = Math.min(slice.length, text.length)
-  while (pfx < lim && slice[pfx] === text[pfx]) pfx++
-  let sfx = 0
-  const limSfx = Math.min(slice.length - pfx, text.length - pfx)
-  while (sfx < limSfx && slice[slice.length - 1 - sfx] === text[text.length - 1 - sfx]) sfx++
-  // 与原切片共享的上下文（公共前后缀）≥3 字 → text 是整句改写（保留上下文），不是「note 子串的替换文」
-  return pfx + sfx >= 3 && pfx + sfx < slice.length
+function isWholeSliceRewrite(slice: string, note: string, idx: number, text: string): boolean {
+  if (typeof text !== 'string' || text.length === 0 || text === slice) return false
+  const prefix = slice.slice(0, idx)
+  const suffix = slice.slice(idx + note.length)
+  if (prefix.length >= 2 && text.startsWith(prefix)) return true
+  if (suffix.length >= 2 && text.endsWith(suffix)) return true
+  return false
 }
 
 function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCandidate): AnchorSpan {
@@ -256,13 +256,12 @@ function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCan
   const note = typeof se.note === 'string' ? se.note : ''
   if (note) {
     if (slice === note) return span
-    // D-117：text 是整句改写时，锚点保持整句（收窄到 note 会把整句替换文贴到 note 子串上）
-    if (isWideSliceRewrite(slice, typeof se.text === 'string' ? se.text : '')) return span
     const idx = slice.indexOf(note)
-    if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
-      return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
-    }
-    return span
+    if (idx < 0 || slice.indexOf(note, idx + 1) >= 0) return span
+    // D-117（r2-BLOCKER 修正）：text 是整句改写（带着 note 之外的实质上下文）时锚点保持整句；
+    // 否则（PROOF：right 只替换 wrong=note）收缩到 note 子区间。
+    if (isWholeSliceRewrite(slice, note, idx, typeof se.text === 'string' ? se.text : '')) return span
+    return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
   }
   // D-104：非长尾候选（如 VERIFIER / DEBATE）引用了较长分句（≥6 字）但 replace 实际只改了其中 1..6 字时，
   // 按最长公共前后缀把聚类锚点收缩至真实差异子区间，防止宽引文跨词桥接同句无关规则或串味升 CRITICAL。
@@ -1224,17 +1223,17 @@ function planModelCluster(
       const slice = blk.text.slice(ownAnchor.charStart, ownAnchor.charEnd)
       const note = base.suggestedEdit.note
       if (typeof note === 'string' && note.length > 0 && note !== slice) {
-        // D-117（F-02）：text 是整句改写时锚点保持整句（不能收窄到 note 子串再把整句 text 贴进去）
-        if (!isWideSliceRewrite(slice, base.suggestedEdit.text)) {
-          const idx = slice.indexOf(note)
-          if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
-            ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length }
-          } else {
-            base.suggestedEdit = null
-          }
-        } else if (base.suggestedEdit.note !== slice) {
-          // 整句改写：note 与锚点同源（被替换的原文 = 整个切片）
-          base.suggestedEdit = { ...base.suggestedEdit, note: slice }
+        const idx = slice.indexOf(note)
+        const uniqueNote = idx >= 0 && slice.indexOf(note, idx + 1) < 0
+        // D-117（r2-BLOCKER 修正）：整句改写（text 带着 note 之外实质上下文）时锚点保持整句；
+        // 否则收缩到 note（PROOF 契约：right 只替换 wrong=note）。
+        const wholeRewrite = uniqueNote && isWholeSliceRewrite(slice, note, idx, base.suggestedEdit.text)
+        if (wholeRewrite) {
+          if (base.suggestedEdit.note !== slice) base.suggestedEdit = { ...base.suggestedEdit, note: slice }
+        } else if (uniqueNote) {
+          ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length }
+        } else {
+          base.suggestedEdit = null
         }
       }
     }
@@ -1377,7 +1376,8 @@ function planModelCluster(
    * ruleId + 2 路通道候选」击穿「≥3 路同锚点 + ≥1 路可复现证据」门槛。
    */
   const channelLabels = new Set(models.filter(c => typeof c.path === 'string' && c.path.startsWith('channel:')).map(c => pathLabel(c.path)))
-  const windowLaneCount = labels.filter(l => !isRestatementLabel(l) && !channelLabels.has(l)).length
+  // D-117（r2 #9）：无 path 的候选（pathLabel='unknown'）不算窗口级审读路（否则可绕 ≥2 路窗口门槛）
+  const windowLaneCount = labels.filter(l => !isRestatementLabel(l) && !channelLabels.has(l) && l !== 'unknown').length
   const independent = labels.filter(l => !isRestatementLabel(l))
   const nonRestatementModels = models.filter(c => !isRestatementLabel(pathLabel(c.path)))
   /**
@@ -1430,12 +1430,18 @@ function planModelCluster(
   const adviceText = oneLine(primary.advice) || summary
   const related = models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : []))
   const ch = channelOf(primary)
-  // D-117（F-10）：passes = 独立审读路数（真值）；agreed = 与「最强声称」（primary 的声称严重度）
-  // 一致的路数。两者不再恒等：0 路同意最强声称（各说各话）时 agreed < passes 会如实反映。
-  const agreedForClaim = nonRestatementModels.filter(c => isSeverityValue(c.suggestedSeverity) && c.suggestedSeverity === strongestClaim).length
+  // D-117（F-10 / r2 #3）：passes = 独立审读路数（按 pathLabel 去重）；agreed = 与「最强声称」（primary 的
+  // 声称严重度）一致的**路数**（同样按 pathLabel 去重，绝不按候选条数——同一路多吐几条候选不得把 agreed 抬高）。
+  const claimLabels = new Set<string>()
+  for (const c of nonRestatementModels) {
+    if (isSeverityValue(c.suggestedSeverity) && c.suggestedSeverity === strongestClaim) claimLabels.add(pathLabel(c.path))
+  }
+  const agreedForClaim = claimLabels.size
   const source: SourceInfo = {
     passes: independent.length,
-    agreed: agreedForClaim,
+    agreed: Math.min(agreedForClaim, independent.length),
+    // D-117（r2 #9）：窗口级独立路数（排除通道候选与无 path 的 unknown）——≥3 路升级还需 ≥2 路窗口级，留痕可核
+    windowPasses: windowLaneCount,
     debate: unadjudicated ? 'unadjudicated' : 'upheld',
     ...(ch ? { channel: ch } : {}),
   }
