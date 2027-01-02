@@ -229,6 +229,26 @@ function isWhitespaceOnlyLongtailUnit(u: Unit, blockText: string): boolean {
 }
 
 
+/**
+ * D-117（F-02 修复）：`suggestedEdit.text` 是「整句改写」而不是「note 子串的替换文」时返回 true。
+ *
+ * 判定（纯确定性）：文本与原切片共享的公共前后缀覆盖原切片的大部分（≥4 字且 ≥60%），
+ * 即 text 基本是把整句换个说法写出来（如 绪论部分→导论部分 并保留其余上下文），
+ * 此时锚点应保留整句 span（text 替换整句）；不能把锚点收窄到 note 子串再把整句 text 贴进去。
+ */
+function isWideSliceRewrite(slice: string, text: string): boolean {
+  if (typeof slice !== 'string' || typeof text !== 'string') return false
+  if (slice.length < 4 || text.length === 0 || slice === text) return false
+  let pfx = 0
+  const lim = Math.min(slice.length, text.length)
+  while (pfx < lim && slice[pfx] === text[pfx]) pfx++
+  let sfx = 0
+  const limSfx = Math.min(slice.length - pfx, text.length - pfx)
+  while (sfx < limSfx && slice[slice.length - 1 - sfx] === text[text.length - 1 - sfx]) sfx++
+  // 与原切片共享的上下文（公共前后缀）≥3 字 → text 是整句改写（保留上下文），不是「note 子串的替换文」
+  return pfx + sfx >= 3 && pfx + sfx < slice.length
+}
+
 function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCandidate): AnchorSpan {
   const se = c.suggestedEdit
   if (!se || typeof se !== 'object' || se.kind !== 'replace') return span
@@ -236,6 +256,8 @@ function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCan
   const note = typeof se.note === 'string' ? se.note : ''
   if (note) {
     if (slice === note) return span
+    // D-117：text 是整句改写时，锚点保持整句（收窄到 note 会把整句替换文贴到 note 子串上）
+    if (isWideSliceRewrite(slice, typeof se.text === 'string' ? se.text : '')) return span
     const idx = slice.indexOf(note)
     if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
       return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
@@ -1202,11 +1224,17 @@ function planModelCluster(
       const slice = blk.text.slice(ownAnchor.charStart, ownAnchor.charEnd)
       const note = base.suggestedEdit.note
       if (typeof note === 'string' && note.length > 0 && note !== slice) {
-        const idx = slice.indexOf(note)
-        if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
-          ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length }
-        } else {
-          base.suggestedEdit = null
+        // D-117（F-02）：text 是整句改写时锚点保持整句（不能收窄到 note 子串再把整句 text 贴进去）
+        if (!isWideSliceRewrite(slice, base.suggestedEdit.text)) {
+          const idx = slice.indexOf(note)
+          if (idx >= 0 && slice.indexOf(note, idx + 1) < 0) {
+            ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length }
+          } else {
+            base.suggestedEdit = null
+          }
+        } else if (base.suggestedEdit.note !== slice) {
+          // 整句改写：note 与锚点同源（被替换的原文 = 整个切片）
+          base.suggestedEdit = { ...base.suggestedEdit, note: slice }
         }
       }
     }
@@ -1232,31 +1260,48 @@ function planModelCluster(
         // 只要候选的替换文本落在本簇锚点区间内（或 quote 与之重叠），一并计票（含长尾候选）。
         // 此前：s.quote === exactText 硬等 → 03 篇「传女不传男」的 quote 是 484–490（4 字），
         // ownAnchor 是 474–502 → 投不出来，好词被静默丢弃。
-        const votes = new Map<string, { labels: Set<string>; minSpan: number; bestScore: number; wsOnly: boolean }>()
-        const inCluster = (s: ModelCandidate): boolean => {
+        // D-117（F-01）：「多数派替换词」投票只对「text 就是用来替换该候选自身锚点」的候选计票；
+        // 得票文本确定后把锚点收到**得票候选自己的（已收窄）锚点区间**，不再沿用更宽的 ownAnchor——
+        // 否则宽句替换词贴到窄锚点会重复上下文（`参见参见第 11 节`）。
+        interface VoteSpan { start: number; end: number; count: number }
+        const votes = new Map<string, { labels: Set<string>; minSpan: number; bestScore: number; wsOnly: boolean; spans: Map<string, VoteSpan> }>()
+        const unitOf = (s: ModelCandidate): { start: number; end: number } | null => {
+          const u = (modelUnits ?? []).find(x => x.model === s)
+          if (u) return { start: u.charStart, end: u.charEnd }
+          if (typeof s.charStart === 'number' && typeof s.charEnd === 'number' && Number.isInteger(s.charStart) && Number.isInteger(s.charEnd)) {
+            return { start: s.charStart, end: s.charEnd }
+          }
+          return null
+        }
+        const inCluster = (s: ModelCandidate, sp: { start: number; end: number }): boolean => {
           if (s.debate === 'rejected') return false
-          const cs = typeof s.charStart === 'number' ? s.charStart : null
-          const ce = typeof s.charEnd === 'number' ? s.charEnd : null
-          if (s.blockId !== ownAnchor.blockId || cs === null || ce === null) return false
-          if (ce <= ownAnchor.charStart || cs >= ownAnchor.charEnd) return false // 无重叠
+          if (s.blockId !== ownAnchor.blockId) return false
+          if (sp.end <= ownAnchor.charStart || sp.start >= ownAnchor.charEnd) return false // 无重叠
           return true
         }
-        // 只改空白（「传男不传 女」→「传男不传女」）的替换：去空格 ≠ 改语义。
-        // 同票时优先「有语义差异」的替换词（D-116 实测：03 重跑 传男不传女[6 字,2 票] 与 传女不传男[6 字,2 票] 打平，
-        // 若不区分就会随机挑中「只是删空格」的那条 → 官方考点 传女不传男 落选）。
-        const isWhitespaceOnlyText = (txt: string): boolean => txt.replace(/\s+/g, '') === exactText.replace(/\s+/g, '')
         for (const s of models) {
-          if (!inCluster(s)) continue
+          if (s.debate === 'rejected') continue
+          const sp = unitOf(s)
+          if (!sp || !(sp.end > sp.start) || sp.start < 0 || sp.end > blk.text.length) continue
+          if (!inCluster(s, sp)) continue
           const lbl = pathLabel(s.path)
           if (isRestatementLabel(lbl)) continue
           const se = validSuggestedEdit(s.suggestedEdit)
-          if (!se || se.kind !== 'replace' || !se.text.trim() || se.text === exactText) continue
-          const span = (typeof s.charEnd === 'number' && typeof s.charStart === 'number') ? s.charEnd - s.charStart : exactText.length
-          const cur = votes.get(se.text) ?? { labels: new Set<string>(), minSpan: Number.POSITIVE_INFINITY, bestScore: 0, wsOnly: true }
+          if (!se || se.kind !== 'replace' || !se.text.trim()) continue
+          const spanSlice = blk.text.slice(sp.start, sp.end)
+          if (se.text === spanSlice) continue // 同文替换：无意义
+          // 只改空白（「传男不传 女」→「传男不传女」）的替换：去空格 ≠ 改语义。
+          // 同票时优先「有语义差异」的替换词（D-116 实测：03 重跑 传男不传女 与 传女不传男 打平）。
+          const wsOnly = se.text.replace(/\s+/g, '') === spanSlice.replace(/\s+/g, '')
+          const cur = votes.get(se.text) ?? { labels: new Set<string>(), minSpan: Number.POSITIVE_INFINITY, bestScore: 0, wsOnly: true, spans: new Map<string, VoteSpan>() }
           cur.labels.add(lbl)
-          cur.minSpan = Math.min(cur.minSpan, span)
+          cur.minSpan = Math.min(cur.minSpan, sp.end - sp.start)
           cur.bestScore = Math.max(cur.bestScore, typeof s.score === 'number' ? s.score : 0)
-          if (!isWhitespaceOnlyText(se.text)) cur.wsOnly = false
+          if (!wsOnly) cur.wsOnly = false
+          const sk = `${sp.start}:${sp.end}`
+          const rec = cur.spans.get(sk) ?? { start: sp.start, end: sp.end, count: 0 }
+          rec.count++
+          cur.spans.set(sk, rec)
           votes.set(se.text, cur)
         }
         let bestText = ''
@@ -1283,27 +1328,26 @@ function planModelCluster(
           }
         }
         if (bestCount >= 2 && bestText) {
-          // note 取「被替换的原文」：优先用该文本得票候选中最窄的那条的 note / quote 切片
-          // （03 篇：484–490『传男不传 女』→ 传女不传男；不能用整段 474–502 切片，否则替换会吞掉整句）。
-          const eligible = models.filter(m => (validSuggestedEdit(m.suggestedEdit)?.text ?? '') === bestText)
-          let note = exactText
-          let narrow = Number.POSITIVE_INFINITY
-          for (const m of eligible) {
-            const se = validSuggestedEdit(m.suggestedEdit)
-            if (se && typeof se.note === 'string' && se.note.length > 0 && exactText.includes(se.note)) {
-              note = se.note
-              narrow = Math.min(narrow, se.note.length)
-              continue
-            }
-            const cs = typeof m.charStart === 'number' ? m.charStart : null
-            const ce = typeof m.charEnd === 'number' ? m.charEnd : null
-            if (cs !== null && ce !== null && cs >= ownAnchor.charStart && ce <= ownAnchor.charEnd && ce > cs) {
-              const sl = blk.text.slice(cs, ce)
-              if (sl.length > 0 && sl.length < narrow) { narrow = sl.length; note = sl }
+          // D-117：锚点 = 得票候选自己的锚点区间（同文本多区间时：票多 → 更窄 → 更靠前）。
+          const win = votes.get(bestText)!
+          let target: VoteSpan | null = null
+          for (const sp of win.spans.values()) {
+            const len = sp.end - sp.start
+            const tlen = target ? target.end - target.start : 0
+            const better = !target
+              || sp.count > target.count
+              || (sp.count === target.count && len < tlen)
+              || (sp.count === target.count && len === tlen && sp.start < target.start)
+            if (better) target = sp
+          }
+          if (target) {
+            const targetSlice = blk.text.slice(target.start, target.end)
+            if (bestText !== targetSlice) {
+              ownAnchor = { blockId: ownAnchor.blockId, charStart: target.start, charEnd: target.end }
+              // suggestedEdit.text 替换的就是 ownAnchor 区间；note = 该区间原文（与 location.book 的 span 同源）
+              base.suggestedEdit = { kind: 'replace', text: bestText, note: targetSlice }
             }
           }
-          // base.anchor 仍为 ownAnchor（不改）；suggestedEdit.note 是「将被替换的原文片段」
-          base.suggestedEdit = { kind: 'replace', text: bestText, note }
         }
       }
     }
@@ -1326,8 +1370,16 @@ function planModelCluster(
   if (models.some(c => c.debate === 'rejected')) return null
 
   const labels = uniq(models.map(c => pathLabel(c.path)))
-  /** 独立审读路数：排除 S5 再陈述（见 isRestatementLabel） */
+  /**
+   * 独立审读路数：排除 S5 再陈述（见 isRestatementLabel）。
+   * D-117（F-11）：通道候选（`channel:C1..C9`）是全书级单次调用，可计一路，但 BLOCKER/CRITICAL 升级
+   * 还须 **≥2 路窗口级审读**（verifier#N / debate / completeness / proof）——防「1 路 verifier 带
+   * ruleId + 2 路通道候选」击穿「≥3 路同锚点 + ≥1 路可复现证据」门槛。
+   */
+  const channelLabels = new Set(models.filter(c => typeof c.path === 'string' && c.path.startsWith('channel:')).map(c => pathLabel(c.path)))
+  const windowLaneCount = labels.filter(l => !isRestatementLabel(l) && !channelLabels.has(l)).length
   const independent = labels.filter(l => !isRestatementLabel(l))
+  const nonRestatementModels = models.filter(c => !isRestatementLabel(pathLabel(c.path)))
   /**
    * **独立路候选**（排除 path 末段为 `merge` 的再陈述）。
    *
@@ -1378,9 +1430,12 @@ function planModelCluster(
   const adviceText = oneLine(primary.advice) || summary
   const related = models.flatMap(c => (Array.isArray(c.relatedCommentIds) ? c.relatedCommentIds : []))
   const ch = channelOf(primary)
+  // D-117（F-10）：passes = 独立审读路数（真值）；agreed = 与「最强声称」（primary 的声称严重度）
+  // 一致的路数。两者不再恒等：0 路同意最强声称（各说各话）时 agreed < passes 会如实反映。
+  const agreedForClaim = nonRestatementModels.filter(c => isSeverityValue(c.suggestedSeverity) && c.suggestedSeverity === strongestClaim).length
   const source: SourceInfo = {
     passes: independent.length,
-    agreed: independent.length,
+    agreed: agreedForClaim,
     debate: unadjudicated ? 'unadjudicated' : 'upheld',
     ...(ch ? { channel: ch } : {}),
   }
@@ -1427,7 +1482,7 @@ function planModelCluster(
       disagreementOutcome: 'unadjudicated',
     }
   }
-  if (independent.length >= 3 && reproducible) {
+  if (independent.length >= 3 && windowLaneCount >= 2 && reproducible) {
     const plan: ModelPlan = { ...base, triage: 'error', severity: strongestClaim, confidence: 'multi_pass', actionPolicy: 'advice' }
     if (claimedSevere) plan.disagreementOutcome = 'upheld'
     return plan

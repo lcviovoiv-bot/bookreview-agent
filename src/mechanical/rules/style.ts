@@ -248,6 +248,21 @@ function scanSpaceRedundant(text: string, params?: RuleParams): RuleHit[] {
       }
     }
 
+    // D-100：中文全角标点后紧跟的半角空格（如「土瓜湾， 一条」「暗藏乾坤： 四面」「加工。 （本题）」）
+    // D-117（F-12 非幂等修复）：多空格合并的新文按同一判据取「''」而不是「' '」——
+    // 否则「，  中文」第 1 轮 →「， 中文」，第 2 轮又被单空格规则报一次（扫→改→再扫 ≠ 0 命中）。
+    const FULLWIDTH_PUNCT = '，。；：！？、'
+    const CJK_FOLLOW = '“‘（(《〈「『【〔'
+    /** 该空白 run 的后一个字符是否满足「全角标点后删空格」的右邻条件 */
+    const punctThenCjk = (runStart: number, runEnd: number): boolean => {
+      if (runStart <= 0) return false
+      if (!FULLWIDTH_PUNCT.includes(line[runStart - 1]!)) return false
+      const nextCh = runEnd < tail ? line[runEnd]! : ''
+      if (!isCjk(nextCh) && !CJK_FOLLOW.includes(nextCh)) return false
+      if (nextCh === '〔' && !isCjk(line[runEnd + 1] ?? '')) return false
+      return true
+    }
+
     // 行内连续空白（≥2 个空格，或含制表符）
     for (let i = contentStart; i < tail; i++) {
       const ch = line[i]!
@@ -260,16 +275,12 @@ function scanSpaceRedundant(text: string, params?: RuleParams): RuleHit[] {
         const s = lineStart + i
         const e = lineStart + j
         if (!rangeTouchesSpans(spans, s, e)) {
-          hits.push(mkHit('R-SPACE-REDUNDANT', text, s, e, ' ', '句中连续多空格应合并为一个', CAT_STYLE, d))
+          const after = punctThenCjk(i, j)
+          hits.push(mkHit('R-SPACE-REDUNDANT', text, s, e, after ? '' : ' ', after ? '中文全角标点后不应留半角空格' : '句中连续多空格应合并为一个', CAT_STYLE, d))
         }
       }
       i = j - 1
     }
-
-    // D-100：中文全角标点后紧跟的单个半角空格（如「土瓜湾， 一条」「暗藏乾坤： 四面」「加工。 （本题）」）
-    // 仅补 runLen === 1 且右侧紧跟汉字或中文全角开标点；≥2 个连续空格已由上方循环处理。
-    const FULLWIDTH_PUNCT = '，。；：！？、'
-    const CJK_FOLLOW = '“‘（(《〈「『【〔'
     for (let i = contentStart + 1; i < tail - 1; i++) {
       if (line[i] !== ' ') continue
       if (line[i - 1] === ' ' || line[i + 1] === ' ' || line[i - 1] === '\t' || line[i + 1] === '\t') continue
@@ -420,6 +431,8 @@ function scanNumThousand(text: string, params?: RuleParams): RuleHit[] {
       if (next !== undefined && (isAsciiLetter(next) || isDigit(next) || next === ',' || next === '-' || next === '/' || next === ':' || next === '_' || next === '%' || next === '‰')) continue
       if (next === '.' && isDigit(text[e + 1])) continue
       if (prev === '.' && isDigit(text[s - 2])) continue
+      // D-117（F-12）：概数 / 约数（「共 1500 多人」「2500 余人」「3000 来字」）习惯不加千分位，不报
+      if (/^\s*(?:多|余|来|几|左右|上下)/.test(text.slice(e, e + 6))) continue
       // 年份豁免（B1）：4 位 1000–2100（含历史年份），且处于年份语境（后接 年/届/级、括号夹注、年份区间、于/自/在… 前导）
       const yearLike = digits.length === 4 && Number(digits) >= 1000 && Number(digits) <= 2100
       if (yearLike && isYearContext(text, s, e)) continue
@@ -722,6 +735,15 @@ export const R_SEQ_STYLE: TextRule = {
 const DATE_BAD_BEFORE = /(?:版本|编号|文号|第|第\s*|页|卷|期|条|版|No\.?|v|V)\s*$/
 const DATE_BAD_AFTER = /^\s*(?:版|版本|号|页|年|月|日)/
 
+/** D-117（F-12）：日期必须真实存在（2000.02.30 / 2026.04.31 不报「确定错误」，静默）。 */
+function isValidCalendarDate(y: number, mo: number, dd: number): boolean {
+  if (!Number.isInteger(y) || !Number.isInteger(mo) || !Number.isInteger(dd)) return false
+  if (mo < 1 || mo > 12 || dd < 1) return false
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return dd <= days[mo - 1]!
+}
+
 function scanDateFormat(text: string, params?: RuleParams): RuleHit[] {
   const spans = protectedSpans(text)
   const hits: RuleHit[] = []
@@ -738,6 +760,7 @@ function scanDateFormat(text: string, params?: RuleParams): RuleHit[] {
     const moN = Number(mo)
     const ddN = Number(dd)
     if (moN < 1 || moN > 12 || ddN < 1 || ddN > 31) continue
+    if (!isValidCalendarDate(Number(y), moN, ddN)) continue
     // 前后不能紧贴数字 / 字母 / 点 / 斜杠（版本号 1.2.3、2026.12.18.1 等）
     const prev = text[s - 1]
     const next = text[e]

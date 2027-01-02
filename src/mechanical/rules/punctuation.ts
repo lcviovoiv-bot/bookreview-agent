@@ -52,6 +52,9 @@ function isReferenceBlock(params?: RuleParams): boolean {
 
 function isEnglishQuote(text: string, open: number, close: number, content: string): boolean {
   if (hasCjk(content)) return false
+  // D-117（F-12）：引号内是纯英文单词（字母/空格，如 "hello" / "in situ"）→ 英文引文；即使出现在中文句子里
+  // （他说 "hello" 这个词）也不改成弯引号。含数字/斜杠的编号式引文（"GB/T 7714" / "1.44MB"）仍按中文语境改弯引号。
+  if (/^[A-Za-z][A-Za-z ]*$/.test(content)) return true
   const prev = prevNonSpace(text, open)
   const next = nextNonSpace(text, close)
   if (isCjk(prev) || isCjk(next)) return false
@@ -528,6 +531,9 @@ function scanPunctWidth(text: string, params?: RuleParams): RuleHit[] {
     // 英文缩写 e.g. / i.e. / et al. / U.S.；域名 a.b
     if (ch === '.' && (isAsciiLetter(l) || isAsciiLetter(r))) continue
     if (ch === ':' && isAsciiLetter(l) && isAsciiLetter(r)) continue
+    // D-117（F-12）：中英双语混排的标点（右侧紧跟/隔空格接 ASCII 字母，如 中文:English / 中文, English / 中文! English）
+    // 保持半角，不判为中文句内标点（避免把双语写法的排版约定误改）
+    if (r !== undefined && isAsciiLetter(r)) continue
     // 中文语境（可跨过相邻半角标点）
     if (!hasChineseNearby(text, i)) continue
     hits.push(mkHit('R-PUNCT-WIDTH', text, i, i + 1, full, `中文句内标点「${ch}」应使用全角「${full}」`, CAT, d))

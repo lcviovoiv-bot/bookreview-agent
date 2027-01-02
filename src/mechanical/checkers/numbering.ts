@@ -99,14 +99,26 @@ function captionTailOk(rest: string): boolean {
 
 // ---------------------------------------------------------------- 章 / 节编号
 
+/**
+ * 由一级标题文本解析章号（「第三章 …」/「第 3 章 …」/「Chapter 3」）；无编号返回 null。
+ * D-117（F-12）：同时返回编号**单位**（章/回/卷/篇/部/Chapter）——连续性检查按单位分流域，
+ * 不能把「第一卷 / 第一章 / 第二卷 / 第二章」当成同一串章号（否则报「章编号重复」）。
+ */
+export function parseChapterNumberInfo(text: string): { num: number; unit: string } | null {
+  const t = text.trim()
+  let m = /^第\s*([零〇一二三四五六七八九十百两0-9０-９]+)\s*([章回卷篇部])/.exec(t)
+  if (m) {
+    const n = parseCnOrArabicNumber(m[1]!)
+    return n === null ? null : { num: n, unit: m[2]! }
+  }
+  m = /^chapter\s+(\d+)\b/i.exec(t)
+  if (m) return { num: Number.parseInt(m[1]!, 10), unit: 'Chapter' }
+  return null
+}
+
 /** 由一级标题文本解析章号（「第三章 …」/「第 3 章 …」/「Chapter 3」）；无编号返回 null。 */
 export function parseChapterNumber(text: string): number | null {
-  const t = text.trim()
-  let m = /^第\s*([零〇一二三四五六七八九十百两0-9０-９]+)\s*[章回卷篇部]/.exec(t)
-  if (m) return parseCnOrArabicNumber(m[1]!)
-  m = /^chapter\s+(\d+)\b/i.exec(t)
-  if (m) return Number.parseInt(m[1]!, 10)
-  return null
+  return parseChapterNumberInfo(text)?.num ?? null
 }
 
 interface SectionRef {
@@ -181,41 +193,51 @@ export function checkNumbering(bm: BookMap): MechFinding[] {
   const out: MechFinding[] = []
   const blocks = scannableBlocks(bm)
 
-  // ---- 章编号 ----
-  const chapterNums: { num: number; block: BookBlock; token: string; charStart: number; charEnd: number }[] = []
+  // ---- 章编号（D-117 F-12：按编号单位分流域检查）----
+  const chapterNums: { num: number; unit: string; block: BookBlock; token: string; charStart: number; charEnd: number }[] = []
   for (const b of blocks) {
     if (b.type !== 'heading' || b.headingLevel !== 1) continue
-    const n = parseChapterNumber(b.text)
-    if (n === null) continue
+    const info = parseChapterNumberInfo(b.text)
+    if (!info) continue
     const lead = b.text.length - b.text.trimStart().length
-    chapterNums.push({ num: n, block: b, token: b.text.trim(), charStart: lead, charEnd: lead + b.text.trim().length })
+    chapterNums.push({ num: info.num, unit: info.unit, block: b, token: b.text.trim(), charStart: lead, charEnd: lead + b.text.trim().length })
   }
-  let prevChapter: number | null = null
+  const streams = new Map<string, typeof chapterNums>()
   for (const c of chapterNums) {
-    const old = c.block.text.slice(c.charStart, c.charEnd)
-    if (prevChapter === null) {
-      if (c.num !== 1) {
+    const arr = streams.get(c.unit)
+    if (arr) arr.push(c)
+    else streams.set(c.unit, [c])
+  }
+  for (const [unit, list] of streams) {
+    const isChapterStream = unit === '章' || unit === '回' || unit === 'Chapter'
+    let prevChapter: number | null = null
+    for (const c of list) {
+      const old = c.block.text.slice(c.charStart, c.charEnd)
+      if (prevChapter === null) {
+        // 仅「章/回/Chapter」流域首号必须为 1；卷/篇/部（常与章并存）不要求
+        if (isChapterStream && c.num !== 1) {
+          out.push(
+            mkFinding({
+              checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
+              message: `章编号未从 1 起：首个编号章为「${c.token}」（第 ${c.num} 章）`,
+              category: CAT, severity: 'MAJOR', triage: 'error',
+              detail: { kind: 'chapter', expected: 1, actual: c.num },
+            }),
+          )
+        }
+      } else if (c.num !== prevChapter + 1) {
+        const what = c.num === prevChapter ? `与上一章编号重复（仍为第 ${c.num} 章）` : c.num < prevChapter ? `编号回退（上一章为第 ${prevChapter} 章）` : `跳号：上一章为第 ${prevChapter} 章，缺少第 ${prevChapter + 1} 章`
         out.push(
           mkFinding({
             checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
-            message: `章编号未从 1 起：首个编号章为「${c.token}」（第 ${c.num} 章）`,
+            message: `章编号不连续：${what}`,
             category: CAT, severity: 'MAJOR', triage: 'error',
-            detail: { kind: 'chapter', expected: 1, actual: c.num },
+            detail: { kind: 'chapter', expected: prevChapter + 1, actual: c.num },
           }),
         )
       }
-    } else if (c.num !== prevChapter + 1) {
-      const what = c.num === prevChapter ? `与上一章编号重复（仍为第 ${c.num} 章）` : c.num < prevChapter ? `编号回退（上一章为第 ${prevChapter} 章）` : `跳号：上一章为第 ${prevChapter} 章，缺少第 ${prevChapter + 1} 章`
-      out.push(
-        mkFinding({
-          checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
-          message: `章编号不连续：${what}`,
-          category: CAT, severity: 'MAJOR', triage: 'error',
-          detail: { kind: 'chapter', expected: prevChapter + 1, actual: c.num },
-        }),
-      )
+      prevChapter = c.num
     }
-    prevChapter = c.num
   }
 
   // ---- 节编号（按章分组）----

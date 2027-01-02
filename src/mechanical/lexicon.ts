@@ -44,7 +44,9 @@ interface TsvRow {
 
 export function parseTsv(content: string): TsvRow[] {
   const rows: TsvRow[] = []
-  const lines = content.split(/\r?\n/)
+  // D-117（F-12）：Excel / 记事本另存的 UTF-8 TSV 可能带 BOM（U+FEFF）——先剥掉，否则首行首列带 BOM 永不命中
+  const body = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
+  const lines = body.split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!
     if (raw.trim() === '') continue
@@ -220,7 +222,7 @@ function protectedSpans(text: string): Array<{ start: number; end: number }> {
     /https?:\/\/[^\s<>"'，。；：、）】》]+/g,
     /ftp:\/\/[^\s<>"']+/g,
     /www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+[^\s<>"']*/g,
-    /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g,
+    /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g,
     /`[^`\n]*`/g,
   ]
   const raw: Array<{ start: number; end: number }> = []
