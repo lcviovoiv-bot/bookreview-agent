@@ -51,17 +51,6 @@
       "reason": "packs/ 是 gitignored 开发期产物，不入交付制品；构建 2.8s、两次 sha256 一致，底线达标 + 索引完整优先于包体大小。",
       "expiresAt": "B6-prod",
       "blocksWhenExpired": "交付制品清单"
-    },
-    {
-      "id": "W-005",
-      "decision": "D-117",
-      "packId": "M-K3",
-      "packsDir": "packs-prod",
-      "subject": "M-K3 真实数据源「现行有效」只有 17,294 条（< 28,387 首版底线）：上游 gov.cn 部门规章库无时效性字段，P0-9 后诚实标「未标注/待核」",
-      "scope": "packs-prod/installed/M-K3-1.0.0.bpkg · manifest.profile=dev-mock · src/spec/pack-baselines.spec.ts",
-      "reason": "M-K3 数据源（flk 镜像 31,892 部 + 国务院部门规章/文件 12,841 件 + 部委规章 437 件）中上游 sxx=现行有效 的只有 17,294 部；12,841 件 gov.cn 部门文件上游 shixiao 字段为空，P0-9（3ad34e5）起不再冒充「现行有效」→ 现行有效 30,572→17,294、profile 落 dev-mock。要达 28,387 需补数据源（司法解释 / 地方性法规时效性清洗）。在此之前以 W-005 豁免 prod-profile 的 dev-mock 与底线条数阻断并如实披露，待数据源补齐后删除豁免。",
-      "expiresAt": "B6-prod",
-      "blocksWhenExpired": "eval/gate.ts --prod --packs packs-prod 的 prod-profile 步骤（M-K3）"
     }
   ]
 }

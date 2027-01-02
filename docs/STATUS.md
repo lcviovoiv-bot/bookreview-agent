@@ -454,3 +454,14 @@ antigravity 额度耗尽中断后接手，完成自进化闭环修补 + 三路�
 - **第三轮终审（3 路验收）**：r3-pipeline **PASS**（4 项低/观察均已处理：提交包含修复、孤儿清理、STATUS/D-117 数字同步）；r3-viewer-llm 3 项（viewer runtime 回退凭据、非法 URL 回退、通配 openUrl）已修；r3-fuse-mech 见其报告（已写入 `/tmp/review-r3-fuse-mech.md` 并归档）。d117 回归测试扩至 15 条。
 - **最终门禁（本提交实测）**：`node tools/typecheck.ts` 0 错；`node --test tests/*.test.ts` **1350/1350 PASS**；`node eval/ci-assert.ts` **21/21**；`node eval/gate.ts` **10 步全 PASS**；`node eval/gate.ts --exhaustive` **11 步全 PASS**；`node eval/gate.ts --prod --packs packs-prod --skip-e2e --skip-eval --skip-phase1` **PASS**（prod-profile：4 包装过，3 个达首版底线，M-K3 凭 W-005 披露豁免）。
 - **遗留如实**：M-K3 真实数据源现行有效 17,294 < 28,387（凭 W-005 豁免 prod-profile 并如实披露；待补数据源（司法解释/地方性法规时效性）后删豁免）；M-K2 五类 7,277 条已达标（W-004 已删）。发行方动作（Windows/WPS 冒烟、法务审阅、robots 核对）见 `docs/RELEASE-RISKS.md`，不属本轮代码修复范围。
+
+### 2027-01-02：M-K3 官方数据源补齐达标（D-118）—— W-005 豁免删除
+
+- **触发**：用户要求「全网寻找官方数据源，将有效条数达到首版底线」。原状态：M-K3 仅用第三方镜像（17,294 现行有效）+ gov.cn 部门文件（无时效字段，未标注/待核）→ dev-mock，凭 W-005 豁免。
+- **官方三源**（`tools/kb-ingest/fetch-official-k3.ts`，只读、零登录、断点缓存）：
+  - 国家法律法规数据库官方检索 API（`flk.npc.gov.cn/law-search/search/list`，处理 WZWS 307 cookie + 限流 HTML 退避）→ `flk_official.json`：32,269 行去重后 32,205 条，**现行有效 17,388**（已修改 8,847 / 已废止 3,450 / 尚未生效 32 / 其他 2,488）。
+  - 国家规章库（中国政府网 `gjgzk`，dataTypeId=92，athena 网关 + RSA appKey）→ `gjgzk_rules.jsonl`：**10,517 部现行有效**（部门规章＋地方政府规章）。
+  - 国家行政法规库（司法部 `xzfg.moj.gov.cn`，时效性=现行有效）→ `xzfg_rules.json`：**603 部现行有效**。
+- **重建 M-K3**：`build-k3.ts` 合并五源 → `M-K3-1.0.1.bpkg`（sha256 `78312f4e…`，**56,566 条**，**现行有效 28,508 ≥ 28,387**，`profile: prod-baseline`，零合成条目）；安装 1.0.1 并清除旧 1.0.0。
+- **W-005 删除**（`spec/waivers.json`）；prod 门禁：`node eval/gate.ts --prod --packs packs-prod --skip-e2e --skip-eval --skip-phase1` → **PASS**「4 个已装包均为 prod-baseline 且达首版底线」（无豁免放过）；typecheck 0 错、单测 **1350/1350**、ci-assert 21/21。
+- 口径：行政法规库 603 部与 FLK 目录内 609 条行政法规同源不同库，按 D-054 底线条文（17,261+603+10,523）分别计入；严格去重口径下 27,938 < 28,387（差 449，需另补其他官方源）。详见 `docs/DECISIONS.md` D-118。
