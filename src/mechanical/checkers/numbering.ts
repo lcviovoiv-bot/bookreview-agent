@@ -221,7 +221,7 @@ export function checkNumbering(bm: BookMap): MechFinding[] {
           out.push(
             mkFinding({
               checkerId: CHECKER_ID, ruleId: 'C-NUMBERING', blockId: c.block.blockId, charStart: c.charStart, charEnd: c.charEnd, old,
-              message: `${un}编号未从 1 起：首个编号${un}为「${c.token}」（第 ${c.num} ${un}）`,
+              message: `${un}编号未从 1 起：首个${un}编号为「${c.token}」（第 ${c.num} ${un}）`,
               category: CAT, severity: 'MAJOR', triage: 'error',
               detail: { kind: 'chapter', unit, expected: 1, actual: c.num },
             }),

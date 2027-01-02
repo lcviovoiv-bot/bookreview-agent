@@ -310,3 +310,55 @@ test('D-117 r2：agreed 按独立路数去重（同路多条候选不抬高）�
   assert.equal(out2.doc.comments[0]!.triage, 'suspected', '无 path 候选不算窗口级路 → 仍 <2 路窗口级')
   assert.equal(out2.doc.comments[0]!.source?.windowPasses, 1)
 })
+
+// ---------------------------------------------------------------- r3 终审补充（D-117 第三轮）
+
+test('D-117 r3：D-104 收缩候选的整句 replace 投票不得贴到窄锚点（投票用整个 quote 区间）', () => {
+  const T = '审稿结论应为“退修”，既把稿件退还给作者进行修改。'
+  const bm = singleBlockBm(T)
+  const q = '既把稿件退还给作者进行修改'
+  const seg = at(T, q)
+  const se = '即把稿件退还给作者进行修改'
+  const ver = (path: string) => ({
+    blockId: 'ch01.b001', ...seg, path, quote: q, summary: '错别字', category: 'typo',
+    suggestedTriage: 'suspected', suggestedSeverity: 'MINOR', confidence: 'single_pass',
+    suggestedEdit: { kind: 'replace', text: se },
+  }) as unknown as ModelCandidate
+  const out = arbitrate({
+    bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-18',
+    candidates: [LONGTAIL(T, '既把', '即把', '既把'), ver('window:ch01-w01:r1:verifier#1'), ver('window:ch01-w01:r1:verifier#2')],
+  })
+  const c = out.doc.comments.find((x) => x.suggestedEdit?.kind === 'replace')!
+  assert.ok(c)
+  const loc = c.location.book
+  assert.equal(T.slice(loc.charStart, loc.charEnd), q, '得票文本是整句替换 → 锚点必须是整个 quote，而不是被 D-104 收窄的「既把」')
+  assert.equal(c.suggestedEdit!.text, se)
+  const after = T.slice(0, loc.charStart) + c.suggestedEdit!.text + T.slice(loc.charEnd)
+  assert.equal(after, '审稿结论应为“退修”，' + se + '。')
+})
+
+test('D-117 r3：整句改写的几种形态（改写开头/句首 1 字/前后都改写）保持整句锚点、不重复上下文', () => {
+  const cases: Array<[string, string, string, string]> = [
+    ['这一观点值得商榷。', '这一观点值得商榷。', '值得商榷', '该看法有待进一步论证。'],
+    ['他深受读者欢迎。', '他深受读者欢迎。', '深受读者欢迎', '他广受读者欢迎。'],
+    ['这一观点值得商榷，需要讨论。', '这一观点值得商榷，需要讨论。', '值得商榷', '该看法有待进一步论证，值得重视。'],
+  ]
+  for (const [text, quote, wrong, right] of cases) {
+    const bm = singleBlockBm(text)
+    const out = arbitrate({ bm, mechanical: [], kb: [], kbRisk: [], asOf: '2026-12-18', candidates: [LONGTAIL(text, quote, right, wrong)] })
+    const c = out.doc.comments.find((x) => x.suggestedEdit?.kind === 'replace')!
+    assert.ok(c, `应有替换建议：${text}`)
+    const loc = c.location.book
+    assert.equal(text.slice(loc.charStart, loc.charEnd), quote, `整句改写应保持整句锚点：${text}`)
+    assert.equal(c.suggestedEdit!.text, right)
+    const after = text.slice(0, loc.charStart) + c.suggestedEdit!.text + text.slice(loc.charEnd)
+    assert.equal(after, right, `替换后应为改写文：${text}`)
+  }
+})
+
+test('D-117 r3：概数单位白名单（1500 多米 / 1500 多万 / 2500 余米）豁免；多米诺不豁免', () => {
+  for (const t of ['海拔 1500 多米。', '投资 1500 多万。', '产值 3000 多亿。', '距离 2500 余米。', '重 5000 来斤。', '共 1500 多人']) {
+    assert.deepEqual(getRule('R-NUM-THOUSAND')!.scan(t), [], `概数应豁免：${t}`)
+  }
+  assert.equal(getRule('R-NUM-THOUSAND')!.scan('展出了 1500 多米诺骨牌。').length, 1)
+})

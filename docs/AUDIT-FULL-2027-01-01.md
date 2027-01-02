@@ -1,5 +1,7 @@
 # bookreview 全仓审查报告（2027-01-01）
 
+> **处置状态（2027-01-02）**：本报告全部缺陷已由 **D-117** 修复（三轮：修复→独立复审→修复→复审→终审修复），流水账见 [`docs/AUDIT-FIX-ROUNDS.md`](AUDIT-FIX-ROUNDS.md)，终审子报告归档于 `docs/audit-fix-2027-01-02/`。终态门禁：typecheck 0 错、单测 1350/1350、ci-assert 21/21、`gate.ts` 10 步 + `--exhaustive` 11 步全 PASS、`gate.ts --prod --packs packs-prod` PASS（M-K3 凭 W-005 豁免披露）。
+
 > 审查基线：`6a534ee`（main，工作树干净）· 范围：整个 bookreview 仓库（`src/` 166 个 TS 文件 / 4.4 万行、`tests/` 80 个测试文件、`eval/`、`tools/`、`lexicon/`、`fixtures/`、`docs/`，以及本机 `packs-prod/` 安装态）
 > 方法：8 路只读独立审查（fuse / run-review / mechanical / doc / edit / report / viewer / llm）+ lead 亲自跑全部门禁与关键复核
 > 结果：**FAIL** —— 默认门禁 10 步全绿、`--exhaustive` 11 步全绿；但**存在 2 个 BLOCKER 级仲裁缺陷、1 个 CRITICAL 级 ReDoS、1 个 MAJOR 级门禁/数据回归（`--prod` 门禁 FAIL）**，以及多组 MAJOR/MINOR 级缺陷（详见 §3）。

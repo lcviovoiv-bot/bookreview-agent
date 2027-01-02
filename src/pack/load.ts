@@ -9,7 +9,7 @@
  *      通过后把 .bpkg 复制进 dir/<packId>-<version>.bpkg 并更新 dir/index.json。
  *  - listInstalled(dir): InstalledRecord[]（按 packId 排序）。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { zipRead } from '../util/zip.ts'
 import { BrError } from '../util/errors.ts'
@@ -153,12 +153,17 @@ export function installPack(file: string, dir: string, trust: TrustFile, opts: I
   const fileName = `${packId}-${manifest.version}.bpkg`
   const dest = join(dir, fileName)
   if (resolve(file) !== resolve(dest)) copyFileSync(file, dest)
-  // D-117（F-08）：升级安装后清掉同 packId 的旧版本 .bpkg（旧实现只新增不清理 → installed/ 里同 packId 屯多版本；
-  // eval/gate.ts --prod 的 prod-profile 步骤按目录枚举 .bpkg 时，旧 dev-mock 包会把整体判 FAIL）。
-  if (existing && typeof existing.file === 'string' && existing.file !== fileName && basename(existing.file) === existing.file) {
-    const oldPath = join(dir, existing.file)
-    try { if (existsSync(oldPath) && resolve(oldPath) !== resolve(dest)) unlinkSync(oldPath) } catch { /* 清理旧文件失败不影响安装结果 */ }
-  }
+  // D-117（F-08 / r3 #2）：升级安装后清掉同 packId 的旧版本 .bpkg（含孤儿历史残留）——
+  // 旧实现只新增不清理 → installed/ 里同 packId 屯多版本；eval/gate.ts --prod 的 prod-profile 步骤按目录枚举 .bpkg 时，
+  // 旧 dev-mock 包会把整体判 FAIL。只删「文件名以 `<packId>-` 开头且以 .bpkg 结尾、不是本次 dest」的文件（不碰其它 pack）。
+  try {
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.bpkg') || !f.startsWith(`${packId}-`)) continue
+      const p = join(dir, f)
+      if (resolve(p) === resolve(dest)) continue
+      unlinkSync(p)
+    }
+  } catch { /* 清理旧文件失败不影响安装结果 */ }
   const record: InstalledRecord = {
     packId,
     version: manifest.version,

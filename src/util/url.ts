@@ -16,8 +16,10 @@ export function stripUrlCredentials(raw: string): string {
     u.password = ''
     return u.toString()
   } catch {
-    // r2 #2：非法 URL（new URL 抛错）也至少按文本规则剥掉 userinfo（doctor 对非法 baseUrl 仍会落盘它）
-    return redactUrlCredentialsInText(raw)
+    // r2 #2 / r3 #2：非法 URL（new URL 抛错 → 密码里可能含 ? # / @ 空白等）→ 整串从 scheme:// 到**最后一个 @** 剥掉，
+    // 只留 @ 之后的主机部分（保守的 redact 正则跨不过 ?/#，会漏）。调用方传的已是非 URL 的串时才走这里。
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) return raw
+    return raw.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/).*@/, '$1')
   }
 }
 

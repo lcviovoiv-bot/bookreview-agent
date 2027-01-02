@@ -242,19 +242,27 @@ function scanBracketHalf2Full(text: string, params?: RuleParams): RuleHit[] {
 
   // 2) 外层优先判定（父级为中文语境时内层一并转 → 一遍收敛）
   const order = pairs.map((_, i) => i).sort((a, b) => pairs[a]!.o - pairs[b]!.o || pairs[b]!.c - pairs[a]!.c)
+  // D-117（r3 #5）：contentHasCjk / authorYear 改用前缀和 O(1) 查询，不再对每对括号 slice 整段 content（嵌套 3 万层 O(P²)→线性）。
+  const cjkPrefix = new Int32Array(text.length + 1)
+  const nonDigitPrefix = new Int32Array(text.length + 1)
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    cjkPrefix[i + 1] = cjkPrefix[i]! + (isCjk(ch) || isCjkPunct(ch) ? 1 : 0)
+    const plain = isDigit(ch) || isWhitespace(ch) || ch === ',' || ch === '，' || ch === '-' || ch === '–' || ch === '—'
+    nonDigitPrefix[i + 1] = nonDigitPrefix[i]! + (plain ? 0 : 1)
+  }
   for (const idx of order) {
     const p = pairs[idx]!
-    const content = text.slice(p.o + 1, p.c)
     // 括号包住受保护区（如 markdown 链接 URL）→ 不动
     if (rangeTouchesSpans(spans, p.o, p.c + 1)) continue
     const prev = prevNonSpace(text, p.o)
     const next = nextNonSpace(text, p.c)
-    const contentHasCjk = hasCjk(content)
+    const contentHasCjk = cjkPrefix[p.c]! - cjkPrefix[p.o + 1]! > 0
     const prevCh = text[p.o - 1]
     // 函数调用 f(x) / g(1)：紧贴 ASCII 字母或数字且内部无汉字 → 不报
     const fnCall = !contentHasCjk && prevCh !== undefined && (isAsciiLetter(prevCh) || isDigit(prevCh))
     // 英文作者-年份夹注：内容纯数字（可含空格 / 逗号 / 连字符），左邻为英文姓氏 → 不报
-    const authorYear = /^[\d\s,，\-–—]+$/.test(content) && prev !== undefined && isAsciiLetter(prev)
+    const authorYear = p.c > p.o + 1 && nonDigitPrefix[p.c]! - nonDigitPrefix[p.o + 1]! === 0 && prev !== undefined && isAsciiLetter(prev)
 
     let convert = contentHasCjk || isCjk(prev) || isCjk(next) || isCjkPunct(prev) || isCjkPunct(next)
     if (fnCall || authorYear) convert = false
@@ -460,17 +468,33 @@ const HALF_TO_FULL: Record<string, string> = {
 const HALF_PUNCT_CHARS = ',.;:!?'
 
 /**
- * 中文语境判定（D-117 / r2 #4 修正为 O(n)）：对每个位置 i，从 i 往左 / 往右跳过空白与相邻的半角标点，
- * 遇到汉字 / 中文标点即算中文语境。旧实现对每个半角标点各自左右扫（长半角标点串上 O(n²)：`'!?'.repeat(20000)` 26 秒）；
- * 现一次线性预处理（left[i] 用 left[j] 的已算结果跳过相邻半角标点，right[i] 同理）。
+ * 中文语境判定（D-117 / r2 #4 / r3 #4：严格 O(n)）：对每个位置 i，从 i 往左 / 往右跳过空白与相邻的半角标点，
+ * 遇到汉字 / 中文标点即算中文语境。
+ * 预计算「最近的非空白位置」（prevNS / nextNS）→ 空白跳转 O(1)（旧版每位置内层 while 跳空白 → 长空白段 O(n²)，3 万空格 1.9s）；
+ * left[i] / right[i] 对相邻半角标点复用已算结果，整体一次线性扫描。
  */
 function chineseNearbyFlags(text: string): boolean[] {
   const n = text.length
   const isSpace = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\u00a0'
+  const prevNS = new Int32Array(n + 1).fill(-1)
+  {
+    let last = -1
+    for (let i = 0; i < n; i++) {
+      prevNS[i] = last
+      if (!isSpace(text[i]!)) last = i
+    }
+  }
+  const nextNS = new Int32Array(n + 1).fill(n)
+  {
+    let nxt = n
+    for (let i = n - 1; i >= 0; i--) {
+      nextNS[i] = nxt
+      if (!isSpace(text[i]!)) nxt = i
+    }
+  }
   const left = new Array<boolean>(n + 1).fill(false)
   for (let i = 0; i < n; i++) {
-    let j = i - 1
-    while (j >= 0 && isSpace(text[j]!)) j--
+    const j = prevNS[i]!
     if (j < 0) { left[i] = false; continue }
     const ch = text[j]!
     if (isCjk(ch) || isCjkPunct(ch)) left[i] = true
@@ -479,8 +503,7 @@ function chineseNearbyFlags(text: string): boolean[] {
   }
   const right = new Array<boolean>(n + 1).fill(false)
   for (let i = n - 1; i >= 0; i--) {
-    let k = i + 1
-    while (k < n && isSpace(text[k]!)) k++
+    const k = nextNS[i]!
     if (k >= n) { right[i] = false; continue }
     const ch = text[k]!
     if (isCjk(ch) || isCjkPunct(ch)) right[i] = true
@@ -497,6 +520,14 @@ function scanPunctWidth(text: string, params?: RuleParams): RuleHit[] {
   const spans = protectedSpans(text)
   const refSpans = looseRefLineSpans(text)
   const nearCjk = chineseNearbyFlags(text)
+  // D-117（r3 #7）：对每个位置 i，`nextNonChain[i]` = 从 i 起跳过空白与半角标点后的第一个下标（n = 到结尾）——O(n) 预计算，
+  // 替代旧的逐位置前瞻 + 256 上限（超长标点链会被截断只转前半 → 混合标点）。
+  const nextNonChain = new Int32Array(text.length + 1).fill(text.length)
+  for (let k = text.length - 1; k >= 0; k--) {
+    const ch = text[k]!
+    if (!isWhitespace(ch) && HALF_TO_FULL[ch] === undefined) nextNonChain[k] = k
+    else nextNonChain[k] = nextNonChain[k + 1]!
+  }
   const hits: RuleHit[] = []
   const d = { triage: 'error' as const, severity: 'MINOR' as const, confidence: 'certain' as const }
 
@@ -536,14 +567,7 @@ function scanPunctWidth(text: string, params?: RuleParams): RuleHit[] {
     // r2 #8 修正：右邻是一串半角标点（,! / !? / ;?）时，看整条链之后的第一个非标点字符——是 ASCII 字母则
     // 整条链都保留半角（旧实现只跳过第一个 → 链上其余仍被转全角 → 混合标点 `中文，!English`）。
     {
-      let j = i + 1
-      let guard = 0
-      while (guard++ < 256) {
-        while (j < text.length && isWhitespace(text[j]!)) j++
-        if (j >= text.length) break
-        if (HALF_TO_FULL[text[j]!] !== undefined) { j++; continue }
-        break
-      }
+      const j = nextNonChain[i + 1] ?? text.length
       if (j < text.length && isAsciiLetter(text[j]!)) continue
     }
     // 中文语境（可跨过相邻半角标点；O(1) 预计算表）

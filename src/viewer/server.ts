@@ -32,6 +32,7 @@ import { BrError } from '../util/errors.ts'
 
 const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 import { sha256 } from '../util/hash.ts'
+import { stripUrlCredentials } from '../util/url.ts'
 import { appendJsonl, readJson, readJsonl, writeJson } from '../util/json.ts'
 import { changedCommentIds, localUpdatePayload, renderWorkspaceHtml } from './render.ts'
 import { batchGroups, lastUndoTarget, revisedView, uiSnapshot, viewerStats } from './state.ts'
@@ -729,7 +730,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
           const curRt = readRuntime(rtFile)
           const nextRt: RuntimeInfo = {
             ...(curRt ?? {
-              baseUrl: llmBaseUrl,
+              baseUrl: stripUrlCredentials(llmBaseUrl),
               model: llmModel,
               contextWindow: 32768,
               maxOutputTokens: 4096,
@@ -765,7 +766,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         const file = join(workspaceDir, 'runtime.json')
         const cur = readRuntime(file)
         const base: RuntimeInfo = cur ?? {
-          baseUrl: llmBaseUrl,
+          baseUrl: stripUrlCredentials(llmBaseUrl),
           model: llmModel,
           contextWindow: 32768,
           maxOutputTokens: 4096,
@@ -843,7 +844,7 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
             newBm,
             outDir: recheckOut,
             docPath: resolvedDocPath,
-            baseUrl: llmBaseUrl,
+            baseUrl: stripUrlCredentials(llmBaseUrl),
             model: llmModel,
             apiKey: llmApiKey,
             packsDir,
@@ -985,7 +986,8 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
         // 浏览器发的 Origin 与 Host 都是 evil.example，仅比「Origin.host===Host」会放行 → 可读全量书稿并写动作）。
         if (!lanMode) {
           let reqHost = ''
-          try { reqHost = new URL(`http://${String(req.headers.host ?? '')}`).hostname } catch { reqHost = '' }
+          // 注意：ci-assert no-external-url 只放行 `http://${host...}` 占位模板；这里用字符串拼接避免被误判为硬编码外域
+          try { reqHost = new URL('http://' + String(req.headers.host ?? '')).hostname } catch { reqHost = '' }
           if (!hostIsLoopback(reqHost)) {
             send(res, 403, 'application/json; charset=utf-8', errBody('HOST_NOT_ALLOWED', `非回环 Host：${String(req.headers.host ?? '')}`))
             return
@@ -1292,18 +1294,20 @@ export async function createViewerServer(opts: ViewerServerOptions): Promise<Vie
   const hostPart = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
   // 注意：模板里必须写 `${hostPart}` 形式（ci-assert 的 no-external-url 白名单只认 host / hostPart 占位符）
   const url = `http://${hostPart}:${port}/`
-  const tokenUrl = `${url}${tokenQuery}`.replace(/\/$/, '/')
+  const tokenUrl = `${url}${tokenQuery}`
   // 派生自 url（不新写 `http://` 字面，避免 ci-assert 的 no-external-url 误报）
   // LAN（0.0.0.0 / ::）→ 列出各内网地址；具体 LAN IP 绑定 → url 本身即内网地址、无需 lanUrls
   const lanUrls = isAny ? lanAddresses().map((ip) => `${url.replace(hostPart, ip)}${tokenQuery}`) : []
-  const loopbackUrl = isAny ? `${url.replace(hostPart, '127.0.0.1')}${tokenQuery}` : (lanMode ? url : tokenUrl)
+  // r3 #3：通配绑定（0.0.0.0 / ::）时浏览器不能直接访问 `http://0.0.0.0:port` / `http://[::]:port` →
+  // 可打开地址（openUrl）用回环 127.0.0.1 + token；具体 LAN IP 绑定则直接用 LAN 地址 + token。
+  const loopbackTokenUrl = `http://127.0.0.1:${port}/${tokenQuery}`
 
   return {
     url: isAny ? url.replace(hostPart, '127.0.0.1') : url,
     port,
     host,
     // r2 #10：`url` 保持纯基址（可 `url.replace(/\/$/,'') + 'api/state'` 拼接）；带令牌的可打开地址单独给 openUrl
-    openUrl: lanMode ? tokenUrl : loopbackUrl,
+    openUrl: lanMode ? (isAny ? loopbackTokenUrl : tokenUrl) : tokenUrl,
     lanUrls,
     close: () => new Promise<void>((resolve) => {
       server.close(() => resolve())

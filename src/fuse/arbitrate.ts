@@ -230,23 +230,34 @@ function isWhitespaceOnlyLongtailUnit(u: Unit, blockText: string): boolean {
 
 
 /**
- * D-117（F-02）／r2-BLOCKER 修正：`suggestedEdit.text` 是「整句改写」而不是「note 子串的替换文」时返回 true。
+ * D-117（F-02）／r2-BLOCKER／r3-MAJOR 修正：判定 `suggestedEdit.text` 是「整句改写」还是「note 子串的替换文」。
  *
- * 判据（纯确定性、相对 note 的上下文）：设 slice = prefix + note + suffix（note 为 slice 内唯一子串）。
- * 若 text 仍带着 note 之外的**实质上下文**（≥2 字的 prefix 且 text 以之开头，或 ≥2 字的 suffix 且 text 以之结尾），
- * 则 text 是把整句换个说法写出来 → 锚点应保留整句（text 替换整句）。
- * 否则（如 PROOF 的 right 只改 wrong 这个词：`深受读者欢迎。`→`广受读者欢迎。`）→ 按 note 收缩锚点，text 只替换 note。
- *
- * 注：旧实现用「slice 与 text 的全局公共前后缀 ≥3」判定 —— 对「句尾 wrong、right 与整句共享后缀」的真实 PROOF 形态
- * 会误判为整句改写（锚点不收窄 → 确认后整句被 right 顶替、上下文丢了），r2 复审已实测；现改按 note 相对上下文判。
+ * 设 slice = prefix + note + suffix（note 为 slice 内唯一子串）：
+ *  - 整句改写（`{kind:'whole'}`，锚点保持整句、text 替换整句）：
+ *      · text 以原文 prefix 开头（≥1 字，如 prefix=「他」→ text=「他广受…」）；或
+ *      · text 以原文 suffix 结尾（≥2 字）；或
+ *      · note 之后只剩句末标点（。！？）且 text 也以同标点结尾、但 text 与 note 不同起（改主语/整句换说法的整句改写）；
+ *      · 或 text 直接替换 note 会拼出病句（重复标点「。。」「，，」/ 句号后接逗号）。
+ *  - 局部替换（`{kind:'note', extend}`，锚点收缩到 note(+可选句末标点)，text 只替换该区间）：
+ *      · 其余情况——包括 PROOF 的 right 只改 wrong 这个词（`深受读者欢迎。`→`广受读者欢迎。` 等句尾/句首局部改法）；
+ *      · `extend=1`：note 后仅剩句末标点且 text 以同标点结尾、text 与 note 同起（≥2 字）→ 把句末标点并入锚点一起替换
+ *        （如 `这一现象值得学术界进一步研究。` note=`值得学术界进一步研究` text=`值得学界进一步研究。`）。
  */
-function isWholeSliceRewrite(slice: string, note: string, idx: number, text: string): boolean {
-  if (typeof text !== 'string' || text.length === 0 || text === slice) return false
+function decideNoteEdit(slice: string, note: string, idx: number, text: string): { kind: 'whole' } | { kind: 'note'; extend: number } {
+  if (typeof text !== 'string' || text.length === 0 || text === slice) return { kind: 'note', extend: 0 }
   const prefix = slice.slice(0, idx)
   const suffix = slice.slice(idx + note.length)
-  if (prefix.length >= 2 && text.startsWith(prefix)) return true
-  if (suffix.length >= 2 && text.endsWith(suffix)) return true
-  return false
+  if (prefix.length >= 1 && text.startsWith(prefix)) return { kind: 'whole' }
+  if (suffix.length >= 2 && text.endsWith(suffix)) return { kind: 'whole' }
+  if (suffix.length === 1 && '。！？'.includes(suffix) && text.endsWith(suffix)) {
+    let common = 0
+    while (common < Math.min(text.length, note.length) && text[common] === note[common]) common++
+    if (common >= 2 || (common >= 1 && note.length <= 2)) return { kind: 'note', extend: 1 }
+    return { kind: 'whole' }
+  }
+  const merged = prefix + text + suffix
+  if (/([。！？；，、])\1/.test(merged) || /[。！？][，、；]/.test(merged)) return { kind: 'whole' }
+  return { kind: 'note', extend: 0 }
 }
 
 function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCandidate): AnchorSpan {
@@ -258,10 +269,9 @@ function narrowAnchorToEditNote(blockText: string, span: AnchorSpan, c: ModelCan
     if (slice === note) return span
     const idx = slice.indexOf(note)
     if (idx < 0 || slice.indexOf(note, idx + 1) >= 0) return span
-    // D-117（r2-BLOCKER 修正）：text 是整句改写（带着 note 之外的实质上下文）时锚点保持整句；
-    // 否则（PROOF：right 只替换 wrong=note）收缩到 note 子区间。
-    if (isWholeSliceRewrite(slice, note, idx, typeof se.text === 'string' ? se.text : '')) return span
-    return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length }
+    const d = decideNoteEdit(slice, note, idx, typeof se.text === 'string' ? se.text : '')
+    if (d.kind === 'whole') return span
+    return { blockId: span.blockId, charStart: span.charStart + idx, charEnd: span.charStart + idx + note.length + d.extend }
   }
   // D-104：非长尾候选（如 VERIFIER / DEBATE）引用了较长分句（≥6 字）但 replace 实际只改了其中 1..6 字时，
   // 按最长公共前后缀把聚类锚点收缩至真实差异子区间，防止宽引文跨词桥接同句无关规则或串味升 CRITICAL。
@@ -1225,13 +1235,16 @@ function planModelCluster(
       if (typeof note === 'string' && note.length > 0 && note !== slice) {
         const idx = slice.indexOf(note)
         const uniqueNote = idx >= 0 && slice.indexOf(note, idx + 1) < 0
-        // D-117（r2-BLOCKER 修正）：整句改写（text 带着 note 之外实质上下文）时锚点保持整句；
-        // 否则收缩到 note（PROOF 契约：right 只替换 wrong=note）。
-        const wholeRewrite = uniqueNote && isWholeSliceRewrite(slice, note, idx, base.suggestedEdit.text)
-        if (wholeRewrite) {
-          if (base.suggestedEdit.note !== slice) base.suggestedEdit = { ...base.suggestedEdit, note: slice }
-        } else if (uniqueNote) {
-          ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length }
+        if (uniqueNote) {
+          const d = decideNoteEdit(slice, note, idx, base.suggestedEdit.text)
+          if (d.kind === 'whole') {
+            // 整句改写：锚点保持整句，note 与锚点同源
+            if (base.suggestedEdit.note !== slice) base.suggestedEdit = { ...base.suggestedEdit, note: slice }
+          } else {
+            ownAnchor = { blockId: ownAnchor.blockId, charStart: ownAnchor.charStart + idx, charEnd: ownAnchor.charStart + idx + note.length + d.extend }
+            const anchorSlice = blk.text.slice(ownAnchor.charStart, ownAnchor.charEnd)
+            if (base.suggestedEdit.note !== anchorSlice) base.suggestedEdit = { ...base.suggestedEdit, note: anchorSlice }
+          }
         } else {
           base.suggestedEdit = null
         }
@@ -1280,12 +1293,26 @@ function planModelCluster(
         }
         for (const s of models) {
           if (s.debate === 'rejected') continue
-          const sp = unitOf(s)
+          let sp = unitOf(s)
+          const se = validSuggestedEdit(s.suggestedEdit)
+          // D-117（r3-BLOCKER）：非长尾（verifier/debate）候选的 suggestedEdit.text 按契约替换**整个 quote**；
+          // D-104 只把 unit 锚点收到差异子串（用于聚类），不能拿收缩后的 unit span 当「text 替换的区间」——
+          // 否则整句替换文会贴到 2 字窄锚点上（确认后正文重复）。除非该候选带 note 且 unit 已收窄到 note（局部替换）。
+          if (!isLongtailCandidate(s) && se && se.kind === 'replace') {
+            const cs = typeof s.charStart === 'number' ? s.charStart : null
+            const ce = typeof s.charEnd === 'number' ? s.charEnd : null
+            const rawOk = cs !== null && ce !== null && Number.isInteger(cs) && Number.isInteger(ce) && ce > cs && cs >= 0 && ce <= blk.text.length && s.blockId === ownAnchor.blockId
+            if (rawOk) {
+              const u = unitOf(s)
+              const rawSlice = blk.text.slice(cs!, ce!)
+              const noteNarrowed = typeof se.note === 'string' && se.note.length > 0 && u !== null && !(u.start === cs && u.end === ce) && rawSlice.includes(se.note)
+              if (!noteNarrowed) sp = { start: cs!, end: ce! }
+            }
+          }
           if (!sp || !(sp.end > sp.start) || sp.start < 0 || sp.end > blk.text.length) continue
           if (!inCluster(s, sp)) continue
           const lbl = pathLabel(s.path)
           if (isRestatementLabel(lbl)) continue
-          const se = validSuggestedEdit(s.suggestedEdit)
           if (!se || se.kind !== 'replace' || !se.text.trim()) continue
           const spanSlice = blk.text.slice(sp.start, sp.end)
           if (se.text === spanSlice) continue // 同文替换：无意义
@@ -1370,15 +1397,15 @@ function planModelCluster(
 
   const labels = uniq(models.map(c => pathLabel(c.path)))
   /**
-   * 独立审读路数：排除 S5 再陈述（见 isRestatementLabel）。
+   * 独立审读路数：排除 S5 再陈述（见 isRestatementLabel）与无 path 的 unknown。
    * D-117（F-11）：通道候选（`channel:C1..C9`）是全书级单次调用，可计一路，但 BLOCKER/CRITICAL 升级
    * 还须 **≥2 路窗口级审读**（verifier#N / debate / completeness / proof）——防「1 路 verifier 带
    * ruleId + 2 路通道候选」击穿「≥3 路同锚点 + ≥1 路可复现证据」门槛。
    */
   const channelLabels = new Set(models.filter(c => typeof c.path === 'string' && c.path.startsWith('channel:')).map(c => pathLabel(c.path)))
-  // D-117（r2 #9）：无 path 的候选（pathLabel='unknown'）不算窗口级审读路（否则可绕 ≥2 路窗口门槛）
-  const windowLaneCount = labels.filter(l => !isRestatementLabel(l) && !channelLabels.has(l) && l !== 'unknown').length
-  const independent = labels.filter(l => !isRestatementLabel(l))
+  // D-117（r2 #9 / r3 #6）：无 path 的候选（pathLabel='unknown'）不算独立审读路（不计 passes/agreed，也不算窗口级路）
+  const independent = labels.filter(l => !isRestatementLabel(l) && l !== 'unknown')
+  const windowLaneCount = independent.filter(l => !channelLabels.has(l)).length
   const nonRestatementModels = models.filter(c => !isRestatementLabel(pathLabel(c.path)))
   /**
    * **独立路候选**（排除 path 末段为 `merge` 的再陈述）。
@@ -1434,7 +1461,9 @@ function planModelCluster(
   // 声称严重度）一致的**路数**（同样按 pathLabel 去重，绝不按候选条数——同一路多吐几条候选不得把 agreed 抬高）。
   const claimLabels = new Set<string>()
   for (const c of nonRestatementModels) {
-    if (isSeverityValue(c.suggestedSeverity) && c.suggestedSeverity === strongestClaim) claimLabels.add(pathLabel(c.path))
+    const lbl = pathLabel(c.path)
+    if (lbl === 'unknown') continue
+    if (isSeverityValue(c.suggestedSeverity) && c.suggestedSeverity === strongestClaim) claimLabels.add(lbl)
   }
   const agreedForClaim = claimLabels.size
   const source: SourceInfo = {
